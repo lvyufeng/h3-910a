@@ -5,7 +5,7 @@ Two servers, one model tier each:
 | Tier | Host | Hardware | Service | Port | OpenDirector connection |
 |---|---|---|---|---|---|
 | **FastH3** (fast draft) | ts-87 (910A) | 8×32 GB 910A, CANN 9.2 | vLLM-Omni, FastH3 FP16, PDD-8 | `18091` | `minimax-h3-fasth3` (adapter `fasth3`) |
-| **MiniMax-H3** (HQ) | ts-217 (910B, "A 机") | 8×32 GB 910B, CANN 9.2 | native vLLM-Omni, full model, 49 steps | `9198` | `minimax-h3` (adapter `minimax_h3`) |
+| **MiniMax-H3** (HQ) | ts-217 (910B, "A 机") | 8×32 GB 910B, CANN 9.2 | native vLLM-Omni, native full checkpoint, 49 steps | `9198` | `minimax-h3` (adapter `minimax_h3`) |
 
 Mac (browser-mode OpenDirector) runs two `od_gateway.py` shims that add the
 `GET /v1/omni/capabilities` document OpenDirector probes for; everything else is
@@ -13,9 +13,16 @@ streamed straight through to the backend.
 
 ## A 机 (ts-217): full MiniMax-H3
 
+**Checkpoint matters**: only `~/models/MiniMax-H3-native-fp16-audit53` is the
+native (non-distilled) model. `~/models/MiniMax-H3`, `MiniMax-H3-fp16` and
+`MiniMax-H3-4step` carry `_minimax_h3.base_schedule=[1.0,0.7,0.4,0.15,0.0]` and
+pin the 4-step distilled schedule — a 49-step request against them fails with
+`this MiniMax H3 checkpoint pins a distilled sigma schedule; num_inference_steps
+must be 4 or omitted, got 49`.
+
 ```bash
 cd ~/h3-910a
-LORA="" HSDP=1 \
+MODEL=/home/mseco/models/MiniMax-H3-native-fp16-audit53 LORA="" HSDP=1 \
 OFFLOAD_CONFIG='{"mode":"layer","components":["text_encoder"],"layer_options":{"text_encoder":{"weight_transfer":"rank-local"}}}' \
 setsid nohup bash runtime/omni-serve-910a.sh > /tmp/a_start6.log 2>&1 < /dev/null &
 # wait for: "Application startup complete", then :9198 is listening
@@ -38,12 +45,14 @@ Config rationale (all measured on this box, 2026-11-29):
   explicitly (client does; verified in the log line
   `Video sampling params: steps=49`).
 
-Measured on ts-217 after warm-up (864×480, 4 s, 107 frames, 24 fps):
+Measured on ts-217 (864×480, 4 s, 107 frames, 24 fps):
 
-- first inference after startup: **2398.9 s** (one-off graph compile)
-- warm 4-step: **71.5 s** total (`stage_gen 70.2 s`) → ~17.6 s/step, matching the
-  historical R126 whole-step 19.372 s
-- expected 49-step: ~49 × 17.6 s ≈ 860 s + VAE/encode ≈ 15 min per clip
+- first inference after startup (distilled ckpt): **2398.9 s** (one-off graph compile)
+- warm 4-step (distilled ckpt): **71.5 s** total (`stage_gen 70.2 s`) → ~17.6 s/step,
+  matching the historical R126 whole-step 19.372 s
+- **native ckpt, 49 steps: 631.7 s** total (`stage_gen 630.5 s`) → **~12.9 s/step**;
+  output 5,252,376 B MP4, verified end-to-end through the Mac gateway
+  (`http://127.0.0.1:18094/v1`), 2026-11-29 19:56
 
 ## B 机 (ts-87): FastH3
 
