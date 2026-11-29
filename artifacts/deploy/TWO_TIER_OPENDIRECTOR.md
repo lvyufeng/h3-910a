@@ -83,9 +83,20 @@ OpenDirector model connections (stored in the OpenDirector profile):
 | `minimax-h3` | `minimax_h3` | `http://127.0.0.1:18094/v1` | `419962df-a93d-49e5-92da-e7f840013e30` |
 
 Availability (`POST /api/model-configs/availability`, header
-`X-OpenDirector-Request: 1`): both tiers report
-`image_to_video -> available / supported`; `text_to_video` and `video_to_video`
-are declared unsupported by the shim (both tiers are FL2VA/ref2va services).
+`X-OpenDirector-Request: 1`):
+
+- FastH3 shim (`--mode fasth3`, default): `image_to_video` available;
+  `text_to_video`/`video_to_video` unsupported (ref2va service).
+- native-H3 shim (**`--mode h3`**): `image_to_video` **and** `text_to_video`
+  available; `video_to_video` unsupported (the native checkpoint advertises
+  tasks `t2va`/`fl2va` only).
+
+The H3 shim must be started with `--mode h3`, otherwise text-to-video is
+declared unsupported even though the service supports it. Text-to-video
+requests to the native service must carry an explicit `aspect_ratio`
+(e.g. `16:9`); without it the service rejects with
+`t2va requires an explicit aspect_ratio`. OpenDirector's `vllm-omni-h3`
+adapter already sends it.
 
 A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
 
