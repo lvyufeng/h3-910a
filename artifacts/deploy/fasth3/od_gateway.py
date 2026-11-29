@@ -148,10 +148,64 @@ def capabilities(model_id: str, mode: str = DEFAULT_MODE) -> dict:
     }
 
 
+def _multipart_boundary(content_type: str) -> bytes | None:
+    for chunk in (content_type or "").split(";"):
+        chunk = chunk.strip()
+        if chunk.startswith("boundary="):
+            value = chunk[len("boundary="):].strip().strip('"')
+            return value.encode("latin-1")
+    return None
+
+
+def _rewrite_model_field(body: bytes, content_type: str, model_id: str | None) -> bytes:
+    """Native vLLM-Omni rejects a ``model`` field that differs from its served id.
+
+    OpenDirector always posts the connection's ``modelId`` (e.g. ``minimax-h3``)
+    while the A-machine deployment serves the checkpoint path, so the request
+    would fail with ``Model mismatch``. Rewrite that one text part to the served
+    id; if the backend id is unknown, drop the part (the service accepts no
+    ``model`` field at all).
+    """
+    boundary = _multipart_boundary(content_type)
+    if boundary is None:
+        return body
+    delimiter = b"--" + boundary
+    segments = body.split(delimiter)
+    rewritten = []
+    for segment in segments:
+        header_end = segment.find(b"\r\n\r\n")
+        if header_end >= 0 and b'name="model"' in segment[:header_end]:
+            if model_id is None:
+                continue
+            rewritten.append(segment[:header_end + 4] + model_id.encode() + b"\r\n")
+            continue
+        rewritten.append(segment)
+    return delimiter.join(rewritten)
+
+
+def _served_model_id(client: httpx.Client, base: str) -> str | None:
+    try:
+        response = client.get(f"{base}/v1/models", timeout=10.0)
+        payload = response.json()
+        data = payload.get("data") or []
+        if data and isinstance(data[0], dict) and data[0].get("id"):
+            return str(data[0]["id"])
+    except Exception:
+        return None
+    return None
+
+
 def build_app(model_id: str, backend: str, mode: str = DEFAULT_MODE) -> FastAPI:
     app = FastAPI(title="FastH3 OpenDirector gateway")
     base = backend.rstrip("/")
     passthrough_headers = ("content-type", "accept", "authorization", "user-agent")
+    served_model: dict[str, str | None] = {}
+
+    def backend_model_id() -> str | None:
+        if "id" not in served_model:
+            with httpx.Client() as probe:
+                served_model["id"] = _served_model_id(probe, base)
+        return served_model["id"]
 
     @app.get("/v1/omni/capabilities")
     def omni_capabilities() -> JSONResponse:
@@ -162,6 +216,8 @@ def build_app(model_id: str, backend: str, mode: str = DEFAULT_MODE) -> FastAPI:
         url = f"{base}/{path}"
         headers = {key: value for key, value in request.headers.items() if key.lower() in passthrough_headers}
         body = await request.body()
+        if path.rstrip("/") == "v1/videos" and request.method == "POST" and "multipart/form-data" in headers.get("content-type", ""):
+            body = _rewrite_model_field(body, headers.get("content-type", ""), backend_model_id())
         client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
         upstream_request = client.build_request(
             request.method, url, params=request.query_params, headers=headers, content=body
