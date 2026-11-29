@@ -36,3 +36,43 @@ python artifacts/deploy/fasth3/patch_pipeline.py     <vllm_omni>/.../pipeline_mi
 ```
 
 补丁均带幂等检查（重复应用会拒绝），并保留 `.pre_pdd` 备份。
+
+## OpenDirector 接入（浏览器模式 / 本机）
+
+OpenDirector 装在 Mac 的 `/Applications/OpenDirector.app`（Electron 0.1.6 + 自带
+Python 3.12 运行时，workspace 在 `~/Library/Application Support/OpenDirector/workspace`）。
+在这台 macOS 27.0.1 上 Electron 壳启动即退出（bundle 签名损坏、重签后仍被
+`codesign_util`/系统拒绝），因此改用**同一个 App 自带运行时**以浏览器模式启动：
+
+```sh
+PY=/Applications/OpenDirector.app/Contents/Resources/runtime/python/cpython-3.12.16-macos-aarch64-none/bin/python3
+OPENDIRECTOR_ROOT="$HOME/Library/Application Support/OpenDirector/workspace" \
+  "$PY" -m opendirector_api.server --port 8000
+# 浏览器打开 http://127.0.0.1:8000
+```
+
+FastH3 服务在 ts-87（8×910A）上监听 `0.0.0.0:18091`，Mac 经 tailnet 直连
+`http://100.98.76.27:18091/v1`（远端 sshd `AllowTcpForwarding no`，SSH 隧道不可用）。
+
+原生 `vllm-omni serve` 不实现 `GET /v1/omni/capabilities`，OpenDirector 的可用性
+检测会显示 `protocol_unavailable`。`od_gateway.py` 在 Mac 上补这份发现文档并把
+其余请求原样反代到 FastH3：
+
+```sh
+"$PY" artifacts/deploy/fasth3/od_gateway.py \
+  --backend http://100.98.76.27:18091 --listen 127.0.0.1:18092 --model minimax-h3-fasth3
+```
+
+OpenDirector 模型连接（已写入 workspace）：
+
+| 字段 | 值 |
+|---|---|
+| modelId | `minimax-h3-fasth3` |
+| connectionType / protocol | `self_hosted` / `vllm_omni` |
+| videoAdapter | `fasth3` |
+| url | `http://127.0.0.1:18092/v1` |
+| authMode | `none` |
+
+验证：可用性检测 `image_to_video -> available (supported)`；经网关提交一次 256p
+ref2va，服务端 `status: completed`，网关下载到 1,395,958 B 的 MP4，耗时 266.6 s
+（冷态，含 vision/VAE kernel 编译）。
