@@ -1,0 +1,98 @@
+# Two-tier H3 serving + OpenDirector wiring
+
+Two servers, one model tier each:
+
+| Tier | Host | Hardware | Service | Port | OpenDirector connection |
+|---|---|---|---|---|---|
+| **FastH3** (fast draft) | ts-87 (910A) | 8×32 GB 910A, CANN 9.2 | vLLM-Omni, FastH3 FP16, PDD-8 | `18091` | `minimax-h3-fasth3` (adapter `fasth3`) |
+| **MiniMax-H3** (HQ) | ts-217 (910B, "A 机") | 8×32 GB 910B, CANN 9.2 | native vLLM-Omni, full model, 49 steps | `9198` | `minimax-h3` (adapter `minimax_h3`) |
+
+Mac (browser-mode OpenDirector) runs two `od_gateway.py` shims that add the
+`GET /v1/omni/capabilities` document OpenDirector probes for; everything else is
+streamed straight through to the backend.
+
+## A 机 (ts-217): full MiniMax-H3
+
+```bash
+cd ~/h3-910a
+LORA="" HSDP=1 \
+OFFLOAD_CONFIG='{"mode":"layer","components":["text_encoder"],"layer_options":{"text_encoder":{"weight_transfer":"rank-local"}}}' \
+setsid nohup bash runtime/omni-serve-910a.sh > /tmp/a_start6.log 2>&1 < /dev/null &
+# wait for: "Application startup complete", then :9198 is listening
+```
+
+Config rationale (all measured on this box, 2026-11-29):
+
+- **`HSDP=1`** shards the DiT across 8 ranks (~24 GB/card resident).
+- **Only the text encoder is layerwise-offloaded** (`components: ["text_encoder"]`,
+  `weight_transfer: rank-local`). Do **not** put `dit` in the DLO config:
+  with `LORA=""` the transformer offload hooks segfault
+  (`at::native::direct_copy_kernel` in `LayerWiseOffloadBackend.restore_tensor_storage`).
+  With the 4-step LoRA loaded the same path starts cleanly, so the crash is
+  specific to the full-model (no-adapter) + transformer-DLO combination.
+- **`DLO_MODE=rank-local` alone is not enough**: the default AllGather DLO is
+  rejected with `Distributed layerwise offload with AllGather is incompatible
+  with HSDP`.
+- The server's **default `num_inference_steps` is 4** (turbo default). To get
+  the true 49-step H3 schedule, the request must pass `num_inference_steps=49`
+  explicitly (client does; verified in the log line
+  `Video sampling params: steps=49`).
+
+Measured on ts-217 after warm-up (864×480, 4 s, 107 frames, 24 fps):
+
+- first inference after startup: **2398.9 s** (one-off graph compile)
+- warm 4-step: **71.5 s** total (`stage_gen 70.2 s`) → ~17.6 s/step, matching the
+  historical R126 whole-step 19.372 s
+- expected 49-step: ~49 × 17.6 s ≈ 860 s + VAE/encode ≈ 15 min per clip
+
+## B 机 (ts-87): FastH3
+
+```bash
+# on ts-87
+nohup /data/h3fast/tools/serve_fasth3_single.sh > /data/h3fast/serve.log 2>&1 &
+# :18091, tailnet 100.98.76.27
+```
+
+Measured warm: 256p ref2va 43.5 s; 480p (832×480) ref2va 206.2 s, denoise 10.23 s/step.
+
+## Mac gateways + OpenDirector
+
+```bash
+PY=/Applications/OpenDirector.app/Contents/Resources/runtime/python/cpython-3.12.16-macos-aarch64-none/bin/python3
+cd ~/Projects/h3-910a
+nohup "$PY" artifacts/deploy/fasth3/od_gateway.py \
+  --backend http://100.98.76.27:18091 --listen 127.0.0.1:18092 --model minimax-h3-fasth3 &
+nohup "$PY" artifacts/deploy/fasth3/od_gateway.py \
+  --backend http://100.122.62.11:9198 --listen 127.0.0.1:18094 --model minimax-h3 &
+```
+
+OpenDirector model connections (stored in the OpenDirector profile):
+
+| modelId | adapter | url | config id |
+|---|---|---|---|
+| `minimax-h3-fasth3` | `fasth3` | `http://127.0.0.1:18092/v1` | `bd337b8e-c44b-4f5a-bee4-51ab8a9ffa3f` |
+| `minimax-h3` | `minimax_h3` | `http://127.0.0.1:18094/v1` | `419962df-a93d-49e5-92da-e7f840013e30` |
+
+Availability (`POST /api/model-configs/availability`, header
+`X-OpenDirector-Request: 1`): both tiers report
+`image_to_video -> available / supported`; `text_to_video` and `video_to_video`
+are declared unsupported by the shim (both tiers are FL2VA/ref2va services).
+
+A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
+
+## Operational gotchas
+
+- **Stale workers**: a crashed vLLM-Omni run leaves `vLLM-OmniDiff` /
+  `vLLM-Omni::Diff` processes holding 12–14 GB per NPU and breaking the next
+  run (OOM at first step). Clean with
+  `pkill -9 -f '[v]LLM-Omni'; pkill -9 -f '[v]llm-omni';
+   pkill -9 -f '[m]ultiprocessing.spawn'; pkill -9 -f '[m]ultiprocessing.forkserver'`
+  (the bracket avoids killing the invoking shell) and confirm with
+  `npu-smi info`.
+- **Do not use the ComfyUI stack on ts-217 for this**: that env currently fails
+  GE single-op builds for basic ops (`NanToNum`/`Slice`/`AsStrided`,
+  `BuildSingleOpModel failed 500002`), independent of CANN 9.0/9.2 and
+  torch_npu post2/post7.
+- ts-217 ↔ Mac tailnet throughput is low (a few tens of KB/s at times); an
+  8.6 MB MP4 can take several minutes to download. Generation itself is local
+  to the server.
