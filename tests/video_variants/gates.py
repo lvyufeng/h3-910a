@@ -28,6 +28,7 @@ PASS = "PASS"
 FAIL = "FAIL"
 INSUFFICIENT = "INSUFFICIENT_EVIDENCE"
 CONFOUNDED = "CONFOUNDED"
+INELIGIBLE = "INELIGIBLE"  # non-live provenance: synthetic/replay/unknown evidence
 
 
 class GateSpecError(ValueError):
@@ -273,6 +274,23 @@ def input_identity_check(receipts: Sequence[Mapping[str, Any]]) -> dict[str, Any
 # --------------------------------------------------------------------------- #
 # Throughput / latency / speedup gates
 # --------------------------------------------------------------------------- #
+def provenance_verdict(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return an INELIGIBLE verdict when a bucket is not backed by live evidence."""
+    if row.get("provenance_eligible", False):
+        return None
+    evidence_class = row.get("evidence_class", "unknown")
+    return {
+        "gate": "provenance",
+        "gate_row": row.get("description"),
+        "verdict": INELIGIBLE,
+        "evidence_class": evidence_class,
+        "reason": (
+            f"non-live evidence (evidence_class={evidence_class!r}): synthetic/replay/unknown receipts "
+            "cannot support a PASS or a live comparison"
+        ),
+    }
+
+
 def _blocked_reason(row: Mapping[str, Any]) -> str | None:
     if row.get("blocked_reason"):
         return row["blocked_reason"]
@@ -303,6 +321,9 @@ def throughput_gate(
     min_samples: int = aggregate.DEFAULT_MIN_SAMPLES,
 ) -> dict[str, Any]:
     """Gate one aggregated bucket on qualified throughput and (optionally) p95."""
+    provenance = provenance_verdict(row)
+    if provenance is not None:
+        return provenance
     blocked = _blocked_reason(row)
     throughput = row["throughput"]
     qualified_rate = throughput["qualified_per_card_hour"]
@@ -359,6 +380,9 @@ def throughput_gate(
 
 def concurrency_gate(row: Mapping[str, Any]) -> dict[str, Any]:
     """Require that a claimed concurrency degree really overlapped on the card."""
+    provenance = provenance_verdict(row)
+    if provenance is not None:
+        return provenance
     throughput = row["throughput"]
     requested = int(throughput["requested_concurrency"])
     observed = int(throughput["observed_max_overlap"])
@@ -401,6 +425,12 @@ def speedup_gate(
     """Compare baseline and candidate for one identical cached cell."""
     baseline = paired["baseline"]
     candidate = paired["candidate"]
+    for label, row in (("baseline", baseline), ("candidate", candidate)):
+        provenance = provenance_verdict(row)
+        if provenance is not None:
+            provenance["gate"] = "speedup"
+            provenance["reason"] = f"{label}: {provenance['reason']}"
+            return provenance
     confound = _same_cell_confound(baseline, candidate)
     if confound:
         return {"gate": "speedup", "verdict": CONFOUNDED, "reason": confound}
@@ -485,8 +515,54 @@ def evaluate_suite(
         if key not in spec:
             raise GateSpecError(f"spec missing required key {key!r}")
     identity = input_identity_check(receipts)
+    classes = sorted({schema.evidence_class(receipt) for receipt in receipts})
+    provenance = {
+        "evidence_classes": classes,
+        "receipt_count": len(receipts),
+        "live": classes == ["live"],
+    }
     results: list[dict[str, Any]] = []
     confounded = not identity["consistent"]
+
+    if not provenance["live"]:
+        # Fail closed before any arithmetic: a synthetic/replay/unknown receipt set
+        # can never produce a PASS, no matter how complete the quality sheet is.
+        ineligible = []
+        for candidate in spec["candidates"]:
+            for cell in spec["cells"]:
+                ineligible.append(
+                    {
+                        "candidate": candidate,
+                        "cell": dict(cell),
+                        "verdict": INELIGIBLE,
+                        "failing_gates": [
+                            {
+                                "gate": "provenance",
+                                "verdict": INELIGIBLE,
+                                "reasons": [
+                                    f"evidence classes {classes} are not live; "
+                                    "synthetic fixtures/replays cannot back E2E acceptance"
+                                ],
+                            }
+                        ],
+                    }
+                )
+        return {
+            "schema": "h3.video_variant.gates/v1",
+            "spec": dict(spec),
+            "input_identity": identity,
+            "provenance": provenance,
+            "results": ineligible,
+            "promote": False,
+            "promotion_blockers": [
+                f"{item['candidate']} {item['cell']}: INELIGIBLE (provenance {classes})"
+                for item in ineligible
+            ],
+            "notes": [
+                "Provenance gate: only live receipts (claimed host, fully resident, verified no-offload proof) may be compared.",
+                "Synthetic fixtures and replays are descriptive only; INELIGIBLE is a hard block, not a sample-size hint.",
+            ],
+        }
 
     throughput_spec = dict(spec.get("throughput") or {})
     speedup_spec = dict(spec.get("speedup") or {})
@@ -543,7 +619,9 @@ def evaluate_suite(
                 gate["candidate"] = candidate
                 gates.append(gate)
             verdicts = [gate["verdict"] for gate in gates]
-            if confounded or CONFOUNDED in verdicts:
+            if INELIGIBLE in verdicts:
+                verdict = INELIGIBLE
+            elif confounded or CONFOUNDED in verdicts:
                 verdict = CONFOUNDED
             elif FAIL in verdicts:
                 verdict = FAIL
@@ -571,6 +649,7 @@ def evaluate_suite(
         "schema": "h3.video_variant.gates/v1",
         "spec": dict(spec),
         "input_identity": identity,
+        "provenance": provenance,
         "results": results,
         "promote": promote,
         "promotion_blockers": [
@@ -580,6 +659,7 @@ def evaluate_suite(
             if result["verdict"] != PASS
         ],
         "notes": [
+            "Provenance gate: only live evidence can be compared or promoted; synthetic fixtures are INELIGIBLE.",
             "INSUFFICIENT_EVIDENCE is not a pass; it means more fixed-input samples are required.",
             "Quality PASS requires a 95% bootstrap CI entirely inside the margin; a straddling CI is INSUFFICIENT.",
             "Cells pair only explicit warm states (warm_uncached/warm_ref_hit); legacy 'cached' is refused.",

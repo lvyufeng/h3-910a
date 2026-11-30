@@ -267,6 +267,10 @@ def build_plan(
         "receipt_requirements": [
             "schema=h3.video_variant.receipt/v1",
             "unique evidence_id per POST and unique request_id per served request",
+            "provenance.source=live for any receipt used in a PASS/comparison; synthetic/replay/unknown are descriptive only",
+            "live receipts require runtime.host_source, runtime.lease_id, device_residency.mode=fully_resident, "
+            "no_cpu_offload.verified=true with evidence_sha256, and provenance.attestation_sha256",
+            "attempt.index/kind/logical_id/retry_of_evidence_id record retries and duplicate POSTs",
             "queue_wait_s/latency_s/wall_s consistent with submitted/started/finished timestamps",
             "media hashes and counts only (no payloads)",
             "outcome.qualification.failures explains every unqualified completed request",

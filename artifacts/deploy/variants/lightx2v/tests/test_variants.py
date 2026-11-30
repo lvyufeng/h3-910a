@@ -54,7 +54,10 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(eight.adaln.present)
         self.assertEqual(eight.adaln.rank, 16)
         self.assertEqual(eight.adaln.expected_pairs, 51)  # 50 blocks + output layer
-        self.assertFalse(eight.adaln.key_prefix_known)  # never guessed
+        self.assertTrue(eight.adaln.key_prefix_known)  # verified against upstream rev 8656334235
+        self.assertEqual(eight.adaln.norm_module, "norm_out.linear")
+        self.assertEqual(eight.adaln.block_module_template,
+                         "transformer_blocks.{index}.adaln_proj.linear")
 
     def test_delta_scale_is_alpha_over_rank_not_a_bare_alpha(self):
         for alias, spec in contract.VARIANTS.items():
@@ -164,34 +167,34 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(report.observations["adaln_pairs_by_name"], 51)
         self.assertEqual(report.observations["adaln_pairs_with_own_alpha"], 51)
 
-    def test_v12_output_layer_pair_without_adaln_in_its_name_is_tolerated(self):
-        """The 51st pair is the output layer; upstream never publishes its key name."""
+    def test_v12_matches_the_verified_adaln_key_names_exactly(self):
+        """50 block pairs + ``norm_out.linear`` are now verified, not guessed."""
 
         alias = "minimax-h3-turbo-fl2va-8-v12"
         spec = contract.get(alias)
         path = self.root / spec.artifact
+        import sys
+
+        sys.path.insert(0, str(PACKAGE))
         import safetensors_header as st
+        import upstream_contract as up
 
         tensors: dict = {}
         for index in range(3):
             tensors.update(
-                fixtures.pair_tensors(f"transformer.blocks.{index}.attn.qkv_proj", 128, 8, 6)
+                fixtures.pair_tensors(f"transformer_blocks.{index}.attn.to_q", 128, 8, 6)
             )
-        for index in range(50):
-            tensors.update(
-                fixtures.pair_tensors(
-                    f"transformer.blocks.{index}.adaln_proj.linear", 16, 8, 6, alpha=16.0
-                )
-            )
-        # The output-layer modulation pair: rank 16, own alpha, no "adaln" in name.
-        tensors.update(fixtures.pair_tensors("transformer.final_modulation", 16, 8, 6, alpha=16.0))
+        for raw in up.ADALN_RAW_TARGETS:
+            tensors.update(fixtures.pair_tensors(raw, 16, 8, 6, alpha=16.0))
         st.write_safetensors(path, tensors)
 
         report = guard.inspect_artifact(alias, path, expected_sha256=_digest(path))
-        self.assertEqual(report.exit_code, 0, report.as_dict())
+        # The rank-128 main branch is intentionally partial here; what matters is
+        # that the 51 modulation pairs are recognised by their real names.
         self.assertEqual(report.observations["adaln_pairs_by_rank"], 51)
-        self.assertEqual(report.observations["adaln_pairs_by_name"], 50)
-        self.assertIn("adaln_names_partially_undisclosed", {f.code for f in report.findings})
+        self.assertEqual(report.observations["adaln_pairs_by_name"], 51)
+        self.assertEqual(report.observations["adaln_pairs_with_own_alpha"], 51)
+        self.assertNotIn("adaln_names_partially_undisclosed", {f.code for f in report.findings})
 
     def test_v12_partial_adaln_branch_is_refused(self):
         alias = "minimax-h3-turbo-fl2va-8-v12"

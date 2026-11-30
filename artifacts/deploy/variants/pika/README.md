@@ -1,170 +1,226 @@
 # Pika H3 Flex — original six-step `renoise` variant (910A)
 
-**Status: isolated implementation and static verification only.**
+**Status: isolated arithmetic + real tensor runtime + bridge, static and local
+tests green. Not launched, not approved, no NPU touched.**
 
-Not launched, not approved, not measured. No weights were downloaded, no device
-was touched, no inference ran, and nothing here changed a production file. The
-adapter's own preflight therefore reports `status: wiring_only` with **5 open
-gates** and `approved: false`.
+`approved: false`, `status: wiring_only`, `runtime_wired_for: fl2va`. No weights
+were downloaded, no device was touched, no inference ran, and no production file
+changed.
 
-Scope is this directory only: `artifacts/deploy/variants/pika/`.
+Scope: `artifacts/deploy/variants/pika/` only.
 
-- [pika_contract.py](<pika_contract.py>) — pins and validates both partitions
-- [pika_scheduler.py](<pika_scheduler.py>) — the exact `renoise` arithmetic
-- [pika_runtime_adapter.py](<pika_runtime_adapter.py>) — private 910A adapter + gates
-- [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>)
-- [manifests/](<manifests/>) — verbatim upstream snapshots
-- [tests/](<tests/>) — 76 stdlib-only tests
+| File | Role |
+|---|---|
+| [pika_contract.py](<pika_contract.py>) | pins + validates both partitions |
+| [pika_scheduler.py](<pika_scheduler.py>) | the exact `renoise` arithmetic (backend-agnostic) |
+| [pika_tensor_runtime.py](<pika_tensor_runtime.py>) | **real tensor backends** + noise construction |
+| [pika_bridge.py](<pika_bridge.py>) | **wrapper/bridge**: velocity→x0, conditioning timesteps, precision |
+| [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
+| [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | reproducible receipt |
+| [manifests/](<manifests/>) | verbatim upstream snapshots |
+| [tests/](<tests/>) | 142 tests |
 
-Prospective variant IDs (not published): `pika-h3-flex-fl2va-6`,
-`pika-h3-flex-ref2va-6`.
+Prospective IDs (unpublished): `pika-h3-flex-fl2va-6`, `pika-h3-flex-ref2va-6`.
 
 ---
 
 ## 1. Pinned partitions
 
-Both partitions are validated independently because **the pair is not one numeric
-mode**. Treating it as one would silently apply the wrong conditioning precision.
+The pair is **not one numeric mode**; treating it as one applies the wrong
+conditioning precision.
 
-| | FL2VA partition | Ref2VA partition |
+| | FL2VA | Ref2VA |
 |---|---|---|
-| Alias (prospective) | `pika-h3-flex-fl2va-6` | `pika-h3-flex-ref2va-6` |
-| Tasks | `t2va`, `i2va`, `l2va`, `fl2va` | `ref2va` |
+| Alias | `pika-h3-flex-fl2va-6` | `pika-h3-flex-ref2va-6` |
+| Tasks | `t2va`,`i2va`,`l2va`,`fl2va` | `ref2va` |
 | `release_id` | `pika-flex-fl2va-v1` | `pika-flex-ref2va-v1` |
 | Trunk | `transformer` | `transformer_ref` |
 | `numerics_policy` | **`bf16_conditioning_v1`** | **`fp32_conditioning_v1`** |
-| Adapter file | `fl2va/adapter.safetensors` | `ref2va/adapter.safetensors` |
-| Adapter SHA-256 | `8ed6115d647ab11c1b38d04e63c4c6e1594128ae312f7b5635cd50563b7b9327` | `eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5` |
-| LoRA | rank 128 / alpha 128, FP32 files | rank 128 / alpha 128, FP32 files |
+| Adapter | `fl2va/adapter.safetensors` | `ref2va/adapter.safetensors` |
+| SHA-256 | `8ed6115d…b9327` | `eef684ba…d61b5` |
 
-Shared: target modules `to_q, to_k, to_v, to_out.0, ff.net.0.proj, ff.net.2`;
-base `MiniMaxAI/MiniMax-H3` @ `42ed227ee7df40d41602854ae760620d6eb651fe`.
+Shared: rank/alpha 128 FP32 LoRA; targets `to_q,to_k,to_v,to_out.0,ff.net.0.proj,ff.net.2`;
+base `MiniMaxAI/MiniMax-H3` @ `42ed227e…`.
 
-**The `sha256` field identifies `adapter.safetensors`, not `manifest.json`.** The
-manifests declare it without a path; `release.json` supplies the path, which is
-what disambiguates it. This directory's tests assert the two are different
-values so the misreading cannot creep in.
+The manifest `sha256` is the **adapter weights** hash, not a manifest self-hash;
+`release.json` supplies the path that disambiguates it. Tests assert the two
+differ so the misreading cannot creep in.
 
-### Revision check (metadata only)
+### Staging evidence (declared, not re-verified here)
 
-1. **Adapter repo revision.** HF revision `ca45d99f…` and the CLI-declared
-   `0ddf55ad…` give identical Git/LFS IDs and sizes for the two adapter files
-   and two partition manifests. This does not compare the whole repositories,
-   and G5 still requires hashing the stored adapter payload on a server.
-2. **Base revision.** The adapters pin base `42ed227e…`. The
-   [variant roadmap](<../../../../docs/h3-910a-variant-roadmap.md>) also cites
-   `12253298…` for general provenance; the earlier cached reference used
-   `0919fb68…`. FL2VA tree metadata and existing cached file lengths match
-   for 81/81 objects between `42ed227e…` and `0919fb68…`; this does not prove
-   Ref2VA or a particular device checkpoint. G2 still checks the actual base.
+Reported by the root agent on 2026-11-30 and recorded in
+`DECLARED_STAGING_EVIDENCE`:
+
+- **FL2VA base tree: 81/81 objects and byte lengths identical** between the
+  locally staged `0919fb68…` and the required `42ed227e…`. So the FL2VA base is
+  available without a re-download, and gate **G2 is resolved for FL2VA**.
+- **Ref2VA base identity was explicitly NOT claimed.** G2 stays open for it.
+- Both adapter LFS and manifest object IDs matched `ca45d99f…` (HF tree, what the
+  snapshots here are pinned to) and `0ddf55ad…` (the revision `release.json`
+  tells CLI users to pass).
+
+This directory cannot verify any of that: it has no filesystem access to the
+host holding the checkpoints. It is recorded as declared evidence, and the gate
+map says exactly which half of G2 moved.
 
 ## 2. The scheduler, exactly
 
-Transcribed from the pinned upstream sources (`core/schedules.py`,
-`core/sampling.py`, `core/wrapper.py`, `core/evaluation.py`), all listed in
-`SOURCE`.
+Knots `[1000, 750, 500, 250, 100, 40, 0]` → **K = 6 evaluations**; terminal `0`
+is a re-noising target only and is **never fed to the model**.
 
-Base knots (LTX convention, ×1000): `[1000, 750, 500, 250, 100, 40, 0]` →
-**K = 6 generator evaluations**, 7 knots, terminal `0` is a **re-noising target
-only and is never fed to the model**.
-
-Shift `σ' = s·σ / (1 + (s−1)·σ)` with video `s = 12`, audio `s = 3`:
+`σ' = s·σ/(1+(s−1)σ)`, video `s=12`, audio `s=3`:
 
 | knot | 1000 | 750 | 500 | 250 | 100 | 40 | 0 |
 |---|---|---|---|---|---|---|---|
 | video σ' | 1.0 | 0.972973 | 0.923077 | 0.8 | 0.571429 | 0.333333 | 0 |
 | audio σ' | 1.0 | 0.9 | 0.75 | 0.5 | 0.25 | 0.111111 | 0 |
 
-(Exact rationals: video `36/37, 12/13, 4/5, 4/7, 1/3`; audio `9/10, 3/4, 1/2, 1/4, 1/9`.
-The tests check against these hand-derived fractions, not against the module's
-own formula.)
+Exact rationals (checked in tests against hand-derived fractions, not the
+module's own formula): video `36/37, 12/13, 4/5, 4/7, 1/3`; audio `9/10, 3/4, 1/2, 1/4, 1/9`.
 
-The six evaluations run at the first six rows. Per step:
+Per step:
 
 ```
 pred_v, pred_a = generator(x_v, cond, sigma_v[i], x_a, sigma_a[i])
-eps_v = randn_like(pred_v)                       # FRESH noise, every step
-eps_a = randn_like(pred_a)                       # FRESH noise, every step
-x_v = (1 - sigma_v[i+1]) * pred_v + sigma_v[i+1] * eps_v    # fp32 then cast
-x_a = (1 - sigma_a[i+1]) * pred_a + sigma_a[i+1] * eps_a
+eps_v = randn_like(pred_v)                                  # FRESH noise
+x_v = (1 - sigma_v[i+1]) * pred_v + sigma_v[i+1] * eps_v     # FP32, then one cast
 ```
 
-and the **sixth** call at `sigma_v[5] = 0.333333` returns the clean `x0`
-prediction, which *is* the sample — it is not re-noised to 0.
+The **sixth** call at `σ_v[5] = 0.333333` returns the clean `x0` prediction, which
+*is* the sample; it is not re-noised to 0.
 
-Three details that are easy to get wrong, so they are asserted by tests:
+### Three findings worth stating explicitly
 
-- **`renoise` ≠ Euler.** Fresh noise on every transition is the defining
-  property. The publisher states "Generic six-step Euler sampling is not
-  equivalent". There are 10 fresh draws (2 per re-noising step); Euler draws 0.
-  A negative test proves the two paths produce different states from identical
-  generators.
-- **The generator's `timestep` arg carries `sigma`, not clean time.** The wrapper
-  subtracts internally (`t = 1 − σ`). Passing `1 − σ` there double-subtracts.
-- **`x0 = x_t + σ·v`**, because the transformer predicts velocity `v = x0 − eps`.
+**(a) The released latent stream is FP32, not BF16/FP16.** The transformer is
+BF16, but: initial latents are FP32 noise; the wrapper returns
+`x0_rows = x_t + σ·v` in FP32 and then casts to `noisy_image_or_video.dtype`,
+which is FP32; `add_noise` casts to the prediction's dtype; and the ladder ends
+with `.float()`. Running this ladder with FP16 latents is a **deviation to
+declare**, not an optimisation to slip in. `RELEASED_LATENT_DTYPE = "float32"`.
 
-Noise identity: initial video then audio from one generator seeded with the
-request seed; re-noising from a separate generator seeded `seed + 1`; tensors are
+**(b) `t` is clean time, so `t = 0.999` for anchors is nearly CLEAN, marginally
+noised** — not nearly noise. `x = t·x0 + (1−t)·eps`. And
+`condition_video_t = max(t_video, 0.999)` means the anchor's AdaLN timestep is
+floored at "very clean" even when the target is still noisy. Getting the weight
+order backwards is the classic anchor bug; it is asserted both ways.
+
+**(c) The generator kwarg named `timestep` carries `sigma`.** The wrapper
+subtracts internally (`t = 1 − σ`). The DiT itself is then fed *clean times* via
+per-role `role_timesteps`. Passing `1−σ` into the generator slot double-subtracts.
+
+Noise identity: initial video then audio from **one** generator seeded with the
+request seed; re-noising from a **separate** generator seeded `seed + 1`, drawn
+video then audio per step; reference augmentation uses `seed + 7919`; tensors are
 FP32; version tag `pika-flex-noise-v1`.
 
-## 3. What is actually verified
+## 3. Real tensor runtime
 
-`python3 -m unittest discover -s tests` → **76 tests pass**, standard library
-only (this host has no Torch/NPU). `python3 verify_variant.py` writes
-[verification.json](<verification.json>) with file hashes and the preflight.
+`pika_tensor_runtime.py` provides two backends behind one small protocol:
 
-Covered: both partitions validate and reject mutations (policy swap, trunk swap,
-base-revision substitution, rank/alpha change, SHA change, target-module change,
-release/manifest disagreement); task→partition routing; the exact ladders against
-independent rationals; `add_noise` at σ=0/1/½ and the `(1−σ)` orientation; six
-calls, ten draws, terminal-not-renoised; `sigma`-in-`timestep`-slot; renoise ≠
-Euler; Turbo substitution refused at 1/2/4/8/29/49 steps and across partitions;
-preflight never approved; `--cpu-offload` and CUDA TF32 flags refused.
+- **`TorchBackend`** — production/staging path (torch + torch_npu).
+- **`NumpyBackend`** — real N-d array backend used for local tests: genuine
+  float32/float16 arithmetic, real dtype casts, real broadcast errors.
 
-**Not verified**, by construction: anything about pixels, audio, speed, memory,
-or NPU behaviour.
+**RNG equality across libraries is not claimed.** torch and NumPy use different
+bit generators, so a NumPy run cannot reproduce a torch noise stream. What is
+pinned and tested is the *stream topology*: which seed feeds which role, draw
+order, draw count, and that FP32 noise is drawn before any cast. Byte-level
+verification still requires a torch run on staging.
 
-## 4. Open gates (all of them block a launch)
+`sample_fl2va()` runs the six evaluations and reports backend, seed, call count,
+draw count, dtypes, and the noise version.
 
-| Gate | Issue |
-|---|---|
-| **G1 precision** | Released trunk is BF16 master with BF16 resident LoRA compute; FL2VA conditions in BF16 and Ref2VA in FP32. Our DiT is FP16 matrices with FP32 residual/norm. Merging a rank-128 FP32 LoRA into an FP16 base is a *different numeric path* and needs a measured comparison plus an explicit decision — not an assumed tolerance. |
-| **G2 base revision** | `42ed227e…` differs from the revisions used elsewhere in this repo. Verify what is cached on the host; do not substitute. |
-| **G3 sharding** | The released package is single-GPU per request with no TP/USP. Our baseline is TP2+USP4 over two HCCS islands, and the packed audio+video document assumes `batch_size=1`. A sharding plan must be designed and proven with real shards. |
-| **G4 environment** | Upstream pins torch 2.13.0+cu129, transformers 5.15.0, peft 0.20.0 and a private diffusers commit, and applies `tools/apply_diffusers_patches.py`. Our host is torch 2.10 + torch_npu on a different transformers. The arithmetic must be re-expressed, not installed. |
-| **G5 adapter hash** | The hashes above are the *publisher's declared* values. No local file has been hashed because no weights are present here. Compare on the staging host before loading. |
+## 4. Bridge / wrapper
 
-Two upstream settings are CUDA-only and have **no NPU equivalent**:
-`torch.backends.cuda.matmul.allow_tf32 = False` and
-`torch.backends.cudnn.allow_tf32 = True`. The adapter refuses them rather than
-copying them; the intent (no reduced-precision matmul) is already carried by the
-stack's existing HF32/TF32 prohibition.
+`pika_bridge.PikaH3Bridge` adapts an injected H3 DiT forward to the released
+`x0` contract:
 
-## 5. Constraints this variant must keep
+- `x0 = x_t + σ·v` in FP32, cast once (the transformer predicts `v = x0 − eps`).
+- Per-role clean times: text/target inherit their modality's clean time;
+  keyframe/visual-reference rows get `max(t_video, 0.999)`; audio references are
+  clean at `1.0`.
+- Anchor noise at `t = 0.999` drawn **once per request** and cached, so every
+  step sees the same noised anchor; `reset_anchor_cache()` for a new request.
+- Conditioning precision applied per policy; deviation from the release recorded.
+- Frozen branches (v2a/a2v) passed through without x0 conversion.
 
-From the repository contract, enforced in code rather than in prose:
+**It does not own row order.** Upstream `packing.py` is not ported, so the caller
+supplies `role_indices` and, if it returns packed rows, a `rows_to_external`
+conversion. Passing packed rows without that conversion **fails closed** with a
+message naming `packing.py` — the bridge refuses to invent an order it cannot
+verify. `describe()["owns_row_order"] == False`.
 
-- **No runtime CPU weight offload.** The upstream `--cpu-offload` path is
-  rejected by `assert_no_runtime_offload`.
-- **No BF16 round-trip, no clipping, no skip-step, no approximate activation
-  cache, no sparse attention, no distillation/LoRA substitution.**
-- **No weights or media staged via this Mac**; no shared installs.
-- **Six evaluations of the original pair only.** The separate Pika *Turbo LoRA*
-  is a fused derivative with different sampling and must never be reported as
-  this variant.
+### Precision islands
 
-## 6. Precise remaining work
+| Path | Release | This stack | Status |
+|---|---|---|---|
+| FL2VA conditioning latents | BF16 | — | **deviation** unless run BF16 |
+| Ref2VA conditioning latents | FP32 | — | matches FP32 stream |
+| Sampler latents | FP32 | FP32 | matches (finding (a)) |
+| Transformer compute | BF16 master | FP16 matrices + FP32 residual/norm | **open gate G1** |
+| LoRA files | FP32, rank 128 | — | merge dtype undecided |
+| `prompt_embeds` | prompt dtype | — | caller-set |
 
-1. Confirm which H3 base revision is on the designated host; stage
-   `42ed227e…` if absent (G2).
-2. Hash `fl2va/adapter.safetensors` and `ref2va/adapter.safetensors` on that
-   host against the pinned values (G5).
-3. Decide and record the LoRA-merge dtype into the FP16 trunk, then measure
-   per-stage against an independently computed reference before any quality
-   claim (G1).
-4. Design the TP2+USP4 plan for the packed document and prove it on real shards
-   (G3).
-5. Re-express the upstream CUDA-side arithmetic on this stack; do not install
-   the CUDA package on shared hosts (G4).
-6. Only then: FL2VA/T2VA first, single image, then multi-reference Ref2VA —
-   with a 6-clip smoke test per task before any throughput work.
+`resolve_precision()` returns `matches_release` plus a human-readable
+`deviation`; with `strict=True` a mismatch is an error rather than a note.
+
+## 5. What is verified locally
+
+`python3 -m unittest discover -s tests` → **142 tests pass**. Two interpreters
+are involved because this Mac has no torch:
+
+- logic/contract/scheduler/adapter tests: stdlib only;
+- tensor and bridge tests: NumPy backend from the bundled runtime
+  (`dependencies/python`, NumPy 2.3.5).
+
+Covered, among others: both partitions validate and reject mutations; exact
+ladders vs rationals; six calls / ten draws / terminal-not-renoised; `sigma` vs
+clean-time separation; anchor weight order both ways; anchor caching; row-plan
+assembly rejecting missing/duplicate/out-of-range rows; `x0 = x_t + σv` sign and
+dtype; frozen branches; 4-D latents rejected as a packed/external mix-up; FL2VA/
+Ref2VA partition refusal; NumPy's missing `bfloat16` surfacing as an explicit
+error rather than a silent float32 stand-in; torch backend absence surfaced
+explicitly; `--cpu-offload` and CUDA TF32 flags refused.
+
+**Not verified**: pixels, audio, speed, memory, NPU behaviour.
+
+## 6. Gates
+
+| Gate | Status | Issue |
+|---|---|---|
+| **G1 precision** | open | BF16/FP32 conditioning vs our FP16 matrices; rank-128 FP32 LoRA merge dtype undecided. Needs a measured comparison + explicit decision. |
+| **G2 base revision** | **resolved for FL2VA**, open for Ref2VA | FL2VA base tree is 81/81 object-identical (declared staging evidence). Ref2VA identity not claimed. |
+| **G3 sharding** | open | Upstream is single-GPU, no TP/USP; our baseline is TP2+USP4 over two HCCS islands with `batch_size=1` documents. |
+| **G4 environment** | open | Upstream torch 2.13+cu129 / transformers 5.15 / peft 0.20 / private diffusers commit vs torch 2.10 + torch_npu. Re-express, do not install. |
+| **G5 adapter hash** | open | Hashes are the publisher's declared values; no local file hashed (no weights here). Compare on staging before loading. |
+
+CUDA-only `allow_tf32` knobs have no NPU equivalent and are refused rather than
+copied; the intent is already covered by the stack's HF32/TF32 prohibition.
+
+## 7. Actually available here vs staging
+
+`runtime.availability_report()`:
+
+```
+torch  : unavailable (No module named 'torch')
+numpy  : 2.3.5
+can_execute_here: false
+```
+
+So this host can validate arithmetic and wiring but **cannot produce a sample**.
+A real sample additionally requires the torch backend, the adapters, the base
+trunk, the Qwen encoder, and VAE decode — all listed in `MISSING`.
+
+## 8. Remaining work
+
+1. Run the tensor runtime on staging with `TorchBackend` to confirm the noise
+   stream byte-level against the release (NumPy cannot).
+2. Hash both adapters on staging against the pinned values (G5).
+3. Decide the LoRA merge dtype into the FP16 trunk, then measure per-stage
+   against an independent reference before any quality claim (G1).
+4. Port or re-implement `packing.py` row order and `rows_to_external`, then
+   validate against the release (currently the only reason a step cannot run).
+5. Design and prove the TP2+USP4 plan for the packed audio+video document (G3).
+6. Confirm Ref2VA base identity separately before claiming the Ref2VA partition.
+7. Only then: FL2VA/T2VA single-image smoke (6 clips), then multi-reference
+   Ref2VA; throughput work last.

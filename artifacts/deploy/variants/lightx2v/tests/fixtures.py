@@ -57,7 +57,8 @@ def pair_tensors(
         f"{module}.lora_B.weight": (dtype, (out_features, rank), encode(b)),
     }
     if alpha is not None:
-        out[f"{module}.alpha"] = ("F32", (1,), np.asarray([alpha], dtype="<f4").tobytes())
+        # Verified artifact shape: rank-0 [] BF16 scalars, not [1] F32.
+        out[f"{module}.alpha"] = ("BF16", (), bf16_payload([alpha]))
     return out
 
 
@@ -83,10 +84,15 @@ def lora_file(
             modules_here = [f"{prefix}blocks.{index}.attn.{name}_proj" for name in ("q", "k", "v")]
         for module_here in modules_here:
             tensors.update(pair_tensors(module_here, rank, in_features, out_features))
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import upstream_contract as _up
+
     for index in range(adaln_pairs):
+        raw = _up.ADALN_RAW_TARGETS[index]
         tensors.update(
             pair_tensors(
-                f"{prefix}blocks.{index}.adaln_proj.linear",
+                raw,
                 adaln_rank,
                 in_features,
                 out_features,
@@ -167,3 +173,70 @@ def corrupt_offsets(path: Path) -> None:
         break
     blob = json.dumps(header, separators=(",", ":")).encode()
     path.write_bytes(struct.pack("<Q", len(blob)) + blob + raw[8 + length :])
+
+def v12_header_facts(*, with_adaln: bool = True, adaln_rank: int = 16,
+                     main_rank: int = 128, alpha: float = 128.0,
+                     adaln_alpha: float = 16.0, alpha_shape: tuple = (),
+                     filename=None) -> dict:
+    """Header facts shaped exactly like the verified v1.2 artifact (no payload)."""
+
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import upstream_contract as up
+
+    facts: dict = {}
+    meta = {"alpha": str(alpha)} if alpha is not None else {}
+    for prefix, count in up.BLOCK_PREFIXES:
+        for index in range(count):
+            for suffix in up.RAW_TARGET_SUFFIXES:
+                in_dim, out_dim = up.RAW_TARGET_DIMS[suffix]
+                raw = f"{prefix}.{index}.{suffix}"
+                facts[f"{raw}.lora_A.default.weight"] = ("BF16", (main_rank, in_dim))
+                facts[f"{raw}.lora_B.default.weight"] = ("BF16", (out_dim, main_rank))
+                facts[f"{raw}.alpha"] = ("BF16", alpha_shape)
+    if with_adaln:
+        for raw in up.ADALN_RAW_TARGETS:
+            suffix = "norm_out.linear" if raw == up.ADALN_NORM_TARGET else "adaln_proj.linear"
+            in_dim, out_dim = up.ADALN_TARGET_DIMS[suffix]
+            facts[f"{raw}.lora_A.default.weight"] = ("BF16", (adaln_rank, in_dim))
+            facts[f"{raw}.lora_B.default.weight"] = ("BF16", (out_dim, adaln_rank))
+            facts[f"{raw}.alpha"] = ("BF16", alpha_shape)
+    return {"artifact": facts, "metadata": meta, "filename": filename}
+
+
+def native_base_facts(*, adaln_dtype: str = "BF16", qkv_dtype: str = "BF16",
+                      merged_dtype: str = "BF16") -> dict:
+    """Header facts shaped like the round-122 native base transformer."""
+
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import upstream_contract as up
+
+    facts: dict = {}
+    for index in range(50):
+        facts[f"blocks.{index}.attn.qkv_proj.weight"] = (qkv_dtype, (21504, 5376))
+        facts[f"blocks.{index}.attn.out_proj.weight"] = (merged_dtype, (5376, 7168))
+        facts[f"blocks.{index}.mlp.fc1.weight"] = (merged_dtype, (28672, 5376))
+        facts[f"blocks.{index}.mlp.fc2.weight"] = (merged_dtype, (5376, 14336))
+        facts[f"blocks.{index}.adaln_proj.linear.weight"] = (adaln_dtype, (96768, 2688))
+    for index in range(2):
+        facts[f"token_refiner.blocks.{index}.attn.qkv_proj.weight"] = (qkv_dtype, (21504, 5376))
+        facts[f"token_refiner.blocks.{index}.attn.out_proj.weight"] = (merged_dtype, (5376, 7168))
+        facts[f"token_refiner.blocks.{index}.mlp.fc1.weight"] = (merged_dtype, (28672, 5376))
+        facts[f"token_refiner.blocks.{index}.mlp.fc2.weight"] = (merged_dtype, (5376, 14336))
+    facts["final_layer.adaln_proj.linear.weight"] = (adaln_dtype, (10752, 2688))
+    return facts
+
+
+def write_alpha_probe(path: Path, *, main: float = 128.0, adaln: float = 16.0) -> Path:
+    """Tiny container with rank-0 BF16 alpha scalars for stdlib-decode tests."""
+
+    st.write_safetensors(
+        path,
+        {
+            "ok_main.alpha": ("BF16", (), bf16_payload([main])),
+            "ok_adaln.alpha": ("BF16", (), bf16_payload([adaln])),
+            "bad_main.alpha": ("BF16", (), bf16_payload([main / 2])),
+        },
+    )
+    return path

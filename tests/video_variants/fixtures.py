@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Iterable, Sequence
 
-from . import schema
+from . import provenance, schema
 
 BASE_UNIX = 1_800_000_000.0  # arbitrary fixed epoch for reproducible tests
 
@@ -53,6 +53,12 @@ def make_receipt(
     prompt: str = "a red ball bouncing left to right",
     images: Sequence[str] = ("first.png", "last.png"),
     media_tag: str | None = None,
+    provenance_source: str = "synthetic",
+    attempt_index: int = 1,
+    attempt_logical_id: str | None = None,
+    attempt_kind: str = "primary",
+    retry_of_evidence_id: str | None = None,
+    attempt_reason: str | None = None,
 ) -> dict[str, Any]:
     """Build one schema-valid receipt dict (not yet validated)."""
     submitted = BASE_UNIX + float(submitted_offset_s)
@@ -113,6 +119,19 @@ def make_receipt(
             "audio_samples": 165600,
         },
         "purpose": purpose,
+        "provenance": {
+            "source": provenance_source,
+            "generated_by": "tests.video_variants.fixtures",
+            "recorded_by": None,
+            "attestation_sha256": None,
+        },
+        "attempt": {
+            "index": int(attempt_index),
+            "logical_id": attempt_logical_id or request_id,
+            "kind": attempt_kind,
+            "retry_of_evidence_id": retry_of_evidence_id,
+            "reason": attempt_reason,
+        },
     }
     return receipt
 
@@ -265,16 +284,38 @@ def demo_receipts() -> list[dict[str, Any]]:
         )
     )
 
-    # Same request_id as an existing POST: a retry that must be counted once.
+    # Same request_id as an existing POST: a duplicate POST that must be counted once.
     receipts.append(
         make_receipt(
-            evidence_id="ev-turbo-0-retry",
+            evidence_id="ev-turbo-0-dup-post",
             request_id="req-turbo-0",
             variant=turbo,
             variant_kind="distilled_lora",
             submitted_offset_s=0.0,
             service_s=44.0,
             steps=8,
+            attempt_index=2,
+            attempt_kind="duplicate_post",
+            retry_of_evidence_id="ev-turbo-0",
+            attempt_reason="lost client response; re-POST",
+        )
+    )
+    # A genuine retry with a new request_id: it costs card time (attempts) but must
+    # not be counted as an extra completed job under the same logical request.
+    receipts.append(
+        make_receipt(
+            evidence_id="ev-turbo-0-retry",
+            request_id="req-turbo-0-retry1",
+            variant=turbo,
+            variant_kind="distilled_lora",
+            submitted_offset_s=250.0,
+            service_s=44.0,
+            steps=8,
+            attempt_index=2,
+            attempt_logical_id="req-turbo-0",
+            attempt_kind="retry",
+            retry_of_evidence_id="ev-turbo-0",
+            attempt_reason="client timeout after submit",
         )
     )
     return receipts
@@ -282,6 +323,65 @@ def demo_receipts() -> list[dict[str, Any]]:
 
 def validated_demo() -> list[dict[str, Any]]:
     return [schema.validate_receipt(receipt) for receipt in demo_receipts()]
+
+
+CONTRACT_STUB_NOTE = (
+    "Structurally complete live-provenance receipt for exercising the evaluator's "
+    "positive path. Every hash here is a contract stub, not a measurement: never "
+    "use these receipts as evidence of a real run."
+)
+
+
+def contract_live_receipt(**kwargs: Any) -> dict[str, Any]:
+    """Build a structurally live-provenance receipt (contract stub, not a measurement).
+
+    The provenance chain (claimed host, lease, fully-resident residency, verified
+    no-offload proof, attestation) is complete so tests can exercise the only path
+    that may reach PASS. ``media_tag`` defaults to a clearly-labelled stub value.
+    """
+    kwargs.setdefault("media_tag", "contract-stub-not-a-measurement")
+    receipt = make_receipt(provenance_source="live", **kwargs)
+    receipt["provenance"].update(
+        {
+            "recorded_by": "tests.video_variants.fixtures.contract_live_receipt",
+            "attestation_sha256": _digest("contract-stub-attestation"),
+        }
+    )
+    # Build a real proof record and hash it through the same validator a live
+    # operator would use; the stub command/output are clearly labelled.
+    proof = provenance.build_no_offload_proof(
+        host_source="claimed_owned",
+        lease_id="lease-contract-stub",
+        captured_unix=BASE_UNIX,
+        command="contract stub: npu-smi info + ps rss (not a real probe)",
+        output_sha256=_digest("contract-stub-probe-output"),
+        devices=[
+            {
+                "index": index,
+                "total_memory_bytes": 34_359_738_368,
+                "used_memory_bytes": 30_000_000_000,
+                "resident_parameters_bytes": 28_000_000_000,
+            }
+            for index in range(8)
+        ],
+        host_rss_bytes=1_000_000_000,
+    )
+    receipt["runtime"].update(
+        {
+            "host_source": "claimed_owned",
+            "lease_id": "lease-contract-stub",
+            "device_residency": {"mode": "fully_resident", "max_host_bytes_offloaded": 0},
+            "no_cpu_offload": provenance.proof_for_receipt(proof),
+        }
+    )
+    receipt["provenance"]["attestation_sha256"] = schema.canonical_sha256(
+        {
+            "receipt_evidence_id": receipt["evidence_id"],
+            "no_offload_evidence_sha256": receipt["runtime"]["no_cpu_offload"]["evidence_sha256"],
+            "note": "contract stub attestation, not a real measurement",
+        }
+    )
+    return receipt
 
 
 # A minimal, schema-valid quality item list for the blind-review demo.

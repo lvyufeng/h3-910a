@@ -19,14 +19,18 @@ from pathlib import Path
 PACKAGE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE_DIR))
 
+import pika_bridge as bridge  # noqa: E402
 import pika_contract as contract  # noqa: E402
 import pika_runtime_adapter as adapter  # noqa: E402
 import pika_scheduler as sched  # noqa: E402
+import pika_tensor_runtime as runtime  # noqa: E402
 
 TRACKED = (
     "pika_contract.py",
     "pika_scheduler.py",
     "pika_runtime_adapter.py",
+    "pika_tensor_runtime.py",
+    "pika_bridge.py",
     "verify_variant.py",
     "manifests/fl2va.manifest.json",
     "manifests/ref2va.manifest.json",
@@ -35,11 +39,21 @@ TRACKED = (
     "tests/test_pika_contract.py",
     "tests/test_pika_scheduler.py",
     "tests/test_pika_adapter.py",
+    "tests/test_pika_tensor_runtime.py",
+    "tests/test_pika_bridge.py",
 )
 
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _numpy_available() -> bool:
+    try:
+        runtime.NumpyBackend()
+    except runtime.RuntimeUnavailable:
+        return False
+    return True
 
 
 def build_receipt() -> dict:
@@ -77,6 +91,26 @@ def build_receipt() -> dict:
         },
         "step_plans": plans,
         "preflight": preflight,
+        "tensor_runtime": {
+            "availability": runtime.availability_report(),
+            "released_latent_dtype": runtime.RELEASED_LATENT_DTYPE,
+            "noise_dtype": runtime.NOISE_DTYPE,
+            "seed_offsets": {
+                "initial": runtime.INITIAL_SEED_OFFSET,
+                "renoise": runtime.RENOISE_SEED_OFFSET,
+                "augmentation": runtime.AUGMENTATION_SEED_OFFSET,
+            },
+        },
+        "bridge": {
+            "keyframe_noise_aug": bridge.KEYFRAME_NOISE_AUG,
+            "roles": list(bridge.ROLES),
+            "owns_row_order": False,
+            "row_order_seam": "caller-supplied role_indices; upstream packing.py not ported",
+            "describe_fl2va": bridge.PikaH3Bridge(
+                lambda **kw: (None, None), backend=runtime.NumpyBackend(), partition=contract.FL2VA,
+                latent_dtype="float32",
+            ).describe() if _numpy_available() else "unavailable",
+        },
         "file_sha256": {name: sha256_file(PACKAGE_DIR / name) for name in TRACKED},
         "claims": {
             "weights_downloaded": False,

@@ -53,6 +53,13 @@ ALPHA_SUFFIXES = (".alpha", ".lora_alpha.default", ".lora_alpha")
 ADALN_HINT = re.compile(r"adaln", re.IGNORECASE)
 
 
+def ADALN_BLOCK_TEMPLATE_RE(template: str):
+    """Turn ``transformer_blocks.{index}.adaln_proj.linear`` into a full-match regex."""
+
+    pattern = re.escape(template).replace(r"\{index\}", r"\d+")
+    return re.compile(rf"^{pattern}$")
+
+
 @dataclass
 class Finding:
     code: str
@@ -219,6 +226,22 @@ def inspect_artifact(alias: str, artifact: Path, *, expected_sha256: str | None 
         report.fail("malformed_lora_pair", f"{len(mismatched)} bad pair(s): {mismatched[:5]}")
 
     report.observations["module_count"] = len(pairs)
+    if spec.main_pair_count is not None:
+        main_only = (
+            len([m for m in pairs if _rank_of(pairs, entries, m) == spec.rank])
+            if spec.adaln.present
+            else len(pairs)
+        )
+        report.observations["main_pair_count"] = main_only
+        report.observations["main_pair_count_expected"] = spec.main_pair_count
+        # Exact inventory enforcement lives in oracle.py, which validates the
+        # complete published target set (312 + 51) against header facts.
+        if main_only != spec.main_pair_count:
+            report.note(
+                "pair_count_differs_from_published",
+                f"measured {main_only} rank-{spec.rank} pairs, published inventory is "
+                f"{spec.main_pair_count}; oracle.py enforces the exact set",
+            )
     report.observations["rank_histogram"] = {str(k): v for k, v in sorted(ranks.items())}
 
     # --- main branch rank ------------------------------------------------
@@ -333,7 +356,17 @@ def _check_adaln(
     # (the output layer is the likely one) must not be treated as a mismatch:
     # it is reported, and the structural evidence decides.
     rank_matched = [m for m in pairs if _rank_of(pairs, entries, m) == adaln.rank]
-    named = set(adaln_modules)
+    if adaln.key_prefix_known and adaln.norm_module and adaln.block_module_template:
+        # Verified key names: the output norm carries no "adaln" substring, so
+        # match it explicitly instead of relying on the name hint.
+        named = {
+            m
+            for m in pairs
+            if m == adaln.norm_module
+            or ADALN_BLOCK_TEMPLATE_RE(adaln.block_module_template).match(m)
+        }
+    else:
+        named = set(adaln_modules)
     by_rank = set(rank_matched)
     report.observations["adaln_expected_pairs"] = adaln.expected_pairs
     report.observations["adaln_pairs_by_rank"] = len(by_rank)

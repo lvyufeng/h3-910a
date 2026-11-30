@@ -55,17 +55,22 @@ TASK_FAMILY: Final = "fl2va"
 
 @dataclass(frozen=True)
 class AdalnSpec:
-    """Timestep-modulation branch carried by ``8step_v1.2`` only."""
+    """Timestep-modulation branch carried by ``8step_v1.2`` only.
+
+    Key names are now **verified**, not guessed: the 51 pairs live at
+    ``transformer_blocks.{0..49}.adaln_proj.linear`` plus ``norm_out.linear`` in
+    the Diffusers layout (upstream loader rev ``8656334235``), and map to
+    ``blocks.{i}.adaln_proj.linear`` / ``final_layer.adaln_proj.linear``.
+    """
 
     present: bool
     rank: int | None = None
     #: Number of adapters: 50 DiT blocks + the output layer.
     expected_pairs: int | None = None
-    #: Recipe: "applied at their own scale * alpha / rank (16 / 16)".
+    #: Recipe/artifact: every pair stores its own alpha, applied as alpha/rank.
     alpha: int | None = None
-    #: The recipe states "a rank-16 pair on the AdaLN projection of each of the
-    #: 50 DiT blocks and of the output layer" but does NOT publish tensor key
-    #: names.  The mapping is therefore discovered on the server, never guessed.
+    block_module_template: str | None = None
+    norm_module: str | None = None
     key_prefix_known: bool = False
 
 
@@ -84,6 +89,8 @@ class VariantContract:
     audio_flow_shift: float = AUDIO_FLOW_SHIFT
     alpha: int | None = None
     rank: int = LORA_RANK
+    #: Expected number of rank-128 pairs; ``None`` when not verified.
+    main_pair_count: int | None = None
     adaln: AdalnSpec = field(default_factory=lambda: AdalnSpec(present=False))
     #: Diffusers layout is required; the publisher's ``_comfyui_`` exports fuse
     #: QKV into one projection and the upstream recipe refuses them by name.
@@ -117,6 +124,7 @@ VARIANTS: Final[dict[str, VariantContract]] = {
         notes=(
             "balanced/fast draft tier; 768p artefact trained at 1344x768 with shift 6",
             "recipe note: 'none -> 8' applies to 4step_v0.1 only, not to this file",
+            "pair count not re-verified this round; only the v1.2 file was header-verified",
         ),
     ),
     "minimax-h3-turbo-fl2va-8-v12": VariantContract(
@@ -128,11 +136,20 @@ VARIANTS: Final[dict[str, VariantContract]] = {
         denoiser_forwards=8,
         flow_shift=12.0,
         alpha=128,
-        adaln=AdalnSpec(present=True, rank=16, expected_pairs=51, alpha=16),
+        adaln=AdalnSpec(
+            present=True,
+            rank=16,
+            expected_pairs=51,
+            alpha=16,
+            block_module_template="transformer_blocks.{index}.adaln_proj.linear",
+            norm_module="norm_out.linear",
+            key_prefix_known=True,
+        ),
+        main_pair_count=312,
         notes=(
             "the only _768p artefact that runs at flow_shift 12",
-            "adds a rank-16 AdaLN/timestep-modulation branch on top of the rank-128 pair",
-            "key names are unpublished upstream: discover them on the server",
+            "312 rank-128 pairs (50 blocks + 2 refiner blocks) x 6 targets, header-verified",
+            "51 rank-16 AdaLN pairs at transformer_blocks.N.adaln_proj.linear + norm_out.linear",
         ),
     ),
 }

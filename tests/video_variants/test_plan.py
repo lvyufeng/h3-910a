@@ -60,6 +60,12 @@ class PlannerTests(unittest.TestCase):
         with self.assertRaisesRegex(plan.PlanError, "ambiguous"):
             build(warm_states=["warm_ref_hit", "cached"])
 
+    def test_receipt_requirements_name_provenance_and_attempts(self) -> None:
+        requirements = " ".join(build()["receipt_requirements"])
+        self.assertIn("provenance.source=live", requirements)
+        self.assertIn("no_cpu_offload.verified=true", requirements)
+        self.assertIn("attempt.index", requirements)
+
     def test_p95_sample_floor_defaults_to_40(self) -> None:
         built = build()
         self.assertEqual(built["sampling"]["min_samples_for_p95"], 40)

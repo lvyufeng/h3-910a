@@ -56,6 +56,15 @@ def warm_state_known(state: str) -> bool:
 
 SUPPORTED_STATUSES = ("completed", "failed", "cancelled")
 SUPPORTED_PURPOSES = ("throughput", "quality", "repeatability")
+
+# Provenance: synthetic fixtures and replays must never be able to reach a PASS
+# or a live-vs-live comparison. ``live`` is the only class usable for decisions.
+PROVENANCE_SOURCES = ("live", "synthetic", "replay")
+EVIDENCE_CLASSES = ("live", "synthetic", "replay", "unknown")
+HOST_SOURCES = ("claimed_owned", "dormant_opt_in", "ci_opt_in")
+DEVICE_RESIDENCY_MODES = ("fully_resident", "cpu_offload", "distributed_layerwise_offload")
+NO_OFFLOAD_METHODS = ("operator_memory_evidence", "npu_mem_and_process_rss")
+ATTEMPT_KINDS = ("primary", "retry", "duplicate_post")
 RELATIVE_TIME_TOLERANCE_S = 0.05  # only checks cross-field consistency
 
 
@@ -152,6 +161,34 @@ def validate_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
     evidence_id = _require_str(receipt.get("evidence_id"), "evidence_id", problems)
     request_id = _require_str(receipt.get("request_id"), "request_id", problems)
 
+    # Provenance: absent means "unknown" (never live). Synthetic fixtures must
+    # declare themselves so they cannot be mistaken for device evidence.
+    provenance_source = "unknown"
+    provenance_generated_by: str | None = None
+    provenance_recorded_by: str | None = None
+    provenance_attestation: str | None = None
+    provenance_raw = receipt.get("provenance")
+    if provenance_raw is not None:
+        provenance = _require_mapping(provenance_raw, "provenance", problems)
+        provenance_source = _require_str(provenance.get("source"), "provenance.source", problems)
+        if provenance_source and provenance_source not in PROVENANCE_SOURCES:
+            problems.append(
+                f"provenance.source must be one of {PROVENANCE_SOURCES}, got {provenance_source!r}"
+            )
+        for name in ("generated_by", "recorded_by"):
+            value = provenance.get(name)
+            if value is not None:
+                text = _require_str(value, f"provenance.{name}", problems)
+                if name == "generated_by":
+                    provenance_generated_by = text
+                else:
+                    provenance_recorded_by = text
+        attestation_raw = provenance.get("attestation_sha256")
+        if attestation_raw is not None:
+            provenance_attestation = _require_sha(
+                attestation_raw, "provenance.attestation_sha256", problems
+            )
+
     variant = _require_mapping(receipt.get("variant"), "variant", problems)
     variant_id = _require_str(variant.get("id"), "variant.id", problems)
     variant_kind = _require_str(variant.get("kind"), "variant.kind", problems)
@@ -168,6 +205,129 @@ def validate_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
     else:
         for name, digest in sources_sha.items():
             _require_sha(digest, f"runtime.sources_sha256[{name!r}]", problems)
+
+    # Host source and no-offload proof. Optional for synthetic/replay receipts
+    # (the fields are meaningless there), mandatory for live evidence below.
+    host_source: str | None = None
+    host_source_raw = runtime.get("host_source")
+    if host_source_raw is not None:
+        host_source = _require_str(host_source_raw, "runtime.host_source", problems)
+        if host_source not in HOST_SOURCES:
+            problems.append(f"runtime.host_source must be one of {HOST_SOURCES}, got {host_source!r}")
+    lease_id: str | None = None
+    if runtime.get("lease_id") is not None:
+        lease_id = _require_str(runtime.get("lease_id"), "runtime.lease_id", problems)
+
+    residency_mode: str | None = None
+    max_host_bytes: int | None = None
+    residency_raw = runtime.get("device_residency")
+    if residency_raw is not None:
+        residency = _require_mapping(residency_raw, "runtime.device_residency", problems)
+        mode_raw = residency.get("mode")
+        # ``None`` is accepted only as an "absent" placeholder so that a normalised
+        # synthetic receipt can be re-validated (round trip). Live evidence still
+        # requires an explicit mode below.
+        if mode_raw is None and provenance_source != "live":
+            pass
+        else:
+            residency_mode = _require_str(
+                mode_raw, "runtime.device_residency.mode", problems
+            )
+        if residency_mode and residency_mode not in DEVICE_RESIDENCY_MODES:
+            problems.append(
+                f"runtime.device_residency.mode must be one of {DEVICE_RESIDENCY_MODES}, "
+                f"got {residency_mode!r}"
+            )
+        if residency.get("max_host_bytes_offloaded") is not None:
+            max_host_bytes = _require_int(
+                residency.get("max_host_bytes_offloaded"),
+                "runtime.device_residency.max_host_bytes_offloaded",
+                problems,
+                minimum=0,
+            )
+
+    no_offload_verified: bool | None = None
+    no_offload_method: str | None = None
+    no_offload_evidence: str | None = None
+    proof_raw = runtime.get("no_cpu_offload")
+    if proof_raw is not None:
+        proof = _require_mapping(proof_raw, "runtime.no_cpu_offload", problems)
+        verified = proof.get("verified")
+        if verified is None and provenance_source != "live":
+            pass  # absent placeholder from a normalised synthetic receipt
+        elif not isinstance(verified, bool):
+            problems.append("runtime.no_cpu_offload.verified must be a boolean")
+        else:
+            no_offload_verified = verified
+        method = proof.get("method")
+        if method is not None:
+            no_offload_method = _require_str(method, "runtime.no_cpu_offload.method", problems)
+            if no_offload_method not in NO_OFFLOAD_METHODS:
+                problems.append(
+                    f"runtime.no_cpu_offload.method must be one of {NO_OFFLOAD_METHODS}, "
+                    f"got {no_offload_method!r}"
+                )
+        if proof.get("evidence_sha256") is not None:
+            no_offload_evidence = _require_sha(
+                proof.get("evidence_sha256"), "runtime.no_cpu_offload.evidence_sha256", problems
+            )
+
+    if provenance_source == "live":
+        if host_source is None:
+            problems.append("live receipt requires runtime.host_source (claimed_owned/dormant_opt_in/ci_opt_in)")
+        if lease_id is None:
+            problems.append("live receipt requires runtime.lease_id (proof of an explicitly claimed host)")
+        if residency_mode is None:
+            problems.append("live receipt requires runtime.device_residency.mode")
+        elif residency_mode != "fully_resident":
+            problems.append(
+                "live receipt must prove fully-resident execution; "
+                f"runtime.device_residency.mode is {residency_mode!r} (no runtime CPU offload allowed)"
+            )
+        if no_offload_verified is not True:
+            problems.append("live receipt requires runtime.no_cpu_offload.verified = true")
+        if no_offload_method is None:
+            problems.append("live receipt requires runtime.no_cpu_offload.method")
+        if no_offload_evidence is None:
+            problems.append("live receipt requires runtime.no_cpu_offload.evidence_sha256")
+        if provenance_attestation is None:
+            problems.append("live receipt requires provenance.attestation_sha256")
+
+    # Attempt / retry bookkeeping.
+    attempt_index = 1
+    attempt_logical_id = request_id
+    attempt_kind = "primary"
+    attempt_retry_of: str | None = None
+    attempt_reason: str | None = None
+    attempt_raw = receipt.get("attempt")
+    if attempt_raw is not None:
+        attempt = _require_mapping(attempt_raw, "attempt", problems)
+        attempt_index = _require_int(attempt.get("index"), "attempt.index", problems, minimum=1)
+        logical_id_raw = attempt.get("logical_id")
+        if logical_id_raw is not None:
+            attempt_logical_id = _require_str(logical_id_raw, "attempt.logical_id", problems)
+        attempt_kind = _require_str(attempt.get("kind", "primary"), "attempt.kind", problems)
+        if attempt_kind and attempt_kind not in ATTEMPT_KINDS:
+            problems.append(f"attempt.kind must be one of {ATTEMPT_KINDS}, got {attempt_kind!r}")
+        retry_of_raw = attempt.get("retry_of_evidence_id")
+        if retry_of_raw is not None:
+            attempt_retry_of = _require_str(
+                retry_of_raw, "attempt.retry_of_evidence_id", problems
+            )
+            if attempt_retry_of == evidence_id:
+                problems.append("attempt.retry_of_evidence_id must not reference the receipt itself")
+        if attempt.get("reason") is not None:
+            attempt_reason = _require_str(attempt.get("reason"), "attempt.reason", problems)
+        if attempt_kind == "primary":
+            if attempt_index != 1:
+                problems.append("primary attempt must have attempt.index == 1")
+            if attempt_retry_of is not None:
+                problems.append("primary attempt must not set attempt.retry_of_evidence_id")
+        elif attempt_kind in ("retry", "duplicate_post"):
+            if attempt_index < 2:
+                problems.append(f"{attempt_kind} attempt must have attempt.index >= 2")
+            if attempt_retry_of is None:
+                problems.append(f"{attempt_kind} attempt requires attempt.retry_of_evidence_id")
 
     workload = _require_mapping(receipt.get("workload"), "workload", problems)
     resolution = _require_mapping(workload.get("resolution"), "workload.resolution", problems)
@@ -305,6 +465,17 @@ def validate_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
                 "card_count": card_count,
                 "precision": precision,
                 "sources_sha256": dict(sources_sha),
+                "host_source": host_source,
+                "lease_id": lease_id,
+                "device_residency": {
+                    "mode": residency_mode,
+                    "max_host_bytes_offloaded": max_host_bytes,
+                },
+                "no_cpu_offload": {
+                    "verified": no_offload_verified,
+                    "method": no_offload_method,
+                    "evidence_sha256": no_offload_evidence,
+                },
             },
             "workload": {
                 "resolution": {"width": width, "height": height, "label": resolution_label},
@@ -343,12 +514,68 @@ def validate_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
                 "audio_samples": audio_samples,
             },
             "purpose": purpose,
+            "provenance": {
+                "source": provenance_source,
+                "generated_by": provenance_generated_by,
+                "recorded_by": provenance_recorded_by,
+                "attestation_sha256": provenance_attestation,
+            },
+            "attempt": {
+                "index": attempt_index,
+                "logical_id": attempt_logical_id,
+                "kind": attempt_kind,
+                "retry_of_evidence_id": attempt_retry_of,
+                "reason": attempt_reason,
+            },
         }
     )
     # queue_wait is derived purely from timestamps; :func:`validate_receipt`
     # already proved the operator-supplied value agrees within tolerance.
     normalised["receipt_sha256"] = canonical_sha256(normalised)
     return normalised
+
+
+# --------------------------------------------------------------------------- #
+# Provenance classification
+# --------------------------------------------------------------------------- #
+def evidence_class(receipt: Mapping[str, Any]) -> str:
+    """Classify a receipt as usable evidence.
+
+    Only ``live`` may reach a PASS or a live-vs-live comparison. ``synthetic``
+    and ``replay`` receipts are descriptive only; missing provenance is
+    ``unknown`` (also ineligible). The live check is repeated here defensively
+    on top of schema validation: source, claimed host, fully-resident mode and
+    verified no-offload proof must all be present.
+    """
+    provenance = receipt.get("provenance") or {}
+    source = str(provenance.get("source", "unknown"))
+    if source in ("synthetic", "replay"):
+        return source
+    if source != "live":
+        return "unknown"
+    runtime = receipt.get("runtime") or {}
+    residency = runtime.get("device_residency") or {}
+    proof = runtime.get("no_cpu_offload") or {}
+    if (
+        runtime.get("host_source") in HOST_SOURCES
+        and residency.get("mode") == "fully_resident"
+        and proof.get("verified") is True
+        and proof.get("evidence_sha256")
+        and provenance.get("attestation_sha256")
+    ):
+        return "live"
+    return "unknown"
+
+
+def logical_request_id(receipt: Mapping[str, Any]) -> str:
+    """Group key for attempts of one intended request (defaults to request_id)."""
+    attempt = receipt.get("attempt") or {}
+    return str(attempt.get("logical_id") or receipt["request_id"])
+
+
+def attempt_kind(receipt: Mapping[str, Any]) -> str:
+    attempt = receipt.get("attempt") or {}
+    return str(attempt.get("kind") or "primary")
 
 
 # --------------------------------------------------------------------------- #

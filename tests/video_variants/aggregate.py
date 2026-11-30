@@ -12,6 +12,15 @@ properties that matter most:
    ``concurrency_demonstrated=False``; the CLI then refuses to report a
    concurrency-scaled throughput for it.
 
+Provenance is tracked per bucket: only ``live`` receipts (claimed host, fully
+resident execution, verified no-offload proof) can back a PASS or a live-vs-live
+comparison. Synthetic fixtures, replays and receipts without provenance stay
+descriptive and are refused by :func:`pair_rows` and the gates.
+
+Attempts and jobs are different units: retries and duplicate POSTs consume card
+time (``attempts``) but a logical request is counted as a completed/qualified job
+at most once, so retry storms cannot inflate throughput.
+
 Thermal / reference-cache states are always separate buckets: ``cold`` (fresh
 engine), ``warm_uncached`` (warm engine, no reference-cache reuse) and
 ``warm_ref_hit`` (reference cache hit). The legacy ``cached`` value is preserved
@@ -120,10 +129,15 @@ def find_duplicates(receipts: Sequence[Mapping[str, Any]]) -> dict[str, list[dic
     by_evidence: dict[str, list[int]] = {}
     by_request: dict[str, list[int]] = {}
     by_sha: dict[str, list[int]] = {}
+    by_attempt: dict[tuple[str, int], list[int]] = {}
     for index, receipt in enumerate(receipts):
         by_evidence.setdefault(receipt["evidence_id"], []).append(index)
         by_request.setdefault(receipt["request_id"], []).append(index)
         by_sha.setdefault(receipt.get("receipt_sha256", ""), []).append(index)
+        attempt = receipt.get("attempt") or {}
+        by_attempt.setdefault(
+            (schema.logical_request_id(receipt), int(attempt.get("index", 1))), []
+        ).append(index)
 
     def rows(indices: Sequence[int]) -> list[dict[str, Any]]:
         return [
@@ -140,6 +154,7 @@ def find_duplicates(receipts: Sequence[Mapping[str, Any]]) -> dict[str, list[dic
         "duplicate_evidence": [rows(indices) for indices in by_evidence.values() if len(indices) > 1],
         "repeated_post": [rows(indices) for indices in by_request.values() if len(indices) > 1],
         "identical_rows": [rows(indices) for indices in by_sha.values() if len(indices) > 1],
+        "duplicate_attempt_index": [rows(indices) for indices in by_attempt.values() if len(indices) > 1],
     }
 
 
@@ -149,15 +164,24 @@ def _duplicate_indices(receipts: Sequence[Mapping[str, Any]]) -> set[int]:
     seen_evidence: set[str] = set()
     seen_request: set[str] = set()
     seen_sha: set[str] = set()
+    seen_attempt: set[tuple[str, int]] = set()
     for index, receipt in enumerate(receipts):
         evidence = receipt["evidence_id"]
         request = receipt["request_id"]
         digest = receipt.get("receipt_sha256", "")
-        if evidence in seen_evidence or request in seen_request or (digest and digest in seen_sha):
+        attempt = receipt.get("attempt") or {}
+        attempt_key = (schema.logical_request_id(receipt), int(attempt.get("index", 1)))
+        if (
+            evidence in seen_evidence
+            or request in seen_request
+            or (digest and digest in seen_sha)
+            or attempt_key in seen_attempt
+        ):
             drop.add(index)
             continue
         seen_evidence.add(evidence)
         seen_request.add(request)
+        seen_attempt.add(attempt_key)
         if digest:
             seen_sha.add(digest)
     return drop
@@ -197,6 +221,15 @@ def _bucket_samples(
     ) if counted else 0
     requested_concurrency = max((int(r["workload"]["concurrency"]) for r in receipts), default=1)
 
+    # Jobs are logical requests; attempts are physical runs. Retries and duplicate
+    # POSTs consume card time (attempts) but must not inflate completed/qualified
+    # job rates.
+    counted_jobs = {schema.logical_request_id(r) for r in counted}
+    completed_jobs = {schema.logical_request_id(r) for r in completed}
+    all_jobs = {schema.logical_request_id(r) for r in receipts}
+    retry_attempts = sum(1 for r in receipts if schema.attempt_kind(r) == "retry")
+    duplicate_posts = sum(1 for r in receipts if schema.attempt_kind(r) == "duplicate_post")
+
     throughput: dict[str, Any] = {
         "window_s": window_s if counted else None,
         "card_count": card_count,
@@ -206,12 +239,15 @@ def _bucket_samples(
         "completed_per_hour": None,
         "qualified_per_hour": None,
         "qualified_per_card_hour": None,
+        "attempts_per_hour": None,
         "note": None,
     }
     if counted and window_s > 0 and card_count:
-        throughput["completed_per_hour"] = len(completed) / (window_s / 3600.0)
-        throughput["qualified_per_hour"] = len(counted) / (window_s / 3600.0)
-        throughput["qualified_per_card_hour"] = len(counted) / ((window_s / 3600.0) * card_count)
+        window_h = window_s / 3600.0
+        throughput["completed_per_hour"] = len(completed_jobs) / window_h
+        throughput["qualified_per_hour"] = len(counted_jobs) / window_h
+        throughput["qualified_per_card_hour"] = len(counted_jobs) / (window_h * card_count)
+        throughput["attempts_per_hour"] = len(counted) / window_h
     if requested_concurrency > 1:
         throughput["concurrency_demonstrated"] = interval_overlap >= requested_concurrency
         if not throughput["concurrency_demonstrated"]:
@@ -246,6 +282,12 @@ def _bucket_samples(
     known = schema.warm_state_known(warm_state)
     steady_state = True if known else (False if warm_state == schema.WARM_STATE_COLD else None)
 
+    # Provenance: a bucket is only usable for a PASS / live comparison when every
+    # receipt is live evidence. Mixed or synthetic buckets remain descriptive.
+    classes = sorted({schema.evidence_class(r) for r in receipts})
+    evidence_class = classes[0] if len(classes) == 1 else "mixed"
+    provenance_eligible = evidence_class == "live"
+
     return {
         "counts": {
             "submitted": len(receipts),
@@ -254,6 +296,19 @@ def _bucket_samples(
             "counted_for_throughput": len(counted),
             "failed": len(failed),
             "unqualified": len(unqualified),
+            "attempts": len(receipts),
+            "retries": retry_attempts,
+            "duplicate_posts": duplicate_posts,
+            "logical_requests": len(all_jobs),
+            "completed_jobs": len(completed_jobs),
+            "qualified_jobs": len(counted_jobs),
+        },
+        "attempts": {
+            "total": len(receipts),
+            "retries": retry_attempts,
+            "duplicate_posts": duplicate_posts,
+            "logical_requests": len(all_jobs),
+            "attempts_per_job": (len(receipts) / len(all_jobs)) if all_jobs else None,
         },
         "latency_s": summarise(latencies),
         "service_s": summarise(services),
@@ -266,6 +321,9 @@ def _bucket_samples(
         "warm_state_known": known,
         "comparison_eligible": known,
         "steady_state": steady_state,
+        "evidence_class": evidence_class,
+        "evidence_classes": classes,
+        "provenance_eligible": provenance_eligible,
         "qualification_failures": sorted(
             {failure for receipt in unqualified for failure in receipt["outcome"]["qualification"]["failures"]}
         ),
@@ -375,6 +433,18 @@ def _warnings(
         )
     if duplicates["identical_rows"]:
         warnings.append(f"{len(duplicates['identical_rows'])} byte-identical receipt groups counted once")
+    non_live = sorted(
+        {
+            f"{row['description']['variant']}({row['evidence_class']})"
+            for row in rows
+            if not row["provenance_eligible"]
+        }
+    )
+    if non_live:
+        warnings.append(
+            "non-live evidence present "
+            f"({non_live}); descriptive only, ineligible for PASS and live comparison"
+        )
     legacy = sorted(
         {
             row["description"]["variant"]
@@ -470,13 +540,19 @@ def pair_rows(
         cards = sorted({match[0][0] for match in matches})
         raise AggregateError(f"ambiguous card models {cards}; pass card_model explicitly")
     _, baseline, candidate = matches[0]
+    for label, row in (("baseline", baseline), ("candidate", candidate)):
+        if not row.get("provenance_eligible"):
+            raise AggregateError(
+                f"{label} bucket evidence_class={row.get('evidence_class')!r} is not live; "
+                "synthetic/replay/unknown receipts cannot back a live comparison or a PASS"
+            )
     return {"baseline": baseline, "candidate": candidate, "card_model": matches[0][0][0]}
 
 
 def format_table(result: Mapping[str, Any]) -> str:
     """Human-readable fixed-width table of reportable buckets."""
     header = (
-        f"{'card':<8} {'variant':<28} {'res':<6} {'sec':>4} {'C':>2} {'state':<13} "
+        f"{'card':<8} {'variant':<28} {'res':<6} {'sec':>4} {'C':>2} {'state':<13} {'prov':<9} "
         f"{'n':>3} {'p50':>7} {'p95':>7} {'q/hr':>8} {'q/card-h':>9} {'overlap':>7}"
     )
     lines = [header, "-" * len(header)]
@@ -488,7 +564,7 @@ def format_table(result: Mapping[str, Any]) -> str:
         lines.append(
             f"{description['card_model']:<8} {description['variant']:<28} {description['resolution']:<6} "
             f"{description['requested_seconds']:>4g} {description['concurrency']:>2} "
-            f"{description['warm_state']:<13} {row['latency_s']['n']:>3} "
+            f"{description['warm_state']:<13} {row['evidence_class']:<9} {row['latency_s']['n']:>3} "
             f"{f'{p50:.2f}' if p50 is not None else 'n/a':>7} "
             f"{f'{p95:.2f}' if p95 is not None else 'n/a':>7} "
             f"{_fmt(throughput['qualified_per_hour']):>8} {_fmt(throughput['qualified_per_card_hour']):>9} "

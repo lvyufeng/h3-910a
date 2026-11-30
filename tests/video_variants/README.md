@@ -33,6 +33,7 @@ It exists so that two different claims can be made honestly:
 | `gates.py` | pre‑registered verdicts: `PASS` / `FAIL` / `INSUFFICIENT_EVIDENCE` / `CONFOUNDED` |
 | `blind_review.py` | blind packet + separate key, score ingestion, Krippendorff α, win rate + bootstrap CI |
 | `plan.py` | bounded run matrix (variants × 480/768p × 5/10 s × C1/2/4 × cold/warm_uncached/warm_ref_hit) with budget refusal |
+| `provenance.py` | local read-only artifact hashing + no-offload proof record validation (the live-receipt bridge) |
 | `fixtures.py` | deterministic synthetic receipts for tests and `cli demo` |
 | `cli.py` | `python -m tests.video_variants.cli …` |
 
@@ -42,7 +43,7 @@ Run the tests:
 python -m unittest discover -s tests/video_variants -t . -p 'test_*.py' -v
 ```
 
-94 tests, ~0.5 s, no host/GPU/NPU/network required.
+134 tests, ~0.5 s, no host/GPU/NPU/network required.
 
 ## 1. Receipt contract (`h3.video_variant.receipt/v1`)
 
@@ -73,7 +74,10 @@ Required (abridged; see `schema.py` for the authoritative list):
               "qualification": {"checks": {"finite": true}, "failures": []}},
   "media": {"frames_sha256": "<64 hex>", "frame_count": 124,
             "audio_sha256": "<64 hex>", "audio_samples": 165600},
-  "purpose": "throughput"             // throughput | quality | repeatability
+  "purpose": "throughput",            // throughput | quality | repeatability
+  "provenance": {"source": "synthetic"},        // live | synthetic | replay; absent = unknown
+  "attempt": {"index": 1, "kind": "primary",    // primary | retry | duplicate_post
+              "logical_id": "req-…", "retry_of_evidence_id": null}
 }
 ```
 
@@ -102,6 +106,11 @@ rejected. Stage times may not exceed the observed service time.
   If `C=4` was served serially, the bucket is blocked with
   `queued/serialized: observed overlap 1 < requested 4`, and no concurrency-scaled
   throughput is reported.
+- **Jobs vs attempts.** A logical request (grouped by `attempt.logical_id`) counts
+  as a completed/qualified job at most once. Retries and duplicate POSTs still
+  consume card time and appear in `counts.attempts` / `attempts_per_hour`, but they
+  cannot inflate `qualified_per_hour`. Duplicate attempts (same logical id and
+  index) are dropped and reported.
 - **p95 is withheld** below `--min-p95-samples` (default **40**, the roadmap
   convention for a usable tail) instead of being invented from five points.
   p50/mean still print, with an explicit `insufficient_samples` reason.
@@ -115,7 +124,43 @@ python -m tests.video_variants.cli aggregate --receipts runs/*.json --format tab
 python -m tests.video_variants.cli aggregate --receipts runs/*.json --window-s 3600 --out agg.json
 ```
 
-## 3. Gates (`gates.py`)
+## 3. Provenance bridge: synthetic vs live (`provenance.py`, `schema.py`)
+
+Every receipt carries `provenance.source`:
+
+| source | meaning | may reach PASS / live comparison? |
+|---|---|---|
+| `live` | claimed host + complete no-offload proof | **yes** (only this one) |
+| `synthetic` | fixtures/mocks (`tests/video_variants/fixtures.py`) | no — descriptive only |
+| `replay` | replayed/recorded-run stand-in | no |
+| *absent* | `unknown` | no |
+
+A `live` receipt is rejected at schema validation unless all of these are present:
+`runtime.host_source` (`claimed_owned` / `dormant_opt_in` / `ci_opt_in`),
+`runtime.lease_id`, `runtime.device_residency.mode = "fully_resident"`
+(any offload mode is an error for live), `runtime.no_cpu_offload`
+(`verified: true`, a known `method`, and `evidence_sha256`), plus
+`provenance.attestation_sha256`. Missing provenance is normalised to
+`unknown`. Synthetic fixtures therefore cannot pass merely because their numbers
+look complete, and media hashes are never treated as proof: only the provenance
+class decides eligibility.
+
+`provenance.py` provides the bridge for future real receipts:
+
+* `sha256_file()` / `artifact_manifest()` — streamed, read-only, stdlib-only hashing
+  of local artifacts (no download/upload, `max_bytes` guard);
+* `build_no_offload_proof()` — record the read-only observations (per-device
+  memory, host RSS/swap, probe command + output hash, lease, host source);
+* `validate_no_offload_proof()` — structural validation + canonical evidence hash;
+  any `observed_offload_bytes != 0` invalidates the proof;
+* `proof_for_receipt()` — the `runtime.no_cpu_offload` block for a receipt, so a
+  "verified" flag cannot be written without the supporting record.
+
+Tests use `fixtures.contract_live_receipt()`: a structurally live receipt whose
+hashes are explicitly stub values ("contract-stub-not-a-measurement") to exercise
+the positive path. It is a contract fixture, **not** evidence of a real run.
+
+## 4. Gates (`gates.py`)
 
 Verdicts: `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, `CONFOUNDED`.
 `INSUFFICIENT_EVIDENCE` is **not** a pass, and `CONFOUNDED` invalidates the cell.
@@ -131,7 +176,13 @@ Verdicts: `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, `CONFOUNDED`.
   margin.
 - `throughput_gate` — `qualified_per_card_hour ≥ bound`, optional `p95 ≤ bound`;
   refuses to evaluate serialized, cold, legacy-ambiguous or too-small buckets.
+- Any gate over a bucket whose `provenance_eligible` is false returns
+  `INELIGIBLE` (not `INSUFFICIENT`): synthetic/replay/unknown evidence is a hard
+  block, and `evaluate_suite` short-circuits before arithmetic when the receipt
+  set is not entirely live.
 - `concurrency_gate` — requested vs observed overlap.
+- `INELIGIBLE` is a fifth verdict reserved for provenance failures (synthetic,
+  replay, unknown or mixed receipt sets). It is never upgraded by sample size.
 - `speedup_gate` — paired **explicit warm-state** cell only (default
   `warm_ref_hit`); refuses mismatched cells (card, resolution, duration,
   concurrency, purpose) as `CONFOUNDED` and legacy `cached` as `INSUFFICIENT`.
@@ -158,7 +209,7 @@ Spec template (`gates --spec spec.json`):
 
 Exit codes: `0` promote, `3` blocked (gates did not all pass), `2` usage/schema.
 
-## 4. Blind quality review (`blind_review.py`)
+## 5. Blind quality review (`blind_review.py`)
 
 The operator generates each arm's media on the server, computes its SHA‑256 and
 passes only `{evidence_id, variant, media_sha256, input_fingerprint}` here. The
@@ -185,7 +236,7 @@ python -m tests.video_variants.cli blind score --packet packet.json \
 Sheet rows: `item_id, token_A, token_B, preference(A|B|tie), rating_A(1-5),
 rating_B(1-5), reviewer, comment`.
 
-## 5. Bounded run planner (`plan.py`)
+## 6. Bounded run planner (`plan.py`)
 
 Expands and **bounds** the matrix before anyone touches a card:
 `variants × cards × {480p,768p} × {5s,10s} × C{1,2,4} ×
@@ -214,7 +265,7 @@ python -m tests.video_variants.cli plan --matrix matrix.json --markdown --out pl
 python -m tests.video_variants.cli plan --matrix tests/video_variants/examples/matrix.json
 ```
 
-## 6. Interface with root / lead (division of labour)
+## 7. Interface with root / lead (division of labour)
 
 This package is the shared measurement layer only. Root still owns:
 
@@ -225,10 +276,16 @@ This package is the shared measurement layer only. Root still owns:
    `dit_step_rank_max_s`, and writing one receipt per POST to a directory. The
    runtime must record **`warm_uncached` vs `warm_ref_hit` explicitly**; a
    generic "cached" receipt is preserved but cannot be used in a comparison.
-3. **Media handling** — keeps media on the server, computes frame/audio hashes,
+3. **Provenance bridge** — for a real run, the runtime hashes its artifacts with
+   `provenance.sha256_file()/artifact_manifest()`, records a read-only residency
+   proof with `build_no_offload_proof()` + `validate_no_offload_proof()`, writes
+   `proof_for_receipt()` into `runtime.no_cpu_offload`, and sets
+   `provenance.source = "live"` + `attestation_sha256`. Anything else (fixtures,
+   replays, missing provenance) stays descriptive and cannot pass.
+4. **Media handling** — keeps media on the server, computes frame/audio hashes,
    and returns only hashes/counts plus evidence IDs. Media bytes must never be
    relayed through this harness.
-4. **Quality metric extraction** — VBench/VBench‑2.0 scores, audio FAD, A/V sync
+5. **Quality metric extraction** — VBench/VBench‑2.0 scores, audio FAD, A/V sync
    etc. are computed elsewhere and fed in as `quality.items` pairs (one entry per
    fixed-input item) and as `per_item.metrics` for the blind report.
 
@@ -240,7 +297,7 @@ root: run matrix (plan.py output) -> receipts/*.json + media hashes
   -> root: attach aggregate/gates/blind report to the GitHub Issue as evidence
 ```
 
-## 7. Known limitations
+## 8. Known limitations
 
 - This is a measurement harness, not a statistics package: it reports exact sign
   tests and a percentile bootstrap CI, not a full mixed‑effects model. Reviewer

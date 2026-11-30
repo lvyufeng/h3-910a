@@ -29,6 +29,15 @@
 - **ts-134：**LightX2V **8 步 v1.2** 原始 Diffusers 制品 **1,543,291,302 B**，全文件 SHA-256 `4c94278f9207209c193efd489e89c992d225e3fb3986c3658cf992c1e51f7b39` 校验通过；**312 对 rank-128 / alpha 128**，另有 **51 对 rank-16 / alpha 16**（`transformer_blocks.0..49.adaln_proj.linear` 与 `norm_out.linear`）。只读出结构与 alpha，不载入服务。4 步与 Pika 两分区下载在 30 分钟上限内未完成，保留明确标注的 partial；HyperFlow 树请求遇 HTTP 429 未落盘。
 - **尚未就绪：**两台 NPU 的独立 PyTorch/Omni 环境未搭完；源码包和 ARM Torch wheels 下载超过本轮上限。两 NPU 到 staging 的内网 TCP 连通，尚未建成经验证的私有文件传输通路。没有做模型前向、出片、5/10 秒计时或质量验收。已核对相关临时进程归零并释放本轮三台 lease；下载机上有效权重与未完成的私有中间文件保留给下轮，不占用设备。
 
+### 2026-12-01 阶段回执：真实制品／切片，不是整模
+
+- **服务器直传实证**：下载机 `ts-134` 的两个完整 adapters 经尾网 TLS **直接**传到 `ts-88`（LightX2V v1.2，1,543,291,302 B，SHA-256 `4c94278f`…）和 `ts-58`（Pika FL2VA，2,767,274,120 B，`8ed6115d`…），目标文件逐一重验。首轮证书因服务器时钟相差约 9–10 小时被正常拒绝；换用适合各机时钟的临时证书，**保留** TLS 验证、证书指纹、只允许确切两台 peer IP、短效鉴权和文件清单。仅证书和临时鉴权的控制信息经过控制端；完整权重和测试切片不经 Mac。复用 [peer 服务](../artifacts/deploy/variants/common/peer_stage_server.py) / [目标拉取](../artifacts/deploy/variants/common/peer_stage_pull.py)，用已核准的服务器与短时限定对象，不能以此开放公网。
+- **Turbo v1.2**：用服务器上的完整真实制品、13 个原生 FL2VA transformer shard header 审计，363 对 A/B 与 363 个 scalar alpha 全过；计划精确映射到 259 个 base 权重（52 个 QKV、52 个 fc1），无遗漏或 FP32 岛混用。原生 shard 保存每个 head 的 Q/K/V 三段，运行时才排列为 `[Q全,K全,V全]`；离线写入不能按连续三大段。六组真实切片在 CPU 参考环境的两次 FP16 GEMM 与 FP32 累加后逐次截回 FP16 的预期一致。生产合并／运行时注入未解锁；新增显式请求守卫，且拒绝用 `extra_params` 覆盖 model、步数、LoRA 等控制项。
+- **真 910A 数值门**：使用 [SDK 专用探针](../artifacts/deploy/variants/common/native_adapter_mm.cpp)和[限定输入构造](../artifacts/deploy/variants/common/make_acl_adapter_fixture.py)，两机同轮各用第 0 卡、在设备上做两次真实 FP16 `aclnnMm`。`ts-88` 的 Turbo rank-16 block0 AdaLN 切片，`ts-58` 的 Pika rank-128 block0 Q 切片，和各自 CPU 预期 **2,048/2,048 个 Half 字全部相同（max_abs=0）**；一次 cold 两次 MM 的 ACL 调用墙钟分别 0.592 s / 0.652 s（含该形状首建和同步）。不当作 DiT 时间、8/6 步执行或出片速度；不据此放行整模精度。
+- **Pika**：新的张量接线明确 FP32 latent 轨迹、随机流和受约束的输入行序；在下载机 CPU Torch 上用真实 LoRA 切片构造的合成 generator，**6 次调用、10 次重新加噪抽样**，形状和浮点全过；尚未接完整 packed DiT/参考编解码，未真机跑 6 次模型前向。
+- **HyperFlow**：新增可执行的独立 CPU 小模型参考，验证 AdaLN 双时间、因子乘法、分块、剪枝 identity、SwiGLU 与精度边界；实查锁定未量化 release 的前三片完成校验并验证了未补齐至 64 的 BF16 `.down/.up` 实例（如 rank 670）。后三片/整树未完成，本轮续传遇上游 403，不加载不完整权重。
+- **软件与运行时**：两台私有 Python 3.12.16 已编译，Torch 2.10.0/torch_npu 2.10.0.post7 ARM wheels 已对 SHA。CANN 部分用 SDK 跑通，但完整 Torch/Omni 依赖还未装齐（外部依赖镜像超时）；不改共享 SDK、无生产服务、无 CPU 权重 offload。Turbo 4 步完整制品已留 ts-134；Pika FL2VA 已就绪，Ref2VA 暂存未完成。**453 项候选／评测回归和 22 项既有回归通过**。合成和部分实机证据带独立标识，评测器不会用它们晋升真实吞吐/盲评。整模 480p 首条与 5/10 秒矩阵都**没有实测**。两机相关进程归零，临时传输服务与会话凭证清理，三台 lease 释放；保留校验过的制品供后续重领使用。
+
 ## 复现本地软件验证
 
 从仓库根目录，用含 NumPy 的 Python 运行：

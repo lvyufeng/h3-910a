@@ -1,8 +1,8 @@
 {
   "scope": "Static verification only; no weights, no device, no inference, no service change.",
   "host": {
-    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
-    "python": "3.14.0"
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "python": "3.12.14"
   },
   "pinned_partitions": {
     "fl2va": {
@@ -265,6 +265,7 @@
   "preflight": {
     "variant_family": "pika-h3-flex",
     "status": "wiring_only",
+    "runtime_wired_for": "fl2va",
     "approved": false,
     "executed": false,
     "partitions": {
@@ -465,6 +466,35 @@
       }
     ],
     "open_gate_count": 5,
+    "staging_evidence": {
+      "reported_by": "root agent (lead), 2026-11-30",
+      "independently_verified_in_this_directory": false,
+      "fl2va_base_object_identity": {
+        "local_revision": "0919fb684102ef115126612f3fbb84d1027e7317",
+        "required_revision": "42ed227ee7df40d41602854ae760620d6eb651fe",
+        "objects_matched": 81,
+        "objects_total": 81,
+        "byte_lengths_match": true,
+        "claim_scope": "fl2va only",
+        "conclusion": "the FL2VA base tree is object-identical between the revision already staged and the revision the adapters require"
+      },
+      "ref2va_base_object_identity": {
+        "verified": false,
+        "note": "the root agent explicitly did not claim Ref2VA base identity; treat as open"
+      },
+      "adapter_object_ids": {
+        "hf_tree_revision": "ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56",
+        "release_model_revision": "0ddf55ad7067ca1e76812253bd7b4600df87f759",
+        "note": "both adapter LFS and manifest object ids matched these two revisions; this directory pins the hf_tree_revision snapshots and records the CLI revision as a gate"
+      }
+    },
+    "gate_status": {
+      "G1-precision-policy": "open",
+      "G2-base-revision": "resolved_for_fl2va_open_for_ref2va",
+      "G3-sharding": "open",
+      "G4-environment": "open",
+      "G5-adapter-hash-not-yet-verified-locally": "open"
+    },
     "stack_invariants": {
       "tensor_parallel": "on",
       "matrix_dtype": "fp16",
@@ -496,18 +526,91 @@
       "No weights were downloaded and no device was touched by this preflight."
     ]
   },
+  "tensor_runtime": {
+    "availability": {
+      "implemented": [
+        "six-step renoise algorithm",
+        "FP32 noise + FP32 blend + single cast",
+        "initial (seed) and re-noising (seed+1) stream separation",
+        "torch and numpy tensor backends"
+      ],
+      "missing": [
+        "LoRA load/merge (peft apply_lora + load_lora_weights): needs the real adapter safetensors.",
+        "Text encoder / H3ConditionEncoder: not implemented in this variant directory.",
+        "VAE encode for keyframe latents and VAE decode for pixels/audio: not implemented here.",
+        "Upstream packing.py row layout: not ported; callers must supply their own layout object.",
+        "Byte-level torch RNG reproduction: NumPy and torch generators differ; a staging run must confirm."
+      ],
+      "backends": {
+        "torch": {
+          "available": false,
+          "reason": "torch not importable: No module named 'torch'"
+        },
+        "numpy": {
+          "available": true,
+          "version": "2.3.5"
+        }
+      },
+      "can_execute_here": false,
+      "npu_note": "torch_npu availability is a staging-host fact and is not probed here; no accelerator was touched."
+    },
+    "released_latent_dtype": "float32",
+    "noise_dtype": "float32",
+    "seed_offsets": {
+      "initial": 0,
+      "renoise": 1,
+      "augmentation": 7919
+    }
+  },
+  "bridge": {
+    "keyframe_noise_aug": 0.999,
+    "roles": [
+      "text",
+      "condition_video",
+      "condition_audio",
+      "target_video",
+      "target_audio"
+    ],
+    "owns_row_order": false,
+    "row_order_seam": "caller-supplied role_indices; upstream packing.py not ported",
+    "describe_fl2va": {
+      "partition": "fl2va",
+      "release_id": "pika-flex-fl2va-v1",
+      "policy": "bf16_conditioning_v1",
+      "precision": {
+        "policy": "bf16_conditioning_v1",
+        "prompt_dtype": "bfloat16",
+        "latent_dtype": "float32",
+        "policy_latent_dtype": "bfloat16",
+        "stack_latent_dtype": "float32",
+        "matches_release": false,
+        "deviation": "release bf16_conditioning_v1 conditions latents in bfloat16; this stack runs float32. Measured comparison plus an explicit decision is required before any quality claim."
+      },
+      "latent_dtype": "float32",
+      "keyframe_noise_aug": 0.999,
+      "n_condition_video_rows": 0,
+      "n_condition_audio_rows": 0,
+      "owns_row_order": false,
+      "owns_rows_to_external": false,
+      "row_order_note": "Upstream packing.py layout is not ported; the caller supplies role_indices. The bridge refuses to derive an order it cannot verify against the release."
+    }
+  },
   "file_sha256": {
-    "pika_contract.py": "8c2c68aed096446fc3c543cc8576db82c34556b1ae5f8bbe7c3069923050ef41",
+    "pika_contract.py": "9260a619312ab65e7d445a76ba6b33fe8541d61e7ea5df3e20d560b853e6315c",
     "pika_scheduler.py": "1baac2196eeed57a18c02418cc58d5ec17a197af6798d0bcf74fe03efe5c7814",
-    "pika_runtime_adapter.py": "bb1f4b28c349e40d5248e2e6357fa8482f61a6f69ded7bcb7abf01a5ae449ff6",
-    "verify_variant.py": "16d6bb4cf96c79d1157b2248444f05f8fce4346c7361386187e16e680c400468",
+    "pika_runtime_adapter.py": "b34c6a78eb7b64d18209352f7aa0bc8e4b5fc9537dd0792ad23d789155cfe819",
+    "pika_tensor_runtime.py": "f92a1c6f88666c5d651e476cdd4e1701e0b214201b071d827f7acfd12317a78b",
+    "pika_bridge.py": "374deadc7ec9435c70378d1e2aa6730cd28d993c35d5758d33ee4a9f835ed973",
+    "verify_variant.py": "9cbe4f1f5dd0746ff307effc304054042f61ae85c9793041f858ab944443c30d",
     "manifests/fl2va.manifest.json": "6abe9e9b921edb655fdd867db6587b1f39cb991b6f0ed2377ef51cfd35badc45",
     "manifests/ref2va.manifest.json": "7250a672f3d302807d9eab1f82a1f66c6ad620cfd669274751c2a48f0fb5fda8",
     "manifests/release.json": "0e8227bb6e10795a44fbea938c06bcf454c573520541d5334108206a019726f3",
     "tests/_fake_backend.py": "0e775b91e4227ab348085e3b1e7084819e7f8683f8aee92dd8bb1620d8cfe275",
     "tests/test_pika_contract.py": "15a5a838fc573f81f4c3934639e9b3f7965f19d64ba585893cebecae076d76da",
     "tests/test_pika_scheduler.py": "1054914ee8be925824fda78356c680b2f62b5f89d8a14d5484f33c2600dc77fb",
-    "tests/test_pika_adapter.py": "558d00c1cd968ddf6f6148907c069cbc5a81bd8fbb5bc238901a2c591ca4412a"
+    "tests/test_pika_adapter.py": "558d00c1cd968ddf6f6148907c069cbc5a81bd8fbb5bc238901a2c591ca4412a",
+    "tests/test_pika_tensor_runtime.py": "11ff27a047b86908e44cf1a495b8d4b4df80f8c27c1671145ea519ba027861dd",
+    "tests/test_pika_bridge.py": "7ed62236fb794d05245a70f139890e89db943947d438630a7d995ef74fd6be69"
   },
   "claims": {
     "weights_downloaded": false,

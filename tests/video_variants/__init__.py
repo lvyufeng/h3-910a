@@ -27,6 +27,7 @@ Modules
 ``gates``         pre-registered throughput/quality/speedup verdicts
 ``blind_review``  blind packet creation, score ingestion, agreement statistics
 ``plan``          bounded run-matrix planner (never executes)
+``provenance``    local artifact hashing + no-offload proof record validation
 ``fixtures``      synthetic receipts/receipt-consistent data for tests and demos
 ``cli``           ``python -m tests.video_variants.cli ...``
 
@@ -44,6 +45,7 @@ __all__ = [
     "fixtures",
     "gates",
     "plan",
+    "provenance",
     "schema",
 ]
 

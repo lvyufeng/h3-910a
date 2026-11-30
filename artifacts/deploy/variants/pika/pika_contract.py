@@ -115,6 +115,33 @@ PINNED: dict[str, dict[str, Any]] = {
 
 NUMERICS_POLICIES = ("fp32_conditioning_v1", "bf16_conditioning_v1")
 
+# Staging evidence reported by the root agent on 2026-11-30. Recorded, not
+# re-verified inside this directory: nothing here has filesystem access to the
+# host that holds the checkpoints. Kept structured so a reader can tell a
+# declared fact from a locally measured one.
+DECLARED_STAGING_EVIDENCE = {
+    "reported_by": "root agent (lead), 2026-11-30",
+    "independently_verified_in_this_directory": False,
+    "fl2va_base_object_identity": {
+        "local_revision": "0919fb684102ef115126612f3fbb84d1027e7317",
+        "required_revision": BASE["revision"],
+        "objects_matched": 81,
+        "objects_total": 81,
+        "byte_lengths_match": True,
+        "claim_scope": "fl2va only",
+        "conclusion": "the FL2VA base tree is object-identical between the revision already staged and the revision the adapters require",
+    },
+    "ref2va_base_object_identity": {
+        "verified": False,
+        "note": "the root agent explicitly did not claim Ref2VA base identity; treat as open",
+    },
+    "adapter_object_ids": {
+        "hf_tree_revision": SOURCE["hf_tree_revision"],
+        "release_model_revision": SOURCE["release_model_revision"],
+        "note": "both adapter LFS and manifest object ids matched these two revisions; this directory pins the hf_tree_revision snapshots and records the CLI revision as a gate",
+    },
+}
+
 
 class ContractError(ValueError):
     """A pinned adapter/sampling/base identity does not match the release."""

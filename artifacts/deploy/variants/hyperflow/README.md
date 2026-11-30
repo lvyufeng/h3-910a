@@ -9,16 +9,21 @@ No weights, no media, no service wiring, never run on an accelerator.
 | File | Role |
 | --- | --- |
 | [`hyperflow_fl2va_contract.py`](hyperflow_fl2va_contract.py) | Architecture contract, pinned dual-time sampler, FP16/FP32 dtype policy, staging inventory gate, rank-local TP8 plan, CLI. Standard library only. |
-| [`test_hyperflow_fl2va_contract.py`](test_hyperflow_fl2va_contract.py) | 43 paired numeric/reference tests over synthetic data. No torch, no checkpoint. |
+| [`test_hyperflow_fl2va_contract.py`](test_hyperflow_fl2va_contract.py) | 43 paired numeric/reference tests for the contract and sampler. No torch, no checkpoint. |
+| [`hyperflow_exec.py`](hyperflow_exec.py) | **Executable dense forward**: dual-time conditioning, per-(pair, modality) AdaLN, factored/SwiGLU blocks, 3-axis RoPE, attention, packed layout, precision lanes, runtime hook, `--selfcheck`. Standard library only. |
+| [`test_hyperflow_exec.py`](test_hyperflow_exec.py) | 48 independent execution tests with hand-computed expectations. |
 
 ```bash
 cd artifacts/deploy/variants/hyperflow
-python3 -m unittest -v test_hyperflow_fl2va_contract.py   # 43 tests, ~0.4 s
+python3 -m unittest -v test_hyperflow_fl2va_contract.py   # 43 contract/sampler tests
+python3 -m unittest -v test_hyperflow_exec.py             # 48 execution tests
 python3 hyperflow_fl2va_contract.py --plan                # pinned schedule + TP8 plan
 python3 hyperflow_fl2va_contract.py --verify-inventory inv.json   # staging gate
+python3 hyperflow_exec.py --selfcheck                     # runs a dense forward, prints checks
+python3 hyperflow_exec.py --plan                          # hook plan for the pinned release
 ```
 
-Latest local run: **43 tests OK**.
+Latest local run: **91 tests OK** (43 + 48) and `--selfcheck` with all 8 invariants true, ~0.13 s.
 
 ## Pinned provenance
 
@@ -101,6 +106,63 @@ refiner, patch/audio projections, time/endpoint embedders and the final islands 
 partitioned yet, so this is a floor, not the checkpoint size (the release is ~27.4 GB BF16).
 Do not quote it as “fits 8×32 GB with headroom”.
 
+## Executable dense forward (not just a plan)
+
+[`hyperflow_exec.py`](hyperflow_exec.py) computes a transformer forward in pure Python, so the
+execution path is testable on this Mac (which has **no torch/numpy**). It is a **reference
+executor**, not a runtime: single process, single batch, no autograd.
+
+Implemented from the pinned source, line for line:
+
+* **dual-time conditioning** — `temb(t, r) = emb_t(t) + gate * (emb_r(r) - emb_t(t))`, with the
+  sinusoid `time_proj` shared and two separate FP32 MLPs (`time_embedding`, transformer.py);
+* **per-(pair, modality) AdaLN** — one `linear(16 -> 6*hidden*3)` over `silu(temb)`, flattened
+  as `view(-1, 6*hidden)` so one pair owns three modality rows in the pinned
+  `[t0_mod0, t0_mod1, t0_mod2, t1_mod0, ...]` order, addressed by
+  `timestep_indices * 3 + token_tags`; six outputs in
+  `shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp` order;
+* **the final AdaLN** — `shift, scale = linear(silu(temb)).chunk(2)` (shift half first)
+  applied per row by `timestep_indices`, then the two per-modality heads;
+* **factored linears** — `up(down(x))`, stored at the config's unpadded ranks, zero-padded to
+  `RANK_MULTIPLE = 64` at load; both facts are asserted, including that padding is an exact
+  no-op;
+* **SwiGLU** — `proj -> chunk -> value * silu(gate)` (first half is the value), then the down
+  projection; **RMSNorm**, **per-head q/k norm**, **3-axis RoPE** with the pass-through tail
+  (`rotary_dim = 2*3*16 = 96` of 128), and full non-causal self-attention over the packed
+  sequence; **dropped blocks are identities**; `ff` chunking is an exact optimisation.
+
+**Precision lanes are pinned, not assumed** (`PrecisionLanes`): FP16 GEMM operands with FP32
+accumulation, FP32 RMS/softmax/residual/SwiGLU-point arithmetic, and the upstream FP32 islands
+(`proj_in`, `audio_proj_in`, `time_embedder`, `proj_out`, `audio_proj_out`, `rope`,
+`endpoint_time_embedder`, `wscale`) untouched. A test proves the F16 lanes actually change the
+result versus exact arithmetic, and the hand-computed tests run in exact lanes.
+
+`--selfcheck` output (tiny synthetic model, deterministic):
+
+```
+dual_time_checksum   f839f159cfb39c23e4fc3de6b687a62f42debf61871bf7f7c74712365a9d0179
+single_time_checksum dfde662c2d547d9311d387d9fda2af1ca9256fdc0fb9829a5bf0d946ffbc7a61
+checks: deterministic, endpoint_changes_output, factored_equals_dense, padded_rank_exact,
+        dropped_block_identity, ff_chunk_exact, hook_installs, pinned_plan_consistent  -> all true
+pinned: adaln_rows 96768, rotary_dim 96, factored_modules 102, dropped_blocks [6, 21, 22]
+```
+
+### Actionable runtime hook
+
+`apply_hooks(tree, cfg, chunk_tokens=16384)` walks a **duck-typed** module tree (diffusers
+modules, an Ascend port's own classes, or the fake tree used in tests) and validates what a
+real load must satisfy before any compute:
+
+* `endpoint_time_embedder` must exist — a base-H3 single-time tree is refused;
+* every one of the 102 factored modules must expose `.down.weight`/`.up.weight`; a **dense**
+  weight in its place is refused (that is a converted export, not the release);
+* each dropped block must hold **no** weight/bias;
+* `transformer_blocks.0.adaln_proj.linear.weight` must be exactly
+  `(6*hidden*3, time_embed_dim) = (96768, 16)`.
+
+It returns a report (`applied_factored`, `dropped_blocks`, `ff_chunk_tokens`, `adaln_table`,
+`precision_lanes`) and raises `HookError` on drift. `--plan` prints the pinned hook plan.
+
 ## Staging gate usage
 
 Dump `{name: {"shape": [...], "dtype": "..."}}` from the staged shard **headers** and run
@@ -122,20 +184,38 @@ HF returned HTTP 429 on every shard-header attempt, so no inventory claim is mad
 
 ## Remaining adaptation (honest gaps)
 
-1. **No pipeline or service.** Nothing here loads a checkpoint, builds a module tree or serves
-   HTTP; the dual-time loop runs against synthetic model callables only.
-2. **No kernels.** Upstream targets CUDA (sdpa/FA3, INT8 ConvRot, fp8); none ported to Ascend,
-   and this candidate assumes dense attention. Do not claim upstream latencies.
-3. **`t` bit-for-bit**: upstream reads `timestep` back from the scheduler after installing the
-   shifted sigmas, and builds `r` as `1 - sigma[1:]`. A real port must do the same rather than
-   recompute `t` in a different op order; the module documents this, but only the runtime can
-   guarantee it.
-4. **`keyframe_noise_aug` is a runtime component value** (`components.keyframe_noise_aug`);
-   its numeric value is not pinned here — `plan_steps` takes it as a parameter.
-5. **Dependencies**: text encoder, video VAE, audio VAE and the token refiner come from base
-   `MiniMaxAI/MiniMax-H3`; two base revisions must be reconciled before a real run.
-6. **No NPU work.** No host, lease or job; no weights or media on this Mac; TP8/TP4/dual-4
-   hardware stages remain unstarted.
+1. **This is a reference executor, not a runtime.** Single process, single batch, plain
+   Python lists, no autograd, no `torch`/`numpy` on this machine. It cannot load or run the
+   13.7B checkpoint here; it runs small synthetic models, and only *shape-checks* the pinned
+   full-size plan.
+2. **No kernels.** Upstream runs sdpa/FA3 on CUDA and INT8 ConvRot/fp8 variants; none of that
+   is ported to Ascend. This executor is dense attention in Python, so no upstream latency or
+   quality number transfers.
+3. **No TP execution.** The contract's rank-local TP8 plan is still a *plan*; the executor is
+   single-process and makes **no TP4 fit claim**. Do not quote the 21.78 GiB floor as a
+   memory guarantee.
+4. **No text encoder / VAEs / pipeline loop.** Conditioning tensors are inputs here, exactly as
+   the transformer expects; the Qwen3-VL encoder, video/audio VAEs, reference conditioning and
+   the 4/6/8-step loop around the model are not implemented.
+5. **`t` bit-for-bit**: upstream reads the timestep back from the scheduler after installing the
+   shifted sigmas; a real port must keep that op order. The executor consumes the contract's
+   schedule values directly.
+6. **`keyframe_noise_aug`** is a runtime component value; the row-pair planner takes it as a
+   parameter and no number is pinned here.
+7. **Dependencies**: text encoder, VAEs and token refiner come from base
+   `MiniMaxAI/MiniMax-H3`; its revision still needs reconciling with the release's pin.
+8. **No NPU work.** No host, lease or job; no weights or media on this Mac. TP8/TP4/dual-4
+   hardware stages remain unstarted, and the real-weight staging gate stays operator-supplied
+   (HF returned 429 for the shard headers, so no inventory claim is made).
+
+## Execution provenance
+
+* Weights: `VideoRebirthAI/hyperflow-h3-flash` @ `6834923e1a9ca4d15a2349a622b6677bea1404cb`
+* Sampler/math: `Video-Rebirth/hyperflow-h3-flash` @
+  `dc67ea77de7795a570a41f98dc97e48f66a5828b` (`schedule.py`, `blocks.py`, `transformer.py`,
+  `src/hyperflow_h3_flash/transformer.py::time_embedding`), plus diffusers
+  `transformer_minimax_h3.py` and `models/activations.py` (SwiGLU half order) and
+  `models/attention.py::FeedForward` (net layout).
 
 ## Constraints honoured
 

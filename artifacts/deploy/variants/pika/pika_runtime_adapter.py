@@ -270,11 +270,24 @@ def preflight(
     return {
         "variant_family": consolidated["variant_family"],
         "status": "wiring_only",
+        # Still un-approved: FL2VA arithmetic+runtime wiring exists, but the
+        # precision and sharding gates are untouched by that.
+        "runtime_wired_for": "fl2va",
         "approved": False,
         "executed": False,
         "partitions": {name: plans[name].as_dict() for name in partitions},
         "open_gates": [dict(gate) for gate in GATES],
         "open_gate_count": len(GATES),
+        "staging_evidence": contract.DECLARED_STAGING_EVIDENCE,
+        "gate_status": {
+            "G1-precision-policy": "open",
+            # FL2VA base identity is resolved by declared object identity; the
+            # Ref2VA half of this gate stays open and is not claimed.
+            "G2-base-revision": "resolved_for_fl2va_open_for_ref2va",
+            "G3-sharding": "open",
+            "G4-environment": "open",
+            "G5-adapter-hash-not-yet-verified-locally": "open",
+        },
         "stack_invariants": {
             "tensor_parallel": STACK_INVARIANTS["tensor_parallel"],
             "matrix_dtype": STACK_INVARIANTS["matrix_dtype"],

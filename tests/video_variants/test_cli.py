@@ -50,6 +50,7 @@ class DemoAndAggregateTests(CliTestCase):
         code, stdout, stderr = run_cli(["aggregate", "--receipts", str(out), "--format", "table"])
         self.assertEqual(code, cli.EXIT_OK, stderr)
         self.assertIn("q/card-h", stdout)
+        self.assertIn("synthetic", stdout)
         self.assertIn(TURBO, stdout)
 
     def test_aggregate_json_gate_blocks_serialized_concurrency(self) -> None:
@@ -75,8 +76,49 @@ class GateTests(CliTestCase):
     def build_quality_items(self, count: int = 20) -> list[dict]:
         return [{"vbench_total": {"baseline": 70.0, "candidate": 69.7}} for _ in range(count)]
 
-    def test_gates_pass_and_exit_zero(self) -> None:
+    def live_receipt_payload(self) -> list[dict]:
+        """Contract-stub live receipts: complete provenance chain, stub hashes."""
+        payload = []
+        for variant, kind, service, steps in (
+            (BASELINE, "baseline", 180.0, 49),
+            (TURBO, "distilled_lora", 45.0, 8),
+        ):
+            for index in range(5):
+                payload.append(
+                    fixtures.contract_live_receipt(
+                        evidence_id=f"ev-live-{variant[-3:]}-{index}",
+                        request_id=f"req-live-{variant[-3:]}-{index}",
+                        variant=variant,
+                        variant_kind=kind,
+                        submitted_offset_s=1000.0 * index,
+                        service_s=service,
+                        steps=steps,
+                    )
+                )
+        return payload
+
+    def test_synthetic_fixtures_cannot_pass(self) -> None:
         receipts = self.write("receipts.json", fixtures.demo_receipts())
+        spec = self.write(
+            "spec.json",
+            {
+                "baseline_variant": BASELINE,
+                "candidates": [TURBO],
+                "cells": [{"resolution": "768p", "requested_seconds": 5, "concurrency": 1,
+                           "warm_state": "warm_ref_hit"}],
+                "throughput": {"min_qualified_per_card_hour": 0.0},
+            },
+        )
+        out = self.dir / "gates.json"
+        code, _, _ = run_cli(["gates", "--receipts", receipts, "--spec", spec, "--out", str(out)])
+        self.assertEqual(code, cli.EXIT_GATE_BLOCKED)
+        result = json.loads(out.read_text())
+        self.assertFalse(result["promote"])
+        self.assertEqual(result["results"][0]["verdict"], "INELIGIBLE")
+        self.assertEqual(result["provenance"]["evidence_classes"], ["synthetic"])
+
+    def test_gates_pass_and_exit_zero(self) -> None:
+        receipts = self.write("receipts.json", self.live_receipt_payload())
         spec = self.write(
             "spec.json",
             {
