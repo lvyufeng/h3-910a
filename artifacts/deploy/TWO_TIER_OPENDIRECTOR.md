@@ -134,13 +134,31 @@ On ts-217, an equal-length subject substitution produced five tokens in both
 cases, differing at just one position. The two original vocabulary rows were
 finite and distinct. A CPU-only replay of the deployed packing and key mask
 for 864×480 / 107 frames kept all five text keys; it excluded only the 55
-padding rows (13,321 valid keys out of 13,376). No live encoder hidden states
-or DiT predictions were captured: the resident service occupies all eight
-cards. For a follow-up, reserve a maintenance window, claim the host, and
-compare same-prompt repeats and equal-shape subject substitutions at the
-encoder return, FP16 broadcast, and first DiT prediction with identical
-initial noise. Do not deploy a dtype, sampler, or topology change on the
-strength of the packing replay.
+padding rows (13,321 valid keys out of 13,376).
+
+During the approved 2026-11-30 window, the isolated
+[FP16 encoder candidate](h3_encoder_fp16_candidate.py) matched R124 byte for
+byte. The [live TP8 probe](probe_h3_t2va_conditioning.py) measured a 1.187–1.188%
+relative L2 difference for the one-token subject substitution, versus
+0.00436–0.00482% for repeated inputs. Each call's eight encoder outputs and
+FP16 broadcasts were bit-identical across ranks. Cold first call was 101.0 s;
+subsequent calls took 0.255–0.295 s rank-max, including sync and broadcast, at
+7.03 GiB peak allocated. This tested the standalone encoder, not production
+end-to-end latency. Reapplying only the old BF16 return cast offline changed
+about 80% of FP16 words in these live T2VA activations (~0.279% relative L2).
+That does not reproduce the original BF16 encoder or identify the cause of the
+wrong final subject on its own.
+
+The optional [DiT prefix diagnostic](h3_t2va_dit_prefix_probe.py) timed out at
+480 s before returning any first-block measurements; no 49-step T2VA or content
+regression was run. This was not a failed full-model prediction. The existing
+server is restored with its original arguments, so the repair is still a
+candidate, not a production release. Do not switch precision, sampler, or TP
+layout without a controlled full path check and approval. See the prior
+[TP2 residency result](../diagnostics/round125/README.md#L41-L54): full DiT
+resident TP2+USP4 cannot be assumed to fit on these 32 GiB cards, even with the
+encoder absent; the on-host FSDP startup also rejects TP2+HSDP. See the
+[maintenance record](H3_T2VA_CONDITIONING_20261130.md) for exact scope and recovery.
 
 A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
 
