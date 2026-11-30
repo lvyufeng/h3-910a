@@ -6,14 +6,16 @@
 
 | 模型 / Issue | 当前最接近上线的一步 | 下一项必须观察到的证据 |
 | --- | --- | --- |
-| `minimax-h3-turbo-fl2va-4-v10` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 真 910A TP8 完整绑定 312 个 targets 并实际完成 4/4 次去噪，首轮仅在 VAE 失败。 | 兼容修复后的新作业必须完整解码、124 帧／24 fps、有效立体声，再验证质量和 5/10 秒矩阵。 |
-| `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 真 910A 动态 LoRA 八卡绑齐 363 个 targets，已实测完成 8/8 次去噪；首轮在 VAE 的 `NanToNum` 失败。 | 上机修复本地算子语义后验有声输出和精度；不以 5 秒单步、超时或权重合并充当通过。 |
+| `minimax-h3-turbo-fl2va-4-v10` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | **首条有声**：真 910A TP8 绑定全部 312 targets、实际 4 NFE；864×480，124 帧／24 fps，非静音 AAC stereo。 | 同进程热态、数值和画质重复验证，再补 5/10 秒两分辨率、参考模式与并发。 |
+| `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | **首条有声**：真 910A TP8 绑定全部 363 targets、实际 8 NFE；864×480，124 帧／24 fps，非静音 AAC stereo。 | 同进程热态、数值和画质重复验证，再补两分辨率／片长、参考模式和并发；不以离线合并替代。 |
 | `hyperflow-h3-flash-fl2va-6` [#23](https://github.com/lvyufeng/h3-910a/issues/23) | 真实完整 checkpoint 已单卡执行全部 DiT 与音画双头；128 合成行数值复测**不一致**。 | 先定位并解决 `context_embedder` 起始差异、与发布版双时间数值对照，再上实际 TP/npu attention 和全六步/VAE。首条后再验 4 卡／双副本。 |
 | `pika-h3-flex-fl2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 完整 LoRA 已到 910A；真实张量 RNG 和 6/10 调用 smoke（合成模型），pinned FL2VA packing 已接成实际 callable。 | 把相同布局接入真实 encoder/adapter/DiT/双 VAE，保持 FP32 latent、算术与模态，实际跑六步。 |
 | `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 官方 Ref2VA 81/81 到两台 910A；参考角色、音画掩码和位置已有独立 oracle。 | 绑定对应 `transformer_ref`、验证参考生产者排序和实际 FP32 条件行，先单图真实六步，再多参考。 |
 | FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 固定 8 NFE、10/3、VSA 0.8/tile64；分头 scorer、稀疏核心和训练 gate 已通过 CPU Torch 小形状验证。 | 在 910A 实测诊断原型，完成生产形状稀疏内核及质量对照；不用 Omni PDD-8 或稠密 fallback。 |
 | `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 指定下载机已完成 66.28 GB native FP16/F32 13 分片转换，专用 Ref2VA 预检；官方 Ref2VA 已到两台。 | 独立 535 张量读回核验后直传转换 trunk，按独立参考任务与原生 50 步候选出片；不套 Turbo。 |
 | `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 原作者推荐动态 activation-bypass 已用真实 QKV 完整权重在 910A 验证，344,064 个值与对应 FP16 算式逐字一致；独立 259 对，6 步、12/3。 | 证明全 259 个实际 hits、全部 TP ranks 和 resident HBM；实际 6 NFE 与音画。 |
+
+已取得 **2/8 首条 480p 有声样片**。两个 Turbo 同输入、同进程暖机重复的像素与 PCM 仍不同，不能认定精度/质量或量产门通过。
 
 ## 什么算达到“可部署”
 
