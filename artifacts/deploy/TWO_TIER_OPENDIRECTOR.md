@@ -118,6 +118,30 @@ first-step DiT output on the server. Inspect the generated frames before
 signing off on content quality. Do not silently rewrite the user's prompt or
 change model/runtime precision to make this check pass.
 
+The 2026-11-30 read-only audit found that the live `:9198` server does **not**
+run the [R124/R126 alignment launcher](serve_h3.sh). All eight worker exec
+environments omit `VLLM_OMNI_910A_TE_DTYPE`. In the deployed encoder, its own
+constructor therefore initializes Qwen in BF16 regardless of the server's
+`--dtype half`; the HSDP loader moves the encoder without a dtype conversion.
+The encoder also returns `hidden.to(torch.bfloat16)` unconditionally, so
+setting the constructor flag alone would still round the FP16 activations
+through BF16 before the pipeline broadcasts FP16 embeddings. The accepted
+[R124 encoder](../diagnostics/round124/NPU_encoder_FP16_executed124.py#L1483-L1492)
+returns the input-embedding dtype instead. This is a verified deployment
+mismatch, **not yet a causal explanation** for the wrong subject.
+
+On ts-217, an equal-length subject substitution produced five tokens in both
+cases, differing at just one position. The two original vocabulary rows were
+finite and distinct. A CPU-only replay of the deployed packing and key mask
+for 864×480 / 107 frames kept all five text keys; it excluded only the 55
+padding rows (13,321 valid keys out of 13,376). No live encoder hidden states
+or DiT predictions were captured: the resident service occupies all eight
+cards. For a follow-up, reserve a maintenance window, claim the host, and
+compare same-prompt repeats and equal-shape subject substitutions at the
+encoder return, FP16 broadcast, and first DiT prediction with identical
+initial noise. Do not deploy a dtype, sampler, or topology change on the
+strength of the packing replay.
+
 A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
 
 ## Operational gotchas
