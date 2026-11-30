@@ -531,13 +531,64 @@ def validate_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
     )
     # queue_wait is derived purely from timestamps; :func:`validate_receipt`
     # already proved the operator-supplied value agrees within tolerance.
-    normalised["receipt_sha256"] = canonical_sha256(normalised)
+    # Hash the normalised content without the hash field itself so that a
+    # re-validated receipt keeps a stable ``receipt_sha256``.
+    hashable = {key: value for key, value in normalised.items() if key != "receipt_sha256"}
+    normalised["receipt_sha256"] = canonical_sha256(hashable)
     return normalised
 
 
 # --------------------------------------------------------------------------- #
 # Provenance classification
 # --------------------------------------------------------------------------- #
+def validate_live_provenance_blocks(
+    provenance: Mapping[str, Any], runtime: Mapping[str, Any], *, label: str = "live receipt"
+) -> list[str]:
+    """Return problems for an embedded live provenance/runtime proof pair.
+
+    Shared by the normal receipt validator and the deploy-receipt checker so both
+    enforce the same chain. Unsigned declarations are accepted here; the caller is
+    responsible for downgrading trust (see ``deploy_receipt``).
+    """
+    problems: list[str] = []
+    if provenance.get("source") != "live":
+        problems.append(f"{label}: provenance.source must be 'live', got {provenance.get('source')!r}")
+    attestation = provenance.get("attestation_sha256")
+    if not isinstance(attestation, str) or len(attestation) != 64 or any(
+        ch not in "0123456789abcdef" for ch in attestation.lower()
+    ):
+        problems.append(f"{label}: provenance.attestation_sha256 must be a 64-character hex SHA-256")
+    host_source = runtime.get("host_source")
+    if host_source not in HOST_SOURCES:
+        problems.append(f"{label}: runtime.host_source must be one of {HOST_SOURCES}, got {host_source!r}")
+    lease_id = runtime.get("lease_id")
+    if not isinstance(lease_id, str) or not lease_id.strip():
+        problems.append(f"{label}: runtime.lease_id must be a non-empty string")
+    residency = runtime.get("device_residency") or {}
+    mode = residency.get("mode") if isinstance(residency, Mapping) else None
+    if mode != "fully_resident":
+        problems.append(
+            f"{label}: runtime.device_residency.mode must be 'fully_resident' "
+            f"(no runtime CPU offload), got {mode!r}"
+        )
+    proof = runtime.get("no_cpu_offload") or {}
+    if not isinstance(proof, Mapping) or proof.get("verified") is not True:
+        problems.append(f"{label}: runtime.no_cpu_offload.verified must be true")
+    else:
+        if proof.get("method") not in NO_OFFLOAD_METHODS:
+            problems.append(
+                f"{label}: runtime.no_cpu_offload.method must be one of {NO_OFFLOAD_METHODS}"
+            )
+        evidence = proof.get("evidence_sha256")
+        if not isinstance(evidence, str) or len(evidence) != 64 or any(
+            ch not in "0123456789abcdef" for ch in evidence.lower()
+        ):
+            problems.append(
+                f"{label}: runtime.no_cpu_offload.evidence_sha256 must be a 64-character hex SHA-256"
+            )
+    return problems
+
+
 def evidence_class(receipt: Mapping[str, Any]) -> str:
     """Classify a receipt as usable evidence.
 

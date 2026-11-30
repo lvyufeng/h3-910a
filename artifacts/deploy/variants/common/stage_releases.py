@@ -42,6 +42,13 @@ SOURCES = {
         ("ref2va/adapter.safetensors", "eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5"),
     )),
     "pika-base-fl2va": Source("MiniMaxAI/MiniMax-H3", "42ed227ee7df40d41602854ae760620d6eb651fe", "FL2VA"),
+    "pika-base-ref2va": Source("MiniMaxAI/MiniMax-H3", "42ed227ee7df40d41602854ae760620d6eb651fe", "Ref2VA"),
+    "larry-v4": Source("larryvrh/MiniMax-H3-Turbo-Lora", "43a74557ac3f6539db8e0f2a959d03feb7a81480", picked=(
+        ("minimax_h3_turbo_v4_step600_ema.safetensors", "5f3a626cd72c93a8b9318d6760c510bc5092d2ab13aaba1f932c5bab07a416d3"),
+    )),
+    "singularity-v2": Source("WarmBloodAban/Minimax-h3_Singularity", "1259cf16cd0b655ba691a32fb46a409142762972", picked=(
+        ("Minimax-h3_Singularity_ref2va_v2_bf16.safetensors", "38a30cbf0f29fe143a9a8f3508136b8d437b7b8f71ec93a74fed8bea3333c739"),
+    )),
 }
 
 
@@ -89,7 +96,8 @@ def objects(source, hub):
             raise ValueError(f"Duplicate tree entry: {name}")
         size = row["size"]
         lfs = row.get("lfs")
-        if type(size) is not int or not 0 <= size <= 20 * 1024**3:
+        max_object = 64 * 1024**3 if source.repo == 'WarmBloodAban/Minimax-h3_Singularity' and name in wanted else 20 * 1024**3
+        if type(size) is not int or not 0 <= size <= max_object:
             raise ValueError(f"Unexpected file size: {name}")
         if lfs:
             algo, digest = "sha256", lfs["oid"]
@@ -133,14 +141,17 @@ def fetch(source, hub, dest, name, spec):
         return
     if temp.is_symlink() or (temp.exists() and not temp.is_file()):
         raise ValueError(f"Invalid partial path for {name}")
-    url = f"https://{hub}/{source.repo}/resolve/{source.revision}/{parse.quote(name)}"
+    base_url = f"https://{hub}/{source.repo}/resolve/{source.revision}/{parse.quote(name)}"
+    url = base_url + "?download=true"
     for attempt in range(3):
         have = temp.stat().st_size if temp.exists() else 0
         if have > size:
             raise ValueError(f"Oversize partial file: {name}")
         if have == size and temp.exists():
             break
-        headers = {"Range": f"bytes={have}-{size - 1}"} if have else {}
+        headers = {"Cache-Control": "no-cache", "User-Agent": "h3-variant-stage-release"}
+        if have:
+            headers["Range"] = f"bytes={have}-{size - 1}"
         try:
             with opener().open(request.Request(url, headers=headers), timeout=45) as res:
                 if have and (res.status != 206 or res.headers.get("Content-Range") != f"bytes {have}-{size - 1}/{size}"):

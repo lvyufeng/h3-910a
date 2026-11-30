@@ -562,6 +562,49 @@
       "augmentation": 7919
     }
   },
+  "packed_runtime": {
+    "entry_points": {
+      "run": "pika_model_runtime.run_fl2va(model, *, text_token_tags, prompt_embeds, num_frames, seed, height=None, width=None, keyframe_anchors=(), keyframe_latents=())",
+      "prepare": "pika_model_runtime.prepare_fl2va_document(...)",
+      "generator": "pika_model_runtime.PikaPackedGenerator(model, document)",
+      "layout": "pika_packing.build_packed_sequence(tags, *, num_latent_frames, latent_height, latent_width, num_audio_latents, keyframe_anchors=())",
+      "timesteps": "pika_packing.build_row_timesteps(layout, *, video_timestep, audio_timestep, condition_video_timestep)",
+      "model_input_keys": [
+        "hidden_states",
+        "audio_hidden_states",
+        "encoder_hidden_states",
+        "timestep",
+        "timestep_indices",
+        "position_ids",
+        "token_tags",
+        "video_indices",
+        "audio_indices"
+      ]
+    },
+    "row_layout": "[text | keyframe condition rows | target audio rows | target video rows]",
+    "packing_source": "Pika-Labs/Pika-H3-Flex@f961d7ed packing.py + diffusers@3a2f35d4 before_denoise.py",
+    "benchmark_geometry": {
+      "height": 768,
+      "width": 1344,
+      "num_frames": 124,
+      "num_latent_frames": 37,
+      "latent_height": 48,
+      "latent_width": 84,
+      "num_audio_latents": 207,
+      "rows_per_frame": 1008,
+      "num_text_tokens": 2043,
+      "num_keyframes": 0,
+      "duration_seconds": 5.166666666666667,
+      "rows_text": 2043,
+      "rows_condition_video": 0,
+      "rows_condition_audio": 0,
+      "rows_audio": 414,
+      "rows_video": 37296,
+      "rows_total": 39753
+    },
+    "torch_available_here": false,
+    "executable_here": false
+  },
   "bridge": {
     "keyframe_noise_aug": 0.999,
     "roles": [
@@ -601,7 +644,10 @@
     "pika_runtime_adapter.py": "b34c6a78eb7b64d18209352f7aa0bc8e4b5fc9537dd0792ad23d789155cfe819",
     "pika_tensor_runtime.py": "f92a1c6f88666c5d651e476cdd4e1701e0b214201b071d827f7acfd12317a78b",
     "pika_bridge.py": "374deadc7ec9435c70378d1e2aa6730cd28d993c35d5758d33ee4a9f835ed973",
-    "verify_variant.py": "9cbe4f1f5dd0746ff307effc304054042f61ae85c9793041f858ab944443c30d",
+    "pika_geometry.py": "29a91426386ca3c2360a34e358e9e331d1134de463d0940b208d0af91f63450c",
+    "pika_packing.py": "8fef6c50f12bf230d48c3ad7ba3018f3b513ba4d059e22fe8f864182008eab7d",
+    "pika_model_runtime.py": "d823804f4233c8151e56bea8735c90b2ab35482714477300650ef8f31e16be1f",
+    "verify_variant.py": "22093ca4467534ba68fce9c208cab5fd03c8f89d0b72162614565654284f163a",
     "manifests/fl2va.manifest.json": "6abe9e9b921edb655fdd867db6587b1f39cb991b6f0ed2377ef51cfd35badc45",
     "manifests/ref2va.manifest.json": "7250a672f3d302807d9eab1f82a1f66c6ad620cfd669274751c2a48f0fb5fda8",
     "manifests/release.json": "0e8227bb6e10795a44fbea938c06bcf454c573520541d5334108206a019726f3",
@@ -610,7 +656,8 @@
     "tests/test_pika_scheduler.py": "1054914ee8be925824fda78356c680b2f62b5f89d8a14d5484f33c2600dc77fb",
     "tests/test_pika_adapter.py": "558d00c1cd968ddf6f6148907c069cbc5a81bd8fbb5bc238901a2c591ca4412a",
     "tests/test_pika_tensor_runtime.py": "11ff27a047b86908e44cf1a495b8d4b4df80f8c27c1671145ea519ba027861dd",
-    "tests/test_pika_bridge.py": "7ed62236fb794d05245a70f139890e89db943947d438630a7d995ef74fd6be69"
+    "tests/test_pika_bridge.py": "7ed62236fb794d05245a70f139890e89db943947d438630a7d995ef74fd6be69",
+    "tests/test_pika_packing108.py": "0a9d14dac090882d115e46a9ecafb4fa75a022fd2f2fa97bb3d81d107626d37a"
   },
   "claims": {
     "weights_downloaded": false,

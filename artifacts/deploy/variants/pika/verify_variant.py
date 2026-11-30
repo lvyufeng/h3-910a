@@ -20,6 +20,9 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE_DIR))
 
 import pika_bridge as bridge  # noqa: E402
+import pika_geometry as geometry  # noqa: E402
+import pika_model_runtime as model_runtime  # noqa: E402
+import pika_packing as packing  # noqa: E402
 import pika_contract as contract  # noqa: E402
 import pika_runtime_adapter as adapter  # noqa: E402
 import pika_scheduler as sched  # noqa: E402
@@ -31,6 +34,9 @@ TRACKED = (
     "pika_runtime_adapter.py",
     "pika_tensor_runtime.py",
     "pika_bridge.py",
+    "pika_geometry.py",
+    "pika_packing.py",
+    "pika_model_runtime.py",
     "verify_variant.py",
     "manifests/fl2va.manifest.json",
     "manifests/ref2va.manifest.json",
@@ -41,11 +47,20 @@ TRACKED = (
     "tests/test_pika_adapter.py",
     "tests/test_pika_tensor_runtime.py",
     "tests/test_pika_bridge.py",
+    "tests/test_pika_packing108.py",
 )
 
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _torch_available() -> bool:
+    try:
+        import torch  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True
 
 
 def _numpy_available() -> bool:
@@ -100,6 +115,14 @@ def build_receipt() -> dict:
                 "renoise": runtime.RENOISE_SEED_OFFSET,
                 "augmentation": runtime.AUGMENTATION_SEED_OFFSET,
             },
+        },
+        "packed_runtime": {
+            "entry_points": model_runtime.deployable_callable(),
+            "row_layout": "[text | keyframe condition rows | target audio rows | target video rows]",
+            "packing_source": "Pika-Labs/Pika-H3-Flex@f961d7ed packing.py + diffusers@3a2f35d4 before_denoise.py",
+            "benchmark_geometry": geometry.resolve_request_geometry(num_frames=124, num_text_tokens=2043),
+            "torch_available_here": _torch_available(),
+            "executable_here": _torch_available(),
         },
         "bridge": {
             "keyframe_noise_aug": bridge.KEYFRAME_NOISE_AUG,

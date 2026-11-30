@@ -12,6 +12,10 @@ code path in this package. Typical operator flow::
     # 3. evaluate the pre-registered gates
     python -m tests.video_variants.cli gates --receipts run/*.json --spec spec.json
 
+    # 3b. strict first-local A/V deploy receipt (declared-unsigned)
+    python -m tests.video_variants.cli deploy-check --receipt deploy.json \
+        [--spec expected_spec.json]
+
     # 4. blind review (packet + key are written to separate files)
     python -m tests.video_variants.cli blind make --items items.json \
         --seed 7 --packet-out packet.json --key-out key.json --sheet-out sheet.csv
@@ -30,7 +34,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from . import aggregate, blind_review, gates, plan, schema
+from . import aggregate, blind_review, deploy_receipt, gates, plan, schema
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -141,6 +145,18 @@ def cmd_blind_score(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_deploy_check(args: argparse.Namespace) -> int:
+    receipt = _load_json(args.receipt)
+    if not isinstance(receipt, Mapping):
+        raise ValueError("--receipt must contain a JSON object")
+    spec = _load_json(args.spec) if args.spec else None
+    if spec is not None and not isinstance(spec, Mapping):
+        raise ValueError("--spec must contain a JSON object")
+    result = deploy_receipt.check_deploy_receipt(receipt, spec=spec)
+    _write_json(args.out, result)
+    return EXIT_OK if result["acceptable"] else EXIT_GATE_BLOCKED
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     matrix = _load_json(args.matrix)
     if not isinstance(matrix, Mapping):
@@ -222,6 +238,15 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("--out", default=None)
     score.set_defaults(func=cmd_blind_score)
 
+    deploy = sub.add_parser(
+        "deploy-check",
+        help="strict first-local A/V deploy receipt check (declared unsigned; never E2E)",
+    )
+    deploy.add_argument("--receipt", required=True)
+    deploy.add_argument("--spec", default=None, help="optional expected-shape spec to compare against")
+    deploy.add_argument("--out", default=None)
+    deploy.set_defaults(func=cmd_deploy_check)
+
     planner = sub.add_parser("plan", help="expand and bound a run matrix (never executes)")
     planner.add_argument("--matrix", required=True)
     planner.add_argument("--markdown", action="store_true")
@@ -236,7 +261,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (schema.ReceiptError, aggregate.AggregateError, gates.GateSpecError, plan.PlanError) as exc:
+    except (
+        schema.ReceiptError,
+        aggregate.AggregateError,
+        gates.GateSpecError,
+        plan.PlanError,
+        deploy_receipt.DeployReceiptError,
+    ) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return EXIT_USAGE
     except (OSError, ValueError, KeyError) as exc:

@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Iterable, Sequence
 
-from . import provenance, schema
+from . import deploy_receipt, provenance, schema
 
 BASE_UNIX = 1_800_000_000.0  # arbitrary fixed epoch for reproducible tests
 
@@ -382,6 +382,171 @@ def contract_live_receipt(**kwargs: Any) -> dict[str, Any]:
         }
     )
     return receipt
+
+
+def contract_deploy_receipt(**overrides: Any) -> dict[str, Any]:
+    """Structurally complete deploy receipt for the strict A/V deploy contract.
+
+    Every hash is a contract stub, the host is the contract-stub host, and the
+    trust block says declared/unsigned. This is a *shape fixture* for tests,
+    never evidence of a real deploy: do not present it as E2E acceptance.
+    """
+    anchor = contract_live_receipt(
+        evidence_id="ev-deploy-contract",
+        request_id="req-deploy-contract",
+        variant="minimax-h3-turbo-fl2va-8-v12",
+        variant_kind="distilled_lora",
+        steps=8,
+        media_tag="contract-stub-deploy-not-a-measurement",
+    )
+    audio_samples = round((124 / 24.0) * 44100)
+    expected = deploy_receipt.make_expected(
+        model_id="minimax-h3-turbo-fl2va-8-v12",
+        model_type="distilled_lora",
+        revision="0" * 40,
+        artifact_sha256=_digest("contract-stub-model-artifact"),
+        task="FL2VA",
+        steps=8,
+        nfe=8,
+        sample_rate_hz=44100,
+        channels=2,
+        samples=audio_samples,
+        frame_count=124,
+        width=1344,
+        height=768,
+        fps=24.0,
+        resolution="768p",
+        requested_seconds=5.0,
+        outputs=("video", "audio", "muxed_av"),
+    )
+    actual = {
+        "model": dict(expected["model"]),
+        "task": "FL2VA",
+        "steps": 8,
+        "nfe": 8,
+        "complete": True,
+        "partial": False,
+        "replaced": False,
+    }
+    video_stream = {
+        "codec_type": "video",
+        "codec_name": "h264",
+        "width": 1344,
+        "height": 768,
+        "frame_count": 124,
+        "fps": 24.0,
+        "duration_s": 124 / 24.0,
+    }
+    audio_stream = {
+        "codec_type": "audio",
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate_hz": 44100,
+        "samples": audio_samples,
+        "duration_s": audio_samples / 44100,
+    }
+    video_path = "/host/contract-stub/out_video.mp4"
+    audio_path = "/host/contract-stub/out_audio.wav"
+    muxed_path = "/host/contract-stub/out_av.mp4"
+    outputs = [
+        {
+            "kind": "video",
+            "path": video_path,
+            "sha256": _digest("contract-stub-video-bytes"),
+            "bytes": 1_000_000,
+            "container": "mp4",
+            "streams": [dict(video_stream)],
+            "probe": {
+                "frame_count": 124,
+                "width": 1344,
+                "height": 768,
+                "fps": 24.0,
+                "duration_s": 124 / 24.0,
+            },
+        },
+        {
+            "kind": "audio",
+            "path": audio_path,
+            "sha256": _digest("contract-stub-audio-bytes"),
+            "bytes": 500_000,
+            "container": "wav",
+            "streams": [dict(audio_stream)],
+            "probe": {
+                "sample_rate_hz": 44100,
+                "channels": 2,
+                "samples": audio_samples,
+                "duration_s": audio_samples / 44100,
+            },
+        },
+        {
+            "kind": "muxed_av",
+            "path": muxed_path,
+            "sha256": _digest("contract-stub-muxed-bytes"),
+            "bytes": 1_400_000,
+            "container": "mp4",
+            "streams": [dict(video_stream), dict(audio_stream)],
+            "probe": {
+                "frame_count": 124,
+                "width": 1344,
+                "height": 768,
+                "fps": 24.0,
+                "sample_rate_hz": 44100,
+                "channels": 2,
+                "samples": audio_samples,
+                "duration_s": 124 / 24.0,
+            },
+        },
+    ]
+    verification = {
+        "scope": "host_only",
+        "verified_on_host": True,
+        "host_alias": anchor["runtime"]["host_alias"],
+        "command": "contract stub: sha256sum + ffprobe -of json (not a real probe)",
+        "captured_unix": BASE_UNIX + 10.0,
+        "output_sha256": _digest("contract-stub-verification-output"),
+        "file_hashes": {
+            video_path: outputs[0]["sha256"],
+            audio_path: outputs[1]["sha256"],
+            muxed_path: outputs[2]["sha256"],
+        },
+        "signed": False,
+        "independent_verification": False,
+        "ffprobe": {
+            "command": "contract stub: ffprobe -v error -of json -show_streams out_av.mp4",
+            "captured_unix": BASE_UNIX + 10.0,
+            "output_sha256": _digest("contract-stub-ffprobe-output"),
+            "parsed": {"streams": [dict(video_stream), dict(audio_stream)]},
+        },
+    }
+    created_unix = BASE_UNIX + 20.0
+    receipt = {
+        "schema": deploy_receipt.DEPLOY_SCHEMA,
+        "receipt_id": "deploy-contract-stub-001",
+        "created_unix": created_unix,
+        "expected": expected,
+        "actual": actual,
+        "outputs": outputs,
+        "verification": verification,
+        "trust": {"declared": True, "signed": False, "independent_verification": False},
+        "provenance": anchor["provenance"],
+        "host": anchor["runtime"],
+        "deploy": {
+            "card_model": "910A",
+            "npu_device_count": 8,
+            "topology_groups": [[0, 1, 2, 3], [4, 5, 6, 7]],
+            "replay": False,
+            "runtime_offload": "none",
+            "precision": "fp16",
+            "warm_state": "warm_ref_hit",
+        },
+        "retention": {
+            "keep_until_unix": created_unix + 86400.0,
+            "deleted": False,
+            "paths": [video_path, audio_path, muxed_path],
+        },
+    }
+    receipt.update(overrides)
+    return deploy_receipt.validate_deploy_receipt(receipt)
 
 
 # A minimal, schema-valid quality item list for the blind-review demo.

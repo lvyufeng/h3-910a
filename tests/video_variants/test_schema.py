@@ -96,6 +96,11 @@ class SchemaValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(schema.ReceiptError, "warm_state must be one of"):
             schema.validate_receipt(bad)
 
+    def test_receipt_hash_is_stable_across_revalidation(self) -> None:
+        normalised = schema.validate_receipt(valid_receipt())
+        renormalised = schema.validate_receipt(normalised)
+        self.assertEqual(normalised["receipt_sha256"], renormalised["receipt_sha256"])
+
     def test_canonical_hash_is_order_independent(self) -> None:
         left = {"b": 1, "a": [1, 2]}
         right = {"a": [1, 2], "b": 1}

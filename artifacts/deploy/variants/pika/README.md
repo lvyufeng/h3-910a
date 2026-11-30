@@ -15,10 +15,13 @@ Scope: `artifacts/deploy/variants/pika/` only.
 | [pika_scheduler.py](<pika_scheduler.py>) | the exact `renoise` arithmetic (backend-agnostic) |
 | [pika_tensor_runtime.py](<pika_tensor_runtime.py>) | **real tensor backends** + noise construction |
 | [pika_bridge.py](<pika_bridge.py>) | **wrapper/bridge**: velocity→x0, conditioning timesteps, precision |
+| [pika_geometry.py](<pika_geometry.py>) | port of upstream `geometry.py` (all shape formulas) |
+| [pika_packing.py](<pika_packing.py>) | port of upstream `packing.py` **and** diffusers `build_packed_sequence` / `build_row_timesteps` |
+| [pika_model_runtime.py](<pika_model_runtime.py>) | **deployable packed-row runtime**: real transformer, six-step loop |
 | [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
 | [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | reproducible receipt |
 | [manifests/](<manifests/>) | verbatim upstream snapshots |
-| [tests/](<tests/>) | 142 tests |
+| [tests/](<tests/>) | 165 tests |
 
 Prospective IDs (unpublished): `pika-h3-flex-fl2va-6`, `pika-h3-flex-ref2va-6`.
 
@@ -144,11 +147,10 @@ draw count, dtypes, and the noise version.
 - Conditioning precision applied per policy; deviation from the release recorded.
 - Frozen branches (v2a/a2v) passed through without x0 conversion.
 
-**It does not own row order.** Upstream `packing.py` is not ported, so the caller
-supplies `role_indices` and, if it returns packed rows, a `rows_to_external`
-conversion. Passing packed rows without that conversion **fails closed** with a
-message naming `packing.py` — the bridge refuses to invent an order it cannot
-verify. `describe()["owns_row_order"] == False`.
+**Row order lives in `pika_packing`, not the bridge.** The standalone bridge still
+requires `role_indices`/`rows_to_external` from its caller and **fails closed**
+without them; the deployable path below supplies both from the real port, so no
+hand-written row order ever enters a run.
 
 ### Precision islands
 
@@ -164,9 +166,76 @@ verify. `describe()["owns_row_order"] == False`.
 `resolve_precision()` returns `matches_release` plus a human-readable
 `deviation`; with `strict=True` a mismatch is an error rather than a note.
 
-## 5. What is verified locally
+## 5. Deployable packed runtime (task-108)
 
-`python3 -m unittest discover -s tests` → **142 tests pass**. Two interpreters
+`pika_model_runtime.py` is the entry point. It builds the authoritative packed
+document and drives the **real** transformer; there is no stand-in model or
+fabricated generator on this path.
+
+```python
+from pika_model_runtime import run_fl2va
+
+result = run_fl2va(
+    model,                             # real H3 DiT; forward returns (v_video_rows, v_audio_rows)
+    text_token_tags=tags,              # (L,) ints, tag 1 = text
+    prompt_embeds=prompt_embeds,       # [1, L, 5120] from Qwen3-VL layer 50
+    num_frames=124,                    # snapped up to 17n+5
+    seed=0,
+    height=768, width=1344,            # both or neither (multiples of 32)
+    keyframe_anchors=("first",),       # FL2VA; () for t2va
+    keyframe_latents=[latents],        # [B, 1, 24, Hl, Wl] or [24, 1, Hl, Wl]
+)
+result.video   # [1, 37, 24, 48, 84] external FP32 latents
+result.audio   # [1, 207, 64]        external FP32 latents
+result.summary()  # rows, geometry, calls, draws
+```
+
+**Model input contract** (exactly what the transformer receives each step):
+
+```
+hidden_states          [1, rows, 96]        text + condition + audio + video rows
+audio_hidden_states    [1, 2T,  32]
+encoder_hidden_states  [1, L, 5120]
+timestep               [K]          unique clean times
+timestep_indices       [rows]       per-row index into timestep
+position_ids           [rows, 3]    float64 (t, h, w)
+token_tags             [rows]       video 0, text 1, audio 2
+video_indices          [rows_v]     condition rows first, then target video
+audio_indices          [rows_a]
+```
+
+Packed layout is `[text | keyframe condition | target audio | target video]`, with
+row<->external converters taken from upstream, not reinvented. The rotary grid is
+**bit-exact** against an independent NumPy reproduction of the upstream formula,
+including the benchmark case (2043 text, 37 latent frames, 48×84, 207 audio
+latents, first/last anchors) — 0.0 max difference, not "within tolerance".
+
+### FL2VA and Ref2VA are different scopes, not two flags
+
+| | FL2VA (wired here) | Ref2VA (documented, not wired) |
+|---|---|---|
+| Trunk | `transformer` | `transformer_ref` (**different weights**) |
+| Conditioning | `bf16_conditioning_v1` | `fp32_conditioning_v1` |
+| Extra rows | keyframes only | reference video/audio rows, `reference_video_rows`/`reference_audio_rows` |
+| Layout builder | `build_packed_sequence` | `build_ref2va_packed_sequence` |
+| Base identity | **81/81 objects verified** (declared) | **not claimed — G2 open** |
+
+Ref2VA needs a second layout builder and a different trunk. It is deliberately
+absent rather than approximated, and `run_fl2va` rejects the Ref2VA partition.
+
+### What the wrapper refuses
+
+- frozen v2a/a2v branches (their own layout is not ported);
+- a keyframe/anchor count mismatch;
+- keyframe latents that are not a single latent frame;
+- a packed condition-row count that disagrees with the layout budget;
+- non-finite velocity (stops instead of continuing);
+- audio with a non-64 external width.
+
+## 6. What is verified locally
+
+`python3 -m unittest discover -s tests` → **165 tests pass** (85 skip on a
+torch/NumPy-free interpreter rather than passing vacuously). Two interpreters
 are involved because this Mac has no torch:
 
 - logic/contract/scheduler/adapter tests: stdlib only;
@@ -182,9 +251,10 @@ Ref2VA partition refusal; NumPy's missing `bfloat16` surfacing as an explicit
 error rather than a silent float32 stand-in; torch backend absence surfaced
 explicitly; `--cpu-offload` and CUDA TF32 flags refused.
 
-**Not verified**: pixels, audio, speed, memory, NPU behaviour.
+**Not verified**: pixels, audio, speed, memory, NPU behaviour, and any torch
+execution of `pika_model_runtime` (torch is absent on this host).
 
-## 6. Gates
+## 7. Gates
 
 | Gate | Status | Issue |
 |---|---|---|
@@ -197,7 +267,7 @@ explicitly; `--cpu-offload` and CUDA TF32 flags refused.
 CUDA-only `allow_tf32` knobs have no NPU equivalent and are refused rather than
 copied; the intent is already covered by the stack's HF32/TF32 prohibition.
 
-## 7. Actually available here vs staging
+## 8. Actually available here vs staging
 
 `runtime.availability_report()`:
 
@@ -207,19 +277,22 @@ numpy  : 2.3.5
 can_execute_here: false
 ```
 
-So this host can validate arithmetic and wiring but **cannot produce a sample**.
+So this host can validate arithmetic, packing and wiring but **cannot produce a
+sample**; the deployable runtime's torch path is unexecuted here and must first
+run on staging.
 A real sample additionally requires the torch backend, the adapters, the base
 trunk, the Qwen encoder, and VAE decode — all listed in `MISSING`.
 
-## 8. Remaining work
+## 9. Remaining work
 
 1. Run the tensor runtime on staging with `TorchBackend` to confirm the noise
    stream byte-level against the release (NumPy cannot).
 2. Hash both adapters on staging against the pinned values (G5).
 3. Decide the LoRA merge dtype into the FP16 trunk, then measure per-stage
    against an independent reference before any quality claim (G1).
-4. Port or re-implement `packing.py` row order and `rows_to_external`, then
-   validate against the release (currently the only reason a step cannot run).
+4. ~~Port packing.py row order~~ — **done** (`pika_packing.py`, bit-exact grid).
+   Remaining: run `pika_model_runtime.run_fl2va` on staging against the release
+   to confirm the end-to-end sample, which needs torch + the real trunk.
 5. Design and prove the TP2+USP4 plan for the packed audio+video document (G3).
 6. Confirm Ref2VA base identity separately before claiming the Ref2VA partition.
 7. Only then: FL2VA/T2VA single-image smoke (6 clips), then multi-reference

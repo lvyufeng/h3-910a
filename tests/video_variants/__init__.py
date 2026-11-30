@@ -28,6 +28,7 @@ Modules
 ``blind_review``  blind packet creation, score ingestion, agreement statistics
 ``plan``          bounded run-matrix planner (never executes)
 ``provenance``    local artifact hashing + no-offload proof record validation
+``deploy_receipt`` strict first-local A/V deploy receipt (declared-unsigned contract)
 ``fixtures``      synthetic receipts/receipt-consistent data for tests and demos
 ``cli``           ``python -m tests.video_variants.cli ...``
 
@@ -42,6 +43,7 @@ __all__ = [
     "aggregate",
     "blind_review",
     "cli",
+    "deploy_receipt",
     "fixtures",
     "gates",
     "plan",

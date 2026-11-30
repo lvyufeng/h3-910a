@@ -12,6 +12,10 @@ No weights, no media, no service wiring, never run on an accelerator.
 | [`test_hyperflow_fl2va_contract.py`](test_hyperflow_fl2va_contract.py) | 43 paired numeric/reference tests for the contract and sampler. No torch, no checkpoint. |
 | [`hyperflow_exec.py`](hyperflow_exec.py) | **Executable dense forward**: dual-time conditioning, per-(pair, modality) AdaLN, factored/SwiGLU blocks, 3-axis RoPE, attention, packed layout, precision lanes, runtime hook, `--selfcheck`. Standard library only. |
 | [`test_hyperflow_exec.py`](test_hyperflow_exec.py) | 48 independent execution tests with hand-computed expectations. |
+| [`hyperflow_torch_model.py`](hyperflow_torch_model.py) | **Deployable Torch model**: real `nn.Module` graph whose names match the checkpoint keys, injectable attention, exact FF chunking, residency check. |
+| [`hyperflow_torch.py`](hyperflow_torch.py) | Torch façade: lazy import, checkpoint inventory audit, attention policy, base-revision policy, split-clock bridge, `--self-test` / `--audit` / `--plan`. |
+| [`numpy_oracle.py`](numpy_oracle.py) | Complementary vectorized NumPy mirror used to cross-check the executor here and Torch on the host. |
+| [`test_hyperflow_torch.py`](test_hyperflow_torch.py) | 46 tests: 29 run anywhere (numpy), 17 auto-skip until torch is present. |
 
 ```bash
 cd artifacts/deploy/variants/hyperflow
@@ -23,7 +27,18 @@ python3 hyperflow_exec.py --selfcheck                     # runs a dense forward
 python3 hyperflow_exec.py --plan                          # hook plan for the pinned release
 ```
 
-Latest local run: **91 tests OK** (43 + 48) and `--selfcheck` with all 8 invariants true, ~0.13 s.
+Deps interpreter (numpy 2.3.5, no torch here):
+```bash
+P=/Users/lvyufeng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3
+$P -m unittest -v test_hyperflow_torch.py        # 29 pass, 17 torch-gated skips
+$P hyperflow_torch.py --plan                     # 708-tensor inventory contract
+$P hyperflow_torch.py --audit inventory.json     # staging gate (--mini for the mini spec)
+```
+
+Latest local run: **137 tests OK** (43 contract + 48 executor + 46 torch-layer, of which 17 are
+torch-gated skips) plus `--selfcheck` 8/8 and a 708-tensor full-size audit that passes
+(`ok=True`, both heads, 102 factored modules, 16 FP32 islands). NumPy-oracle vs pure-Python
+executor parity: video 2.24e-8, audio 9.45e-9.
 
 ## Pinned provenance
 
@@ -162,6 +177,108 @@ real load must satisfy before any compute:
 
 It returns a report (`applied_factored`, `dropped_blocks`, `ff_chunk_tokens`, `adaln_table`,
 `precision_lanes`) and raises `HookError` on drift. `--plan` prints the pinned hook plan.
+
+## Torch runtime (deployable path)
+
+`hyperflow_torch_model.py` is the real model: an `nn.Module` graph whose parameter names are the
+release's checkpoint keys (`time_embedder.linear_1.weight`,
+`endpoint_time_embedder.linear_2.weight`, `transformer_blocks.7.attn.to_q.down.weight`,
+`ff.net.0.proj.weight`, `attn.to_out.0.weight`, ..., both output heads), so the intended path is
+`load_state_dict_strict()` — a strict load that first prints the missing/unexpected key diff. `hyperflow_torch.py`
+keeps torch **lazy** (it imports on machines without torch and holds the checkpoint contract),
+and `numpy_oracle.py` is only a parity reference.
+
+Implemented exactly as pinned:
+
+* dual-time conditioning and the per-(pair, modality) AdaLN with row layout
+  `[t0_mod0, t0_mod1, t0_mod2, t1_mod0, ...]` addressed by `timestep_indices*3+token_tags`;
+* final AdaLN `chunk(2)` shift/scale, per-modality heads;
+* `LowRankLinear` (`up(down(x))`) at the config's unpadded rank with runtime zero-pad to 64;
+* SwiGLU `value*silu(gate)` with the `diffusers` `net = [SwiGLU, Dropout, Linear]` layout;
+* 3-axis RoPE (96 rotated / 32 passed through at the release's 128 head dim), per-head q/k
+  RMSNorm, full non-causal self-attention over one packed sequence, dropped blocks as identities;
+* token refiner, patch/audio projections, both output heads.
+
+**Attention is a policy, not a default.** `resolve_attention_backend` raises when nothing is
+passed, raises on unknown names, and only returns generic SDPA when the caller passes
+`proven=True` (it is *not* the Ascend flash-attention kernel). On 910A an external Ascend
+attention kernel must be injected as a callable; there is no CPU fallback, and no path silently
+chooses a backend.
+
+**Checkpoint inventory audit** (`--audit`, or `audit_state_dict`): reconstructs the full release
+contract (708 tensors for `fl2va_bf16`), verifies shapes, both heads, the endpoint embedder, the
+102 factor pairs (and rejects a dense weight where factors belong), dropped blocks 6/21/22
+weight-free, FP32 islands float32, body 16-bit. On this Mac the audit runs against safetensors
+header JSON; on the host it runs against real tensors.
+
+**Base revision is not assumed.** The upstream release does **not** pin one:
+`pipeline.py:39` is `BASE_MODEL = "MiniMaxAI/MiniMax-H3"` and `cli.py` exposes `--base-model`
+with no revision. So `require_base_revision()` refuses to guess, and
+`extract_snapshot_revision(path)` recovers the commit from a staged Hugging Face snapshot path
+(`.../snapshots/<sha>/...`) so the run is recorded. Do not silently reuse a previously seen
+commit.
+
+**Split clocks** (`SplitClock.pinned`) come from the tested contract: video and audio each get
+their own shifted sigma ladder and the pairs are `(t, r)` endpoints; `torch_batch()` assembles
+the tensor arguments for one step, so the model never re-derives the schedule.
+
+**Residency**: `assert_resident(device)` fails if any weight is off-device, meta, or carries an
+offload hook, and reports `cpu_weight_offload: False`. FF chunking (`ff_chunk_tokens=16384`) is
+activation chunking, exact and not weight offload.
+
+### Fixes from the first real Torch CPU run
+
+Reported failure: `setUpClass TorchModelTests` at `token_refiner(text_embeds)` with a rank-2
+`[L, D]` text tensor, while attention expects `[B, S, D]`. Fixed, and the review around it
+found three more issues that would have hit run #2:
+
+1. **rank-2 packed inputs** — a single packed request written `[L, D]` is now accepted: the
+   forward unbatches/rebatches internally and returns the same rank it was given; mixed ranks
+   are rejected. (`test_rank2_and_rank3_inputs_agree`)
+2. **factored `attn.to_out.0` in an `nn.ModuleList`** — the swap used attribute access, which
+   cannot reach a list entry; it now indexes the list. Covered by
+   `test_factoring_attn_to_out_in_a_modulelist`.
+3. **release key names** — the two time embedders were nested under a `conditioning.` module,
+   so a strict load of the pinned shards would have failed on every conditioning key. They are
+   now direct attributes (`time_embedder`, `endpoint_time_embedder`) exactly like upstream
+   `transformer.py`, and the inventory contract was updated to match. Covered by
+   `test_state_dict_keys_are_the_release_keys`.
+4. **per-step batch semantics** — the mini batch now comes from `plan_steps(...)[step]`
+   (unique `(t, r)` pairs + row indices), matching `FlashLoopDenoiser`, instead of six video
+   pairs with mismatched indices.
+5. **index hygiene** — `timestep_indices`/`token_tags`/row indices are coerced to `long` and
+   range-checked before `index_copy`/`index_select`, so a wrong pair table raises a clear
+   `ValueError` instead of a CUDA/NPU index error.
+
+Refiner parity is now tested directly: `test_refiner_matches_numpy_oracle` compares the Torch
+token refiner with the NumPy oracle on identical weights and text (atol 2e-5), and a local
+scalar test proves the oracle refiner reduces to its final RMSNorm when its attention/FF
+weights are zero.
+
+### Host launch recipe (run by the lead on a torch host)
+
+```bash
+# 0) staging (lead): torch>=2.6 host, weights at 6834923e / fl2va_bf16, base MiniMax-H3 snapshot
+export HF_HOME=/staging/hf
+REV=$(python3 -c "import hyperflow_torch as h;print(h.extract_snapshot_revision('$HF_HOME/hub/models--MiniMaxAI--MiniMax-H3/snapshots/<sha>'))")
+python3 hyperflow_torch.py --plan --base-revision "$REV"
+
+# 1) inventory gate against the real safetensors headers (dump {name:{shape,dtype}} first)
+python3 hyperflow_torch.py --audit /staging/fl2va_bf16_inventory.json     # must print ok=True
+
+# 2) mini-model smoke on torch (math attention; proves the graph/heads, not a deploy claim)
+python3 hyperflow_torch.py --self-test                                   # prints checks + TORCH SELF-TEST OK
+
+# 2b) strict checkpoint load (miss/unexpected keys reported, never truncated)
+python3 -c "import hyperflow_torch as h; print(h.load_state_dict_strict.__doc__)"
+
+# 3) full layer tests incl. torch-vs-numpy parity, refiner parity, rank-2/3 parity
+python3 -m unittest -v test_hyperflow_torch.py                           # 46 tests, 0 skips
+```
+
+`--self-test` builds the mini spec, runs the pinned 6-step `(t, r)` batch, checks determinism,
+that a missing endpoint is refused, factored==dense with padded ranks, and no-offload residency.
+It reports `torch` version, weights/sampler pins and its own unverified list.
 
 ## Staging gate usage
 

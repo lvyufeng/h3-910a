@@ -1,6 +1,6 @@
 # 910A 加速档 · 并行开发与复核
 
-本阶段跟踪 [#21](https://github.com/lvyufeng/h3-910a/issues/21)。[选型计划](h3-910a-variant-roadmap.md)没有因为目前的 loader 更改；这些目录是开发候选，**不是可用的新增 OpenDirector 模型**。当前两档服务、原模型精度和验收条件均不改。
+本阶段跟踪 [#21](https://github.com/lvyufeng/h3-910a/issues/21)。[选型计划](h3-910a-variant-roadmap.md)没有因为目前的 loader 更改；这些目录是开发候选，**不是可用的新增 OpenDirector 模型**。当前两档服务、原模型精度和验收条件均不改。最新见[八项独立部署状态](h3-910a-variant-deployments.md)和[私有运行时与真权重完整投影实测](h3-910a-variant-r437.md)。
 
 ## 可用的阶段产物
 

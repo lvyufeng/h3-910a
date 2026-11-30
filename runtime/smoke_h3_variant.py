@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Submit one bounded, pinned candidate request from the serving host.
+
+Reuses the client multipart and asynchronous job contract. No retry or replay
+of POST; loss of a reply means reconcile on the original server. Media is saved
+only under the operator's private host run directory. A local MP4 stream census
+is narrower than a deploy/quality/throughput receipt.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+from urllib import parse, request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from video_job import NoRedirect, fetch_video, json_request, multipart, wait_for_job  # noqa: E402
+
+PROFILES = {
+    'minimax-h3-turbo-fl2va-4-v10': (4, 6),
+    'minimax-h3-turbo-fl2va-8-v12': (8, 12),
+}
+
+
+def fields(alias, prompt, seconds, size, seed):
+    steps, shift = PROFILES[alias]
+    return {
+        'model': alias, 'prompt': prompt, 'seconds': seconds, 'size': size,
+        'num_frames': seconds*24, 'fps': 24, 'aspect_ratio': '16:9',
+        'guidance_scale': 1, 'flow_shift': shift, 'num_inference_steps': steps,
+        'seed': seed, 'generate_sound': 'true', 'quality': 'lossless',
+        'extra_params': json.dumps({'task':'t2va','audio_flow_shift':3}),
+    }
+
+
+def media_census(path):
+    import av
+
+    with av.open(str(path), mode='r') as container:
+        video, audio = list(container.streams.video), list(container.streams.audio)
+        if len(video) != 1 or len(audio) != 1:
+            raise RuntimeError('expected one video and one generated audio stream')
+        v, a = video[0], audio[0]
+        fps = float(v.average_rate or 0)
+        if v.frames <= 0 or fps <= 0 or a.rate <= 0 or a.channels != 2 or a.duration is None:
+            raise RuntimeError('invalid or incomplete A/V stream metadata')
+        first_video = next((frame for frame in container.decode(v)), None)
+        if first_video is None:
+            raise RuntimeError('first video frame could not be decoded')
+        result = {'frames': int(v.frames), 'width': v.width, 'height': v.height, 'fps': fps,
+                  'audio_channels': a.channels, 'audio_rate': a.rate,
+                  'audio_duration_s': float(a.duration * a.time_base),
+                  'video_codec': v.codec_context.name, 'audio_codec': a.codec_context.name}
+    with av.open(str(path), mode='r') as container:
+        first_audio = next((frame for frame in container.decode(audio=0)), None)
+        if first_audio is None or first_audio.samples <= 0:
+            raise RuntimeError('audio track could not be decoded')
+    with path.open('rb') as file:
+        result['sha256'] = hashlib.file_digest(file, 'sha256').hexdigest()
+    result['bytes'] = path.stat().st_size
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--expect-host', required=True, choices=('ascend88', 'ascend58'))
+    p.add_argument('--port', required=True, type=int)
+    p.add_argument('--out-root', required=True, type=Path)
+    p.add_argument('--model', required=True, choices=PROFILES)
+    p.add_argument('--prompt', required=True)
+    p.add_argument('--size', choices=('864x480', '1344x768'), default='864x480')
+    p.add_argument('--seconds', choices=(5, 10), type=int, default=5)
+    p.add_argument('--seed', type=int, default=437)
+    p.add_argument('--timeout', type=int, default=1200)
+    p.add_argument('--wait-id', help='query an existing job; never submit')
+    a = p.parse_args()
+    if socket.gethostname() != a.expect_host or sys.platform != 'linux' or not 28440 <= a.port <= 28549:
+        p.error('only a loopback candidate on the named leased 910A test host')
+    prefix = Path('/data2' if a.expect_host=='ascend88' else '/home')
+    out = a.out_root
+    if (out.parent != prefix or not out.name.startswith('h3-variants-') or out.resolve() != out
+            or not out.is_dir() or out.stat().st_uid != os.getuid() or out.stat().st_mode & 0o077
+            or not 30 <= a.timeout <= 5400 or (out/'smoke.mp4').exists()):
+        p.error('use an existing private run scratch and a fresh output')
+    u = f'http://127.0.0.1:{a.port}/v1'
+    client = request.build_opener(request.ProxyHandler({}), NoRedirect())
+    started = time.monotonic(); os.umask(0o077)
+    identity = json_request(client, u+'/models', timeout=10)
+    if [x['id'] for x in identity['data']] != [a.model]:
+        p.error('live model identity differs; no POST was sent')
+    receipt = out/'submitted.json'
+    body, kind = multipart(fields(a.model,a.prompt,a.seconds,a.size,a.seed), [])
+    if a.wait_id is None:
+        # Commit the claim before a POST, preventing accidental replay after a
+        # disconnected terminal. Report the original server identity via GET.
+        with (out/'submission-attempted.json').open('x') as claim:
+            json.dump({'model':a.model,'request_body_sha256':hashlib.sha256(body).hexdigest()},claim)
+        submit = json_request(client, u+'/videos', timeout=40, data=body, content_type=kind)
+        with receipt.open('x') as f:
+            json.dump(submit,f)
+        job_id = submit['id']
+    else:
+        job_id = a.wait_id
+        if receipt.is_file() and json.loads(receipt.read_text()).get('id') != job_id:
+            p.error('wait ID differs from the original submitted job')
+    print(json.dumps({'scope':'private_candidate_job_id','job_id':job_id,'model':a.model}),flush=True)
+    url=u+'/videos/'+parse.quote(job_id,safe='')
+    final=wait_for_job(client,url,a.timeout,5)
+    result={'scope':'candidate_av_smoke_not_quality_approval','job_id':job_id,'model':a.model,
+            'ended':{k:final.get(k) for k in ('status','num_frames','fps','duration_s','inference_time_s','error')},
+            'client_wall_s':time.monotonic()-started}
+    if final.get('status')=='completed':
+        fetch_video(client,url,out/'smoke.mp4')
+        result['probe']=media_census(out/'smoke.mp4')
+    print(json.dumps(result,sort_keys=True),flush=True)
+    with (out/'smoke-receipt.json').open('x') as f:
+        json.dump(result,f,sort_keys=True)
+    return 0 if 'probe' in result else 1
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

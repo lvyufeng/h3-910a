@@ -3,9 +3,11 @@
 两个**独立可选档**的契约实现、独立 oracle 与请求守卫。不是原生模型修改：不改现网、不改共享
 安装的 `vllm-omni`/`vllm` 源码、不进入 49 次前向验收口径、不启动任何服务。
 
-> **状态：仍不可启动。** 本目录不含启动入口（上一版 `launch_variant.sh` 已删除），也不写
-> 服务器、不下载权重、不接触 NPU。映射、精度与请求三方面的**可验证部分**已落地并测过；
-> 未证的部分被显式判为 exit 3，而不是当作通过。
+> **状态：可运行的 CPU 候选（runnable candidate），不是已验收部署。** 现在有真正执行张量
+> 运算的 composer：读真实 13 分片、按已验证的行布局合并、显式 BF16→FP16、FP32 岛原样保留、
+> 写新 trunk（源只读、拒绝覆盖、staging+原子发布、可选 zip）。没有运行时就**不**宣称可服务；
+> 进程启动仍由 staging 负责人执行，本目录只产出可验证的 trunk 与确切命令。
+> 本地无 torch 时 composer 走 numpy 同构路径（算术一致），有 torch 时走 `TorchBackend`。
 
 ## 1. 已验证的 v1.2 真实契约（来自 ts-134 头部 + 上游 pin）
 
@@ -66,7 +68,11 @@ head_dim=128)` 把 checkpoint 的 `(56, 384)` 视图按 `[128,128,128]` 拆开�
 | `runtime_probe.py` | 仅服务器：已部署 runtime 是否认识该制品 |
 | `safetensors_header.py` | 纯 Python 只读头解析 / 流式 SHA / BF16 解码 |
 | `preflight_variant.sh` | 只读 preflight，恒 exit 2，列出 G1–G5 未实现门槛 |
-| `tests/` | **66** 个合成测试 |
+| `compose.py` | **可执行 CPU composer**：真实张量合并、按 head 分组散射、fc1 gate/首、显式 BF16→FP16、FP32 岛原样、staging/原子发布/zip 归档 |
+| `schedule.py` | 调度：镜像上游 `time_request.py` 的 float32 `linspace+shift+clamp`，8 步→9 点、shift 12/3；不发明 `base_schedule` |
+| `precision_audit.py` | **精度审计**：量化「FP32 加法合并 + F16 存储」与「运行时 LoRA」两条不同算术路径的差异，绝不断言不可区分 |
+| `launch_contract.py` | 专用进程契约：环回、专用端口（拒 9198）、显式 VARIANT_ID、DLO=0、无 offload、请求必须过守卫 |
+| `tests/` | **106** 个测试（1 skip = 本机无 torch；TorchBackend 与 numpy 的等价用例需在 staging 上跑） |
 
 ## 4. 用法（全部只读）
 
@@ -93,6 +99,71 @@ python3 request_guard.py --alias minimax-h3-turbo-fl2va-8-v12 --request req.json
  "lora":{"name":"h3-turbo-v1.2","path":"/models/minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors","scale":1.0}}
 ```
 
+## 4.5 可执行 composer（流式，为 66G staging 设计）：命令、产物、缺失依赖
+
+硬性不变式（每条都有对应测试）：
+
+| 不变式 | 实现 |
+|---|---|
+| 不整读 shard / 不整读 fused 权重 | 行块流式：`ROW_BLOCK=64`，逐块 `B_eff[pick] @ A` + 逐块 f16 编码 + 流式写分片；`peak_row_block` 写入回执 |
+| 先验真再碰输出 | `inspect_artifact`（锁定 SHA + 清单）在任何路径创建前运行；失败即拒 |
+| 回执先于发布 | `compose_receipt.json` 写进 staging，再 `os.replace` 原子发布 |
+| 未知/非法 base dtype | 计算张量必须 BF16/F16；12 个 FP32 岛必须确实 F32；否则拒绝 |
+| 下溢为 inf | 每次 downcast 检查 `isfinite`；BF16 中 >65504 的值拒绝而不是写成 inf |
+| zip 安全 | 拒绝已存在 zip、拒绝 zip 落在源树或输出 trunk 内；写 `.partial` 后原子改名 |
+| 索引完整性 | 计划目标必须恰好在一个分片内且与 `weight_map` 一致；缺失/重复拒绝 |
+| 输入只读 | 仅 `rb` 打开；不 copy/chmod 进输入；输出/zip/staging 均在源树外 |
+| 不打印继承 launcher | 只输出 settings + `SERVING_ENTRYPOINT=runtime/serve_h3_variant.sh`（staging owner），**绝不**出现 `omni-serve-910a.sh` |
+
+
+```bash
+cd artifacts/deploy/variants/lightx2v
+
+# 服务器上（唯一会写盘的模式）：合并出新的 trunk
+python3 compose.py --alias minimax-h3-turbo-fl2va-8-v12 \
+  --model /home/…/MiniMax-H3 \
+  --lora  /home/…/minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors \
+  --out   /home/…/MiniMax-H3-turbo-8-v12 \
+  --backend torch --apply --zip /home/…/trunk-8-v12.zip \
+  --json  /home/…/compose-8-v12.json
+
+# 校验该 trunk 的启动契约（不启动任何进程）
+python3 launch_contract.py --alias minimax-h3-turbo-fl2va-8-v12 \
+  --model-dir /home/…/MiniMax-H3-turbo-8-v12 --port 28471 \
+  --request /home/…/request-8step.json --json /home/…/launch.json
+```
+
+产物：新 trunk（13 个同名分片、`FL2VA/model_index.json` 带上该 flavor 的
+`sigma_shift_scales`、其余组件以只读符号链接复用）、`compose_receipt.json`、可选 zip。
+启动契约只输出 **settings**（不含任何继承启动器）：
+
+```
+MODEL=… HOST=127.0.0.1 PORT=28471 DTYPE=half TASK_TYPE=fl2va DLO=0 HSDP=1 HSDP_SHARD=8 \
+  OFFLOAD_CONFIG= LORA= VARIANT_ID=minimax-h3-turbo-fl2va-8-v12 \
+  SERVING_ENTRYPOINT=runtime/serve_h3_variant.sh (staging owner)
+```
+真正的入口由 staging 负责人提供的 `runtime/serve_h3_variant.sh` 实现；本目录既不启动也不引用旧 profile。
+
+**缺失依赖（本机无法完成的部分）**：服务器上的 `torch`（CPU 即可）+ 13 分片 base + 已下载的
+LoRA；本机仅有 numpy，故 `TorchBackend` 用例被 skip，`--backend torch` 未在本机执行过。
+**运行时未参与**：没有私有 910A runtime、没有 NPU、没有启动服务，因此这是候选产物而非验收。
+
+## 4.6 精度：两条算术路径不同，给出数值而非断言
+
+`precision_audit.py` 对比（相同输入、storage=F16，256×256、rank16）：
+
+| 指标 | F16 存储 | BF16 存储 |
+|---|---:|---:|
+| 合并权重被舍入的元素数 | 65528 / 65536 | 65535 / 65536 |
+| 权重最大绝对差 | 1.13e-3 | 3.9e-3 |
+| **输出最大绝对差** | **2.30e-2** | **1.54e-1** |
+| 输出最大相对差（|y|>1e-3·max） | 9.4e-2 | 3.9e-1 |
+
+结论必须这样表述：**compose 的「FP32 加法 + F16 存储」与运行时 LoRA 的「不物化、激活态加低秩项」
+是两条不同算术路径，逐位不同，绝不声称不可区分**；上表是在声明容忍度下的量级参考。
+测试里用 `assert_bounded(abs_tol, rel_tol)` 显式声明容忍度，并有一个用例故意用 1e-12 容忍度
+断言会失败，防止把"通过"误读成"等价"。
+
 ## 5. 精度岛（按源码枚举，不靠假设）
 
 FP32 岛由 `MINIMAX_H3_FP32_PARAM_NAMES` **显式枚举**（`round124/NPU_transformer_before124.py`
@@ -112,16 +183,8 @@ raw base 这两个位置是 **BF16**。此前"51 个 AdaLN FP32 岛"的写法是
 > 关于"额外实验性 FP32 精度"的讨论：那只是**候选设想**，本目录**没有**在 NPU 上实现或验证，
 > 不得表述为已实现。
 
-## 6. 仍未完成（不得宣称 supported）
+## 6. 当前部署精度门（尚未对外可用）
 
-1. **qkv 行序未在硬件上证明** —— oracle 因此恒 exit 3；须以「同一 8 步请求，离线合并档 vs 运行时
-   适配器档」输出等价性验证，通过后才能解锁合并。
-2. **真实文件未跑过 oracle**：本机无权重，SHA/清单/形状只在逻辑与合成 facts 上验证。
-3. **服务端未接入**：`request_guard.enforce()` 是纯函数，尚未挂到任何网关（不在本任务范围）。
-4. **G1–G5 仍全部未实现**：no-offload resident 档、独立端口、显式变体 ID 路由、schedule 来源、
-   适配器激活保证。
-5. **TP2+USP4 显存未证明**；**质量/音画未评估**（LightX2V 自家 roadmap 仍列画质为待改进）。
-6. **4 步 v1.0 未做头部复核**：本轮只复核了 v1.2 的 312/51；4 步档记为未复核。
-
-按 `AGENTS.md`，蒸馏档默认未授权；本目录是用户已批准的**独立可选档实现（审计 + 守卫阶段）**，
-不构成对原生口径的任何修改，也不代表验收通过。
+- 真实 Turbo4／8 已完成 SHA 与 header 核对。4 步是 624 个 BF16 因子（312 对），没有逐对 alpha，原文件 metadata `alpha=128`；v1.2 有 363 对和 363 个标量 alpha。不能用默认 8。
+- 真 910A 已测完整 Q 投影 [7168,5376]、32 行合成输入，离线合并后 FP16 与动态低秩计算 FP16 的 **109,484/229,376（47.73%）Half 字不同，max_abs=0.001953125**。这不是整模画质或可接受失真范围；离线合并作为独立候选保留，禁止说与动态 LoRA 等价。详见 [#22 实机回执](https://github.com/lvyufeng/h3-910a/issues/22#issuecomment-7288093758)。
+- [隔离启动入口](../../../../runtime/serve_h3_variant.sh)和 [HTTP/采样守卫](../common/patch_private_omni.py)只用于获准主机和明确候选。未验证全层、8 rank、无 weight offload 的模型运行、实际 4/8 NFE、成片音轨和盲评，不能注册生产服务。下一道是动态混合 rank 绑定（或者给离线合并方案单列实证并经用户认可）。

@@ -1,0 +1,98 @@
+{
+  "lane": "fasth3-v2-8-step-t2va",
+  "status": "offline-validation-only",
+  "upstream": {
+    "model_id": "FastVideo/FastVideo-FastH3-8-Step-V2",
+    "revision": "3da2ddfe1954d9cda4c05b643dc0f26007a655c5",
+    "contract_file": "fastvideo_inference.json",
+    "checkpoint_attention_backend": "VIDEO_SPARSE_ATTN_H3",
+    "serving_backend": "FASTVIDEO_VSA",
+    "video_shift": 10.0,
+    "audio_shift": 3.0,
+    "forward_count": 8,
+    "vsa_sparsity": 0.8,
+    "vsa_tile_size": 64,
+    "pinned_sources_verified": {
+      "artifacts/deploy/fasth3/fasth3_checkpoint_pdd.py": "27f82f2cdd54c15ec7d2a443f7158ea7d222c7cd121bbe8c671989223e3b403d",
+      "artifacts/diagnostics/round137/native_sources/pipeline_minimax_h3.py": "d6bdeefd6ca0424d2cc8e3c441e3736538d6a989d21b595c109d79650f9bd399",
+      "artifacts/diagnostics/round61/source/minimax_h3_transformer.py": "54e45b10c1650822cb6896df7bb90d107c15d3eea52d47b57a078de64c410d13",
+      "artifacts/diagnostics/round76/source/serve.py": "9b9f343467a612b636ec98f821282f3a2152007aa613baf1a6f25b8477f10f34",
+      "artifacts/diagnostics/round76/source/diffusion_data.py": "0eeb59c91a0ab3a26b3980bb58b7306dce31323acc62f732edd78cdc56d6bf2d",
+      "artifacts/diagnostics/round122/source_support122/time_request.py": "9bf880418209cc91e7131bd44595d140db5e9b213f0c3585da4b41e25b4691fc",
+      "docs/h3-910a-variant-roadmap.md": "71ec282b203d4eea7934b0b841a1bb16b0631e236a3bd0b185b5a826e7bb8af1",
+      "artifacts/deploy/FASTH3_B_TIER.md": "66e5e10faa60d16ed5589ff2d26e17a2b43c1484d80a544f2091f588579cf0e9"
+    }
+  },
+  "files": {
+    "README.md": {
+      "sha256": "85272f44d89b66f1d7f0d20849f5e12882545e61ea4f31b6ad66e90306839e5f",
+      "bytes": 17349
+    },
+    "golden_export.py": {
+      "sha256": "a188dc6d513b04186bd8a08005771eff5cb92a10d5370c8bba2701bec98d8fa9",
+      "bytes": 2042
+    },
+    "fixtures.py": {
+      "sha256": "0a96b2b731c19e8d83ed948325c0a24704e0f08cedc62c9cd1a5785b7eaee18f",
+      "bytes": 3154
+    },
+    "make_manifest.py": {
+      "sha256": "3e896daa477b1b06a1adf5b3651339242bfa5e2555e8c1317cd84c6d1dbd2fdc",
+      "bytes": 3524
+    },
+    "upstream_contract.py": {
+      "sha256": "ff6200a0906d9e3ad2fb65644017460c0bfcb9c7159de1501cb064f8a044017a",
+      "bytes": 20538
+    },
+    "v2_contract.py": {
+      "sha256": "3a01b14d6523f250a439d87616611dcdbf5076807019529f466181a90f9b68b3",
+      "bytes": 25794
+    },
+    "v2_launcher.py": {
+      "sha256": "108f392935133a1fbd0fce734ba5b8ee913636231f98576276d01d6873de1d51",
+      "bytes": 13336
+    },
+    "vsa_tiles.py": {
+      "sha256": "d3eeeb983adc4373eb354f21b5a07b331db97293d795dd0bcded045c3fb2dd0f",
+      "bytes": 15909
+    },
+    "vsa_reference.py": {
+      "sha256": "6478b418e907bbdbf54f95977a3776dc3326473f280777b569f6e857664488f3",
+      "bytes": 15340
+    },
+    "tests/test_v2_lane.py": {
+      "sha256": "52d5ac65bbbee6f5fbf26e74993323e52a0d3b3692a1a55a7c46f921a7daa702",
+      "bytes": 24207
+    },
+    "tests/test_vsa_tiles.py": {
+      "sha256": "7e1edeeabdd743d50cf4dd38196b1c84da4e3deb410c6278934ef2eb847da3f5",
+      "bytes": 10662
+    },
+    "tests/test_vsa_reference.py": {
+      "sha256": "2f7f3dea04f8e363cdc8a62e6f78a8d3e58d9f8e685bdc7d420f726c0269f21d",
+      "bytes": 11590
+    }
+  },
+  "unverified": [
+    "the per-query-block tile score used to rank key/value blocks",
+    "the exact rule that turns sparsity + tile size into a block count (round/floor/ceil are all consistent with the pinned text)",
+    "whether selection keeps the query tile itself, a fixed reference tile, or prefix segments unconditionally",
+    "how gate_compress reweights the sparse attention result",
+    "whether the trained operator runs on 910A at all (no TIK/TBE/AscendC VSA kernel is committed in this repository)",
+    "use the release's boundary positions unchanged; keeps shifts 10/3 as contract metadata only"
+  ],
+  "fail_closed": {
+    "910a_trained_vsa_available": false,
+    "blocker": "no trained VSA tile-selection / compression-gate implementation exists for the 910A stack; only dense TIK/TBE FlashAttention is committed. Disabling VSA would change the model the release was trained as, so the lane fails closed instead of substituting dense attention.",
+    "dense_substitution_permitted": false
+  },
+  "run_tests": "python3 -B -m unittest discover -s artifacts/deploy/variants/fastvideo/tests",
+  "non_claims": [
+    "no weight tensor was read, downloaded or converted",
+    "no host, NPU, CANN or torch execution was performed",
+    "no latency, quality or throughput number is claimed",
+    "not wired into the production MiniMax-H3 / FastH3 Omni service",
+    "the upstream fastvideo_inference.json is not vendored; the V2 metadata contract is transcribed from the committed upstream parser",
+    "the upstream VSA operator (fastvideo_h3.py) is not vendored, so the trained tile score and gate application are not reproduced"
+  ]
+}

@@ -34,6 +34,7 @@ It exists so that two different claims can be made honestly:
 | `blind_review.py` | blind packet + separate key, score ingestion, Krippendorff α, win rate + bootstrap CI |
 | `plan.py` | bounded run matrix (variants × 480/768p × 5/10 s × C1/2/4 × cold/warm_uncached/warm_ref_hit) with budget refusal |
 | `provenance.py` | local read-only artifact hashing + no-offload proof record validation (the live-receipt bridge) |
+| `deploy_receipt.py` | strict first-local complete A/V deploy receipt (declared-unsigned host-only contract; never E2E) |
 | `fixtures.py` | deterministic synthetic receipts for tests and `cli demo` |
 | `cli.py` | `python -m tests.video_variants.cli …` |
 
@@ -43,7 +44,7 @@ Run the tests:
 python -m unittest discover -s tests/video_variants -t . -p 'test_*.py' -v
 ```
 
-134 tests, ~0.5 s, no host/GPU/NPU/network required.
+167 tests, ~0.5 s, no host/GPU/NPU/network required.
 
 ## 1. Receipt contract (`h3.video_variant.receipt/v1`)
 
@@ -160,7 +161,84 @@ Tests use `fixtures.contract_live_receipt()`: a structurally live receipt whose
 hashes are explicitly stub values ("contract-stub-not-a-measurement") to exercise
 the positive path. It is a contract fixture, **not** evidence of a real run.
 
-## 4. Gates (`gates.py`)
+## 4. Strict first-local A/V deploy receipt (`deploy_receipt.py`)
+
+Records that the *first local complete* deploy produced a complete audiovisual
+output for one explicitly expected shape, without laundering an unsigned
+host-only file check into trust.
+
+**Trust model (enforced, not advisory):**
+
+* `verification.scope` must be `"host_only"` (hashes produced on the candidate
+  host by a declared command — that is host-side file verification, not a
+  signature and not independent verification);
+* `trust.declared` must be `true`; `trust.signed = true` and
+  `trust.independent_verification = true` are **rejected at validation**, because
+  neither can be verified offline and this harness will not fabricate trust;
+* the embedded `provenance`/`host` blocks must pass the same live chain as normal
+  receipts (claimed host, lease, `fully_resident`, no-offload evidence,
+  attestation), so the deploy receipt cannot substitute a weaker chain;
+* every checker result carries
+  `trust = {level: declared_unsigned_host_file_verified, signed: false,
+  independent_verification: false, e2e_promotable: false}`. `acceptable: true`
+  means "complete, consistent local deploy record" — it is **not** E2E
+  acceptance.
+
+**Expected shape** (all strictly compared with the actual deploy):
+`model{id, type, revision, artifact_sha256}`, `task`
+(`T2VA`/`FL2VA`/`REF2VA`/`I2VA`), `steps` + `nfe` (must be equal — the declared
+NFE), `mode{resolution, requested_seconds}` with only
+`480p`/`768p` × `5 s`/`10 s` accepted (dimensions pinned to 832×480 / 1344×768),
+`audio{sample_rate_hz, channels, samples, duration_s}`,
+`video{frame_count, width, height, fps, duration_s}` and `outputs`
+(a `muxed_av` MP4 is mandatory; separate `video`/`audio` intermediates are
+declared explicitly). Durations must agree with `samples/rate` and
+`frames/fps`; output probes must agree with the expected shape exactly.
+
+**MP4 stream evidence** (host-only, no media relay): the muxed deliverable must
+be an `mp4` container with exactly one video stream (codec name, width, height,
+frame count, fps) and exactly one **stereo** (2-channel) audio stream
+(codec name, sample rate, samples). The receipt also carries the locally parsed
+structured ffprobe JSON (`verification.ffprobe.parsed.streams`, command + output
+SHA), and the parsed streams must agree with the recorded streams. Payload keys
+(`bytes_base64`, `data`, `frames`, …) are rejected: only hashes, sizes, parsed
+streams and counts travel.
+
+**Real topology, no replay, no offload, retention:** `deploy` must declare
+`card_model` in `{"910A","910B"}` (unnumbered 910B = 910A-generation; suffixed
+SKUs such as `910B3`/`910PremiumA` are rejected), `npu_device_count = 8`,
+topology groups covering devices `0–7` exactly once (e.g.
+`[[0,1,2,3],[4,5,6,7]]`), `replay: false`, `runtime_offload: "none"`,
+`precision: "fp16"`, and an explicit non-legacy `warm_state`
+(`warm_uncached`/`warm_ref_hit`). `retention` must keep every output path until
+at least one hour after the deploy and declare it not deleted.
+
+**No replacement / no partial:**
+
+* output kinds must equal the expected set exactly (missing muxed clip or audio
+  → partial; unexpected extra output → fail);
+* every output path must appear in `verification.file_hashes` with the same
+  SHA-256, and output hashes must be distinct (one file cannot fill two roles);
+* `actual.complete`/`actual.partial`/`actual.replaced` must declare a complete,
+  non-partial, non-replaced deploy and must agree with the measured outputs.
+
+```bash
+python -m tests.video_variants.cli deploy-check --receipt deploy.json \
+    [--spec expected_shape.json]        # exit 0 acceptable / 3 blocked / 2 invalid
+```
+
+`--spec` is the external expected-shape manifest: `model{...}`, `task`, `steps`,
+`nfe`, `mode`, `audio`, `video`, `outputs` are compared with the receipt's own
+declared expectation, so a receipt cannot quietly change the target. Negative
+coverage in tests includes missing clips, missing stereo audio, non-mp4 mux,
+topology/offload/replay violations, ffprobe mismatches, retention violations and
+payload smuggling.
+
+`fixtures.contract_deploy_receipt()` is a complete synthetic stub (paths under
+`/host/contract-stub`, deterministic stub hashes, command labelled as a stub) used
+only to exercise the positive path. It is a shape fixture, never evidence.
+
+## 5. Gates (`gates.py`)
 
 Verdicts: `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, `CONFOUNDED`.
 `INSUFFICIENT_EVIDENCE` is **not** a pass, and `CONFOUNDED` invalidates the cell.
@@ -209,7 +287,7 @@ Spec template (`gates --spec spec.json`):
 
 Exit codes: `0` promote, `3` blocked (gates did not all pass), `2` usage/schema.
 
-## 5. Blind quality review (`blind_review.py`)
+## 6. Blind quality review (`blind_review.py`)
 
 The operator generates each arm's media on the server, computes its SHA‑256 and
 passes only `{evidence_id, variant, media_sha256, input_fingerprint}` here. The
@@ -236,7 +314,7 @@ python -m tests.video_variants.cli blind score --packet packet.json \
 Sheet rows: `item_id, token_A, token_B, preference(A|B|tie), rating_A(1-5),
 rating_B(1-5), reviewer, comment`.
 
-## 6. Bounded run planner (`plan.py`)
+## 7. Bounded run planner (`plan.py`)
 
 Expands and **bounds** the matrix before anyone touches a card:
 `variants × cards × {480p,768p} × {5s,10s} × C{1,2,4} ×
@@ -265,7 +343,7 @@ python -m tests.video_variants.cli plan --matrix matrix.json --markdown --out pl
 python -m tests.video_variants.cli plan --matrix tests/video_variants/examples/matrix.json
 ```
 
-## 7. Interface with root / lead (division of labour)
+## 8. Interface with root / lead (division of labour)
 
 This package is the shared measurement layer only. Root still owns:
 
@@ -282,10 +360,15 @@ This package is the shared measurement layer only. Root still owns:
    `proof_for_receipt()` into `runtime.no_cpu_offload`, and sets
    `provenance.source = "live"` + `attestation_sha256`. Anything else (fixtures,
    replays, missing provenance) stays descriptive and cannot pass.
-4. **Media handling** — keeps media on the server, computes frame/audio hashes,
+4. **First-local A/V deploy record** — run the first complete A/V deploy, hash
+   the outputs on the host (`verification.file_hashes`), declare the expected
+   shape and emit a deploy receipt; `cli deploy-check` reports strict
+   completeness/consistency. This is a declared-unsigned deploy record, not E2E
+   evidence.
+5. **Media handling** — keeps media on the server, computes frame/audio hashes,
    and returns only hashes/counts plus evidence IDs. Media bytes must never be
    relayed through this harness.
-5. **Quality metric extraction** — VBench/VBench‑2.0 scores, audio FAD, A/V sync
+6. **Quality metric extraction** — VBench/VBench‑2.0 scores, audio FAD, A/V sync
    etc. are computed elsewhere and fed in as `quality.items` pairs (one entry per
    fixed-input item) and as `per_item.metrics` for the blind report.
 
@@ -297,7 +380,7 @@ root: run matrix (plan.py output) -> receipts/*.json + media hashes
   -> root: attach aggregate/gates/blind report to the GitHub Issue as evidence
 ```
 
-## 8. Known limitations
+## 9. Known limitations
 
 - This is a measurement harness, not a statistics package: it reports exact sign
   tests and a percentile bootstrap CI, not a full mixed‑effects model. Reviewer

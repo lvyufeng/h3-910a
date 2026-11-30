@@ -274,7 +274,15 @@ class NativeTarget:
     b_needs_gate_swap: bool = False
 
 
-def native_target(raw: str, *, alpha: float | None = None, adaln: bool | None = None) -> NativeTarget:
+def native_target(
+    raw: str,
+    *,
+    alpha: float | None = None,
+    adaln: bool | None = None,
+    heads: int = NUM_ATTENTION_HEADS,
+    head_dim: int = ATTENTION_HEAD_DIM,
+    ffn_hidden: int = FFN_HIDDEN_SIZE,
+) -> NativeTarget:
     """Describe exactly where one adapter pair lands, using upstream's mapper.
 
     ``adaln`` is forced by the caller from the contract (the 51 v1.2 pairs);
@@ -303,15 +311,15 @@ def native_target(raw: str, *, alpha: float | None = None, adaln: bool | None = 
         segment = {"attn.to_q": "q", "attn.to_k": "k", "attn.to_v": "v"}[suffix]
         fused = f"{module.rsplit('.', 1)[0]}.qkv_proj.weight"
         # Per-head grouped: one slice per head, not a contiguous 7168-row block.
-        ranges = qkv_grouped_ranges(segment)
+        ranges = qkv_grouped_ranges(segment, heads=heads, head_dim=head_dim)
         return NativeTarget(raw, module, fused, ranges, dims, TURBO_RANK, pair_alpha)
     if suffix == "ff.net.0.proj":
         # Diffusers stores (value, gate); upstream swaps to native gate-first and
         # only then splits into the fused fc1's two row halves.
         if FC1_GATE_FIRST:
-            ranges = ((0, FFN_HIDDEN_SIZE), (FFN_HIDDEN_SIZE, 2 * FFN_HIDDEN_SIZE))
+            ranges = ((0, ffn_hidden), (ffn_hidden, 2 * ffn_hidden))
         else:
-            ranges = ((FFN_HIDDEN_SIZE, 2 * FFN_HIDDEN_SIZE), (0, FFN_HIDDEN_SIZE))
+            ranges = ((ffn_hidden, 2 * ffn_hidden), (0, ffn_hidden))
         return NativeTarget(raw, module, f"{module}.weight", ranges,
                             dims, TURBO_RANK, pair_alpha, b_needs_gate_swap=True)
     return NativeTarget(raw, module, f"{module}.weight", (), dims,
