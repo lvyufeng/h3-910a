@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""CPU tests for the two-rank 910A low-rank canary (no torch, no NPU, no HCCL).
+
+    /Users/lvyufeng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3 \
+        -m unittest -v test_hyperflow_tp_npu_canary.py
+
+Covered here (everything that can be proven without a device):
+* projection selection against the real TP2 plan, including drift refusal;
+* environment / shard / pin / header / budget guards (fail-closed exit codes);
+* the exact shared algorithm on NumPy ops: replica control, split-input, and the Q low-rank
+  with down=row / up=column and rank-64 zero padding;
+* the metric decomposition that keeps dtype, padding and reduction/tiling differences separate
+  (the report never collapses them into one tolerance);
+* CLI ``--self-check`` on synthetic real-shaped weights, determinism, and JSON output.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import hashlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import hyperflow_tp_npu_canary as canary
+from hyperflow_tp import COLWISE, REPLICATE, ROWWISE, ROWWISE_SPLIT_INPUT, build_plan
+from run_real_forward import sha256_file
+
+
+class SelectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = build_plan(2)
+        cls.selection = canary.select_projection(cls.plan)
+
+    def test_three_paths_are_selected_with_expected_policies(self):
+        projection = self.selection["projections"]
+        self.assertEqual(set(projection), {"replica_control", "split_input", "lowrank_q"})
+        self.assertEqual(projection["replica_control"][0]["policy"], REPLICATE)
+        self.assertEqual(projection["split_input"][0]["policy"], ROWWISE_SPLIT_INPUT)
+        self.assertEqual(projection["lowrank_q"][0]["policy"], ROWWISE)
+        self.assertEqual(projection["lowrank_q"][1]["policy"], COLWISE)
+
+    def test_lowrank_geometry_and_rank64_padding(self):
+        self.assertEqual(self.selection["checkpoint_rank"], 743)
+        self.assertEqual(self.selection["padded_rank"], 768)
+        self.assertEqual(self.selection["padding_rows"], 25)
+        down = self.selection["projections"]["lowrank_q"][0]
+        up = self.selection["projections"]["lowrank_q"][1]
+        self.assertEqual(down["global_shape"], [743, 5376])
+        self.assertEqual(down["runtime_local_shape"], [768, 2688])
+        self.assertEqual(up["global_shape"], [7168, 743])
+        self.assertEqual(up["runtime_local_shape"], [3584, 768])
+        self.assertEqual(down["runtime_global_shape"], [768, 5376])
+        self.assertEqual(up["runtime_global_shape"], [7168, 768])
+
+    def test_split_input_is_halved_on_time_embed_dim(self):
+        weight = self.selection["projections"]["split_input"][0]
+        self.assertEqual(weight["global_shape"], [96768, 16])
+        self.assertEqual(weight["local_shape"], [96768, 8])
+        self.assertIn("bias", self.selection["projections"]["split_input"][1]["name"])
+
+    def test_plan_drift_is_refused(self):
+        drifted = []
+        for entry in self.plan.entries:
+            if entry.name == "transformer_blocks.1.attn.to_q.down.weight":
+                entry = dataclasses.replace(entry, policy=COLWISE)
+            drifted.append(entry)
+        fake_plan = mock.Mock(entries=tuple(drifted))
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.select_projection(fake_plan)
+        self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+        self.assertIn("expectation", str(ctx.exception))
+
+    def test_missing_tensor_is_refused(self):
+        fake_plan = mock.Mock(entries=tuple(
+            entry for entry in self.plan.entries
+            if entry.name != "context_embedder.weight"))
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.select_projection(fake_plan)
+        self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_valid_environment(self):
+        with mock.patch.dict(os.environ, {"MASTER_ADDR": "127.0.0.1",
+                                          "MASTER_PORT": "29501"}):
+            report = canary.validate_environment(world_size=2, rank=1, backend="hccl",
+                                                 self_check=False)
+        self.assertEqual(report["world_size"], 2)
+        self.assertEqual(report["master"], "127.0.0.1:29501")
+
+    def test_wrong_world_size_rank_or_backend_is_refused(self):
+        with mock.patch.dict(os.environ, {"MASTER_ADDR": "127.0.0.1",
+                                          "MASTER_PORT": "29501"}):
+            for kwargs in ({"world_size": 1}, {"world_size": 2, "rank": 3},
+                           {"world_size": 2, "backend": "gloo"}):
+                arguments = {"world_size": 2, "rank": 0, "backend": "hccl",
+                             "self_check": False}
+                arguments.update(kwargs)
+                with self.assertRaises(canary.CanaryError) as ctx:
+                    canary.validate_environment(**arguments)
+                self.assertEqual(ctx.exception.code, canary.EXIT_ARGS)
+
+    def test_missing_rendezvous_env_is_refused(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MASTER_ADDR", None)
+            with self.assertRaises(canary.CanaryError) as ctx:
+                canary.validate_environment(world_size=2, rank=0, backend="hccl",
+                                            self_check=False)
+            self.assertEqual(ctx.exception.code, canary.EXIT_ARGS)
+
+
+class GuardTests(unittest.TestCase):
+    SELECTED = [
+        "transformer_blocks.1.attn.to_q.down.weight",
+        "transformer_blocks.1.attn.to_q.up.weight",
+        "context_embedder.weight",
+        "context_embedder.bias",
+        "transformer_blocks.0.adaln_proj.linear.weight",
+        "transformer_blocks.0.adaln_proj.linear.bias",
+    ]
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="canary_", dir=os.path.dirname(__file__))
+        self.partition = os.path.join(self.root, "fl2va_bf16")
+        os.makedirs(self.partition)
+        shards = ["shard-0001.safetensors", "shard-0002.safetensors"]
+        for index, shard in enumerate(shards):
+            with open(os.path.join(self.partition, shard), "wb") as handle:
+                handle.write(f"payload-{index}".encode())
+        weight_map = {name: shards[index % 2]
+                      for index, name in enumerate(self.SELECTED)}
+        with open(os.path.join(self.partition, canary.INDEX_NAME), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"weight_map": weight_map}, handle)
+        with open(os.path.join(self.partition, "config.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"hidden_size": 5376}, handle)
+        self.checkpoint = canary.locate_checkpoint(self.root)
+        self.pins = {name: sha256_file(os.path.join(self.partition, name))
+                     for name in shards + ["config.json", canary.INDEX_NAME]}
+        self.needed = canary.resolve_needed_shards(self.checkpoint, self.SELECTED)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_shard_resolution_and_pin_verification(self):
+        self.assertEqual(len(self.needed["shards"]), 2)
+        report = canary.verify_touched_files(self.checkpoint, self.needed, self.pins)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["verified_files"], 4)  # 2 shards + config + index
+        self.assertGreater(report["verified_bytes"], 0)
+
+    def test_wrong_pin_hash_is_fatal(self):
+        pins = dict(self.pins)
+        first = os.path.basename(self.needed["paths"][0])
+        pins[first] = "0" * 64
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.verify_touched_files(self.checkpoint, self.needed, pins)
+        self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+
+    def test_quick_pin_mode_skips_shard_hashes_explicitly(self):
+        quick_pins = {name: value for name, value in self.pins.items()
+                      if name in ("config.json", canary.INDEX_NAME)}
+        report = canary.verify_touched_files(self.checkpoint, self.needed, quick_pins,
+                                             verify_shards=False)
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["shard_hashes_verified"])
+        self.assertEqual(len(report["shard_hashes_skipped"]), 2)
+
+    def test_missing_pin_entry_requires_pins(self):
+        pins = {name: value for name, value in self.pins.items()
+                if name != os.path.basename(self.needed["paths"][0])}
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.verify_touched_files(self.checkpoint, self.needed, pins,
+                                        require_pins=True)
+        self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+
+    def test_unknown_tensor_cannot_be_resolved(self):
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.resolve_needed_shards(self.checkpoint, ["not.a.real.tensor"])
+        self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+
+    def test_header_guard(self):
+        plan = build_plan(2)
+        selection = canary.select_projection(plan)
+        observed = {}
+        for tensors in selection["projections"].values():
+            for tensor in tensors:
+                observed[tensor["name"]] = {"shape": list(tensor["global_shape"]),
+                                            "dtype": "BF16"}
+        report = canary.check_headers(selection, observed)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["stored_dtype_histogram"], {"BF16": len(observed)})
+        del observed["transformer_blocks.1.attn.to_q.down.weight"]
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.check_headers(selection, observed)
+        self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+
+    def test_budget_guard(self):
+        estimate = {"total_mib": 200, "total_bytes": 200 * 1024 * 1024,
+                    "per_path_bytes": {}}
+        self.assertTrue(canary.check_budget(estimate, 4096, budget_mib=1024)["fits_device"])
+        with self.assertRaises(canary.CanaryError) as ctx:
+            canary.check_budget(estimate, 100, budget_mib=1024)
+        self.assertEqual(ctx.exception.code, canary.EXIT_BUDGET)
+        with self.assertRaises(canary.CanaryError):
+            canary.check_budget(estimate, 4096, budget_mib=100)
+
+
+class AlgorithmTests(unittest.TestCase):
+    """The exact shared algorithms, on small tensors, via NumpyOps."""
+
+    def setUp(self):
+        self.ops = canary.NumpyOps()
+        rng = np.random.default_rng(11)
+        self.x = rng.normal(0.0, 0.1, size=(3, 8))
+        self.w = rng.normal(0.0, 0.2, size=(12, 8))
+        self.down = rng.normal(0.0, 0.2, size=(6, 8))
+        self.up = rng.normal(0.0, 0.2, size=(10, 6))
+
+    def test_replica_control_is_dense(self):
+        y, calls = canary.run_replica(self.ops, self.x, self.w, None)
+        np.testing.assert_allclose(y, self.x @ self.w.T, atol=1e-12)
+        self.assertEqual(calls["expected_calls"], {"all_reduce": 0, "all_gather": 0})
+        twin = self.ops.replicate_parallel(y)
+        np.testing.assert_array_equal(twin[: len(y)], twin[len(y):])
+
+    def test_split_input_is_exact_and_records_one_all_reduce(self):
+        y, calls = canary.run_split_input(self.ops, self.x, self.w, None)
+        np.testing.assert_allclose(y, self.x @ self.w.T, atol=1e-12)
+        self.assertEqual(calls["expected_calls"], {"all_reduce": 1, "all_gather": 0})
+        self.assertEqual(self.ops.calls.get("all_reduce"), 1)
+
+    def test_lowrank_row_down_column_up_is_exact_with_rank64_padding(self):
+        y, down_padded, up_padded, calls = canary.run_lowrank(
+            self.ops, self.x, self.down, self.up, padded_rank=64)
+        dense = (self.x @ self.down.T) @ self.up.T
+        np.testing.assert_allclose(y, dense, atol=1e-11)
+        self.assertEqual(down_padded.shape, (64, 8))
+        self.assertEqual(up_padded.shape, (10, 64))
+        np.testing.assert_array_equal(down_padded[6:], np.zeros((58, 8)))
+        np.testing.assert_array_equal(up_padded[:, 6:], np.zeros((10, 58)))
+        np.testing.assert_array_equal(down_padded[:6], self.down)
+        np.testing.assert_array_equal(up_padded[:, :6], self.up)
+        self.assertEqual(calls["expected_calls"], {"all_reduce": 1, "all_gather": 1})
+
+    def test_lowrank_collectives_are_rank_aware(self):
+        # rank 0 contributes its own partial; the summed result equals the dense algebra
+        ops = canary.NumpyOps()
+        result, _, _, _ = canary.run_lowrank(ops, self.x, self.down, self.up, 64)
+        self.assertEqual(ops.calls["all_reduce"], 1)
+        self.assertEqual(ops.calls["all_gather"], 1)
+        self.assertGreater(ops.bytes["all_reduce"], 0)
+
+
+class MetricTests(unittest.TestCase):
+    def test_compare_reports_first_divergence(self):
+        reference = np.array([1.0, 2.0, 3.0, 4.0])
+        candidate = np.array([1.0, 2.0, 3.5, 4.25])
+        report = canary.compare(reference, candidate)
+        self.assertEqual(report["differing_elements"], 2)
+        self.assertEqual(report["first_index"], 2)
+        self.assertAlmostEqual(report["max_abs"], 0.5)
+        self.assertFalse(report["identical"])
+        self.assertTrue(canary.compare(reference, reference)["identical"])
+        self.assertIn("shape_mismatch", canary.compare(reference, reference[:2]))
+
+    def test_metrics_keep_dtype_padding_and_reduction_distinct(self):
+        reference = np.zeros((2, 3))
+        tp1 = np.full((2, 3), 1e-4)
+        dense_padded = tp1.copy()
+        tp2 = tp1 + 1e-5
+        metrics = canary.metrics_for_path(
+            reference_fp64=reference, tp1_dense_fp16=tp1,
+            tp2_sharded_fp16=tp2, dense_padded_fp16=dense_padded)
+        self.assertIn("tp0_fp64_cpu_reference", metrics)
+        self.assertEqual(metrics["dtype_error"]["max_abs"], 1e-4)
+        self.assertEqual(metrics["padding_error"]["max_abs"], 0.0)
+        self.assertAlmostEqual(metrics["reduction_or_tiling_error"]["max_abs"], 1e-5)
+        self.assertAlmostEqual(metrics["total_error"]["max_abs"], 1.1e-4)
+
+    def test_expected_call_report_flags_mismatch(self):
+        report = canary.expected_call_report({"all_reduce": 1}, {"all_reduce": 2})
+        self.assertFalse(report["ok"])
+        self.assertIn("all_reduce", report["mismatch"])
+        self.assertTrue(canary.expected_call_report(
+            {"all_reduce": 2}, {"all_reduce": 2})["ok"])
+
+
+class SelfCheckTests(unittest.TestCase):
+    def _run(self, argv):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = canary.main(argv)
+        return code, json.loads(buffer.getvalue())
+
+    def test_self_check_report_is_complete(self):
+        code, report = self._run(["--self-check", "--tokens", "2"])
+        self.assertEqual(code, 0)
+        self.assertTrue(report["ok"])
+        self.assertEqual(set(report["paths"]),
+                         {"replica_control", "split_input", "lowrank_q"})
+        self.assertEqual(report["selection"]["padded_rank"], 768)
+        self.assertEqual(report["selection"]["padding_rows"], 25)
+        for path in report["paths"].values():
+            self.assertTrue(path["collectives"]["ok"])
+        self.assertIn("no tolerance", report["statement"].lower())
+        self.assertEqual(report["paths"]["replica_control"]["cross_rank"]["identical"],
+                         True)
+
+    def test_self_check_is_deterministic(self):
+        _, first = self._run(["--self-check", "--tokens", "2"])
+        _, second = self._run(["--self-check", "--tokens", "2"])
+        # wall-clock timings legitimately differ; the arithmetic must not
+        first.pop("timing")
+        second.pop("timing")
+        self.assertEqual(first, second)
+
+    def test_self_check_writes_out_file(self):
+        directory = tempfile.mkdtemp(prefix="canary_out_", dir=os.path.dirname(__file__))
+        try:
+            path = os.path.join(directory, "report.json")
+            code, _ = self._run(["--self-check", "--tokens", "2", "--out", path])
+            self.assertEqual(code, 0)
+            with open(path, "r", encoding="utf-8") as handle:
+                decoded = json.load(handle)
+            self.assertTrue(decoded["ok"])
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+class CliTests(unittest.TestCase):
+    def test_defaults(self):
+        args = canary.parse_args([])
+        self.assertEqual(args.tokens, 8)
+        self.assertEqual(args.seed, 20261201)
+        self.assertEqual(args.budget_mib, 4096)
+        self.assertEqual(args.backend, "hccl")
+        self.assertEqual(args.compute_dtype, "float16")
+
+    def test_self_check_requires_no_device_arguments(self):
+        self.assertEqual(canary.main(["--self-check", "--tokens", "1"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -5,7 +5,8 @@ if [[ ${1:-} == --help ]]; then
   printf '%s\n' 'serve_singularity_variant.sh: exact ascend88 private instance, loopback 28476.' \
     'Requires PRIVATE_PY and SETUP_PY (authorized private executable paths), H3_SINGULARITY_ACK_FP16=1.' \
     'Prepare first: python singularity_private_runtime.py prepare --expect-host ascend88.' \
-    'No runtime CPU offload, no LoRA/Turbo, native50 12/3, DiT TP2+USP4 encoderTP8.'
+    'No runtime CPU offload, no LoRA/Turbo, native50 12/3, DiT TP2+USP4 encoderTP8.' \
+    'SINGULARITY_AFTER_TP2_OOM=1 admits the measured no-request OOM case only; creates a new TP8/USP1 run at 28478.'
   exit 0
 fi
 [[ $# == 0 && $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == ascend88 ]] || exit 2
@@ -15,12 +16,37 @@ rt=/data2/h3-variants-323-singularity-runtime
 model=/data2/h3-variants-323-singularity-control/model
 run=/data2/h3-variants-323-singularity-run
 port=28476
+tp=2
+usp=4
+retry=${SINGULARITY_AFTER_TP2_OOM:-0}
+case "$retry" in
+  0) ;;
+  1) port=28478; tp=8; usp=1; run=/data2/h3-variants-323-singularity-tp8-run ;;
+  *) echo 'SINGULARITY_AFTER_TP2_OOM must be 0 or 1.' >&2; exit 2 ;;
+esac
 for p in "$rt" "$model" "$SETUP_PY"; do
   [[ $p == /data2/h3-variants-* && $(realpath -- "$p") == "$p" ]] || { echo "Noncanonical private path: $p" >&2; exit 2; }
 done
 resolved_py=$(realpath -- "$PRIVATE_PY")
 [[ $PRIVATE_PY == /data2/h3-variants-* && $resolved_py == /data2/h3-variants-* && -x $resolved_py ]] || { echo 'Python must originate and resolve inside the private CPython store.' >&2; exit 2; }
 [[ -x $PRIVATE_PY && -f $SETUP_PY && ! -e $run && ! -L $run ]] || exit 2
+if [[ $retry == 1 ]]; then
+  "$PRIVATE_PY" -I -S -B - <<'PY'
+from pathlib import Path
+import os, socket
+p=Path('/data2/h3-variants-323-singularity-run')
+log=p.parent/'h3-variants-323-singularity-control/serve.log'
+s=log.read_text(errors='replace')
+if (p.resolve()!=p or not p.is_dir() or (p/'singularity-submission-attempted.json').exists()
+    or s.count('Tried to allocate 20.00 MiB')<8 or 'Orchestrator initialization failed' not in s):
+    raise SystemExit('TP8 retry is limited to the measured all-rank resident OOM, before any request')
+for f in Path('/proc').glob('[0-9]*/cwd'):
+    try: wd=Path(os.readlink(f))
+    except OSError: continue
+    if wd==p or p in wd.parents: raise SystemExit('failed prior private run still has workers')
+with socket.socket() as s: s.bind(('127.0.0.1',28478))
+PY
+fi
 # Preflight checks exact private runtime source hashes, compatibility canary,
 # model role/schedule/topology and full prepared trunk byte digests. No launch.
 "$PRIVATE_PY" -B "$SETUP_PY" check --expect-host ascend88
@@ -69,7 +95,7 @@ if [[ ${#libgomp[@]} == 1 && -r ${libgomp[0]} ]]; then export LD_PRELOAD=${libgo
 exec "$PRIVATE_PY" -s -B -m vllm_omni.entrypoints.cli.main serve "$model/Ref2VA" --omni \
   --host 127.0.0.1 --port "$port" --served-model-name minimax-h3-singularity-v2-ref2va \
   --model-class-name MiniMaxH3Pipeline --task-type ref2va --num-gpus 8 \
-  --tensor-parallel-size 2 --ulysses-degree 4 --ring 1 --text-encoder-tp-size 8 \
+  --tensor-parallel-size "$tp" --ulysses-degree "$usp" --ring 1 --text-encoder-tp-size 8 \
   --diffusion-attention-backend TORCH_SDPA --vae-patch-parallel-size 8 \
   --vae-use-tiling --vae-use-slicing --dtype half --stage-init-timeout 1800 --init-timeout 1800 \
   --trust-remote-code

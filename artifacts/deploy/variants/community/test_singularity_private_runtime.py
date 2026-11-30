@@ -116,7 +116,8 @@ class WireAndShellTests(unittest.TestCase):
     def test_guarded_launcher_exact_private_instance_and_no_offload(self):
         source = (ROOT / "runtime/serve_singularity_variant.sh").read_text()
         for wanted in (str(runtime.TARGET), str(runtime.MODEL), str(runtime.RUN), "port=28476",
-            "--tensor-parallel-size 2 --ulysses-degree 4", "--text-encoder-tp-size 8", "--task-type ref2va",
+            'tp=2', 'usp=4', 'port=28478; tp=8; usp=1', '--tensor-parallel-size "$tp" --ulysses-degree "$usp"',
+            '--text-encoder-tp-size 8', '--task-type ref2va',
             "--served-model-name minimax-h3-singularity-v2-ref2va", "VLLM_OMNI_910A_FLASH_ATTN=1"):
             self.assertIn(wanted, source)
         for bad in ("--enable-cpu-offload", "--enable-layerwise-offload", "--lora-path", "--use-hsdp", "--host 0.0.0.0"):
