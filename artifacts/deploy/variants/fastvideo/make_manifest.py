@@ -30,6 +30,7 @@ FILES: tuple[str, ...] = (
     "v2_launcher.py",
     "vsa_h3_replay.py",
     "vsa_910a_torch_candidate.py",
+    "smoke_vsa_910a_candidate.py",
     "vsa_tiles.py",
     "vsa_reference.py",
     "tests/test_v2_lane.py",

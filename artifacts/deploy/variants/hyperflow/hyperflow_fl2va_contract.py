@@ -922,7 +922,9 @@ def rank_local_plan(
         raise ContractError(f"rank {rank} outside world_size {world_size}")
     entries: list[tuple[str, tuple[int, ...], tuple[int, ...]]] = []
     total = 0
-    # Every non-dropped block: q/k/v + out, ff proj/2, AdaLN, norms.
+    # Every non-dropped block: dense/factored projections; norms are out of scope.
+    ranks = dict(arch.lowrank_ranks)
+    lowrank_plan = {entry['module']: entry for entry in arch.lowrank_plan()}
     for index in arch.executed_blocks:
         prefix = f"transformer_blocks.{index}."
         dense_families = {
@@ -934,7 +936,6 @@ def rank_local_plan(
             "ff.net.2": (arch.hidden_size, arch.ffn_dim),
             "adaln_proj.linear": (arch.adaln_out_features, arch.time_embed_dim),
         }
-        ranks = dict(arch.lowrank_ranks)
         for family, shape in dense_families.items():
             name = prefix + family + ".weight"
             lowered = prefix + family
@@ -943,13 +944,11 @@ def rank_local_plan(
             local = tp8_local_shape(name, shape, world_size)
             entries.append((name, local, shape))
             total += _prod(local) * bytes_per_element
-        if prefix + "attn.to_out.0" in ranks:
-            continue
-        for module_name, _rank in arch.lowrank_ranks:
+        # Factoring attention-out only removes its dense weight, not the
+        # independent Q/K/V/MLP/out factors in this block.
+        for module_name, entry in lowrank_plan.items():
             if not module_name.startswith(prefix):
                 continue
-            geometry = arch.module_geometry(module_name)
-            entry = next(e for e in arch.lowrank_plan() if e["module"] == module_name)
             for factor, shape in (
                 ("down", entry["checkpoint_down_shape"]),
                 ("up", entry["checkpoint_up_shape"]),

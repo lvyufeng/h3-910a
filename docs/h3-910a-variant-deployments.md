@@ -6,13 +6,13 @@
 
 | 模型 / Issue | 当前最接近上线的一步 | 下一项必须观察到的证据 |
 | --- | --- | --- |
-| `minimax-h3-turbo-fl2va-4-v10` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 权重全 SHA；真实 312 对 rank128、无逐对 alpha，使用其 metadata 128；独立双时钟 6/3、4 次前向。 | 910A 真实 adapter 激活、全 pipeline 4 NFE，先出有声 480p 5 s；组合权重不默认为与动态 LoRA 等价。 |
-| `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 真 910A 动态 LoRA 八卡全部绑齐、独立服务就绪；480p 5 s 首请求只观察到 1/8，600 s RPC 超时，无片。 | 已知形状预编译、独立测每步、跑完实际 8 NFE，再验有声输出与精度；不用离线权重合并替代。 |
+| `minimax-h3-turbo-fl2va-4-v10` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 真 910A TP8 完整绑定 312 个 targets 并实际完成 4/4 次去噪，首轮仅在 VAE 失败。 | 兼容修复后的新作业必须完整解码、124 帧／24 fps、有效立体声，再验证质量和 5/10 秒矩阵。 |
+| `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 真 910A 动态 LoRA 八卡绑齐 363 个 targets，已实测完成 8/8 次去噪；首轮在 VAE 的 `NanToNum` 失败。 | 上机修复本地算子语义后验有声输出和精度；不以 5 秒单步、超时或权重合并充当通过。 |
 | `hyperflow-h3-flash-fl2va-6` [#23](https://github.com/lvyufeng/h3-910a/issues/23) | 真实完整 checkpoint 已单卡执行全部 DiT 与音画双头；128 合成行数值复测**不一致**。 | 先定位并解决 `context_embedder` 起始差异、与发布版双时间数值对照，再上实际 TP/npu attention 和全六步/VAE。首条后再验 4 卡／双副本。 |
 | `pika-h3-flex-fl2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 完整 LoRA 已到 910A；真实张量 RNG 和 6/10 调用 smoke（合成模型），pinned FL2VA packing 已接成实际 callable。 | 把相同布局接入真实 encoder/adapter/DiT/双 VAE，保持 FP32 latent、算术与模态，实际跑六步。 |
-| `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 原始 adapter 和官方 Ref2VA 81 对象在指定下载机已完整校验，未代用 FL2VA。 | 直传对应 `transformer_ref`，接入 FP32 条件行与真实六步；先测单图，再测多参考。 |
-| FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 固定 8 NFE、10/3、VSA 0.8/tile64；上游完整 scorer/gate 数学经 CPU replay 验证。 | 编译真实 910A VSA，保留训练 gate 的全块残差并做数值对照；不用 Omni PDD-8 或稠密 FA 冒充。 |
-| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 下载机已完整验证 66.28 GB 发布版（535 张量／13 FP32）和独立 Ref2VA 官方基础树。 | 保持 13 个 FP32 岛的 native 全分片转换、往 910A 直传和独立音画验证。 |
+| `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 官方 Ref2VA 81/81 到两台 910A；参考角色、音画掩码和位置已有独立 oracle。 | 绑定对应 `transformer_ref`、验证参考生产者排序和实际 FP32 条件行，先单图真实六步，再多参考。 |
+| FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 固定 8 NFE、10/3、VSA 0.8/tile64；分头 scorer、稀疏核心和训练 gate 已通过 CPU Torch 小形状验证。 | 在 910A 实测诊断原型，完成生产形状稀疏内核及质量对照；不用 Omni PDD-8 或稠密 fallback。 |
+| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 指定下载机已完成 66.28 GB native FP16/F32 13 分片转换，专用 Ref2VA 预检；官方 Ref2VA 已到两台。 | 独立 535 张量读回核验后直传转换 trunk，按独立参考任务与原生 50 步候选出片；不套 Turbo。 |
 | `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 原作者推荐动态 activation-bypass 已用真实 QKV 完整权重在 910A 验证，344,064 个值与对应 FP16 算式逐字一致；独立 259 对，6 步、12/3。 | 证明全 259 个实际 hits、全部 TP ranks 和 resident HBM；实际 6 NFE 与音画。 |
 
 ## 什么算达到“可部署”
@@ -21,4 +21,4 @@
 2. **按选定模型完整执行**：用回执记录实际 DiT 前向、模态、卡和 HCCS 分组，不只记录请求参数。先最小合法 480p/5 秒样片，持久保存于获准服务器；至少可解码 H.264/音轨并检查分辨率、帧数、24 fps 和立体声。随后匹配 480/768 各 5/10 秒；用 [deploy-check](../tests/video_variants/README.md) 结构核对，人工/操作者证实现场。纯 hash、自报租约或一个 200 不算实测。
 3. **没有偷换算法**：原 LoRA 实际激活或显式经过精度批准的新合并派生，角色／动作／对白/声音有参考；快档务必实际使用选定的 sampler 与 NFE，FastH3 V2 稀疏训练对应实现不降级为稠密。材料齐备后再做盲评、时延和同卡吞吐，不把微基准贴到产品表。
 
-工程入口：[隔离候选启动](../runtime/serve_h3_variant.sh)、[服务器只提交一次的 MP4 冒烟客户端](../runtime/smoke_h3_variant.py)、[现场执行回执](h3-910a-variant-r321.md)。候选启动入口支持锁定的 Turbo 动态 LoRA，离线合并仍是显式试验模式；其他项继续单独实现。禁止在已有生产端口或共享现网代码上试。
+工程入口：[隔离候选启动](../runtime/serve_h3_variant.sh)、[服务器只提交一次的 MP4 冒烟客户端](../runtime/smoke_h3_variant.py)、[最新现场回执](h3-910a-variant-r322.md)。候选启动入口支持锁定的 Turbo 动态 LoRA，离线合并仍是显式试验模式；其他项继续单独实现。禁止在已有生产端口或共享现网代码上试。

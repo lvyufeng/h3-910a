@@ -547,17 +547,16 @@ def _checkpoint_layout_block_bytes(world_size: int, arch=PINNED_ARCH) -> int:
 def contract_cross_check(world_size: int) -> dict[str, Any]:
     """Compare our per-rank block bytes with the contract's own TP coverage helper.
 
-    The contract helper intentionally declares a narrow scope, and its early ``continue`` for
-    blocks whose ``attn.to_out.0`` is factorised skips the low-rank loop for those blocks, so it
-    under-counts. We therefore report both its number and an independent recomputation, and say
-    which one is authoritative.
+    The legacy helper once skipped *all* low-rank factors when attention-out
+    was factored. Require the independently recomputed block-only count to
+    match the corrected contract without conflating it with resident HBM.
     """
     from hyperflow_fl2va_contract import check_rank_coverage
 
     plan = build_plan(world_size)
     mine_runtime = sum(entry.rank_bytes for entry in plan.entries
                        if block_family(entry.name) is not None
-                       and entry.policy != REPLICATE and entry.padded_rank is None)
+                       and entry.policy != REPLICATE)
     mine_checkpoint = sum(_prod(entry.local_shape) * entry.element_bytes
                           for entry in plan.entries
                           if block_family(entry.name) is not None
@@ -567,16 +566,15 @@ def contract_cross_check(world_size: int) -> dict[str, Any]:
     return {
         "world_size": world_size,
         "plan_checkpoint_layout_bytes_per_rank": mine_checkpoint,
-        "plan_runtime_unpadded_bytes_per_rank": mine_runtime,
+        "plan_runtime_padded_bytes_per_rank": mine_runtime,
         "independent_recompute_bytes_per_rank": recomputed,
         "independent_match": mine_checkpoint == recomputed,
         "contract_bytes_per_rank": reference["bytes_per_rank"],
         "contract_match": mine_checkpoint == reference["bytes_per_rank"],
         "contract_scope": reference["scope"],
         "note": (
-            "the contract's coverage helper skips the low-rank loop for any block whose "
-            "attn.to_out.0 is factorised (its early `continue`), so it under-counts those "
-            "blocks; the independent recomputation matches this plan exactly. Runtime per-rank "
+            "Fixed historical undercount when attention-out is factorised. The independently "
+            "computed block-only checkpoint layout and corrected contract agree; runtime "
             "bytes additionally include the rank-64 padding rows/cols."
         ),
     }

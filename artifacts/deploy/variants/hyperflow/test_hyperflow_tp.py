@@ -150,17 +150,12 @@ class RealPlanTests(unittest.TestCase):
             tp.build_plan(16)  # inner/ffn divide 16, but 56 heads do not
         self.assertIn("heads", str(ctx.exception))
 
-    def test_contract_cross_check_reports_the_contracts_undercount(self):
+    def test_contract_includes_factors_of_blocks_with_factored_attention_out(self):
         cross = tp.contract_cross_check(8)
-        self.assertTrue(cross["independent_match"])
-        self.assertFalse(cross["contract_match"])
-        self.assertEqual(cross["independent_recompute_bytes_per_rank"],
-                         cross["plan_checkpoint_layout_bytes_per_rank"])
-        self.assertEqual(
-            cross["plan_checkpoint_layout_bytes_per_rank"]
-            - cross["contract_bytes_per_rank"], 303407104
-        )
-        self.assertIn("continue", cross["note"])
+        self.assertTrue(cross['independent_match'])
+        self.assertTrue(cross['contract_match'])
+        self.assertEqual(cross['independent_recompute_bytes_per_rank'], 3226185984)
+        self.assertGreater(cross['plan_runtime_padded_bytes_per_rank'], cross['contract_bytes_per_rank'])
 
 
 class BoundaryTests(unittest.TestCase):
