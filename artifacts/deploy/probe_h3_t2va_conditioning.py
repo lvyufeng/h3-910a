@@ -166,14 +166,20 @@ def main():
         report["peak_allocated_bytes"] = torch.npu.max_memory_allocated(device)
         report["encoder_completed"] = True
         if args.dit_prefix:
+            from h3_t2va_boundary_trace import open_trace
             from h3_t2va_dit_prefix_probe import run_prefix
 
             publish(out.with_suffix(".encoder.json"))
-            # The measurements stay in this process only; no archived hidden
-            # states are used. Free the encoder rather than offload any module.
+            # All outputs stay in this process; do not save activation tensors.
             del encoder
             torch.npu.empty_cache()
-            report["dit_prefix"] = run_prefix(torch, pipeline, device, values)
+            fa_cache = args.out / "fa-cache"
+            fa_cache.mkdir(mode=0o700, exist_ok=True)
+            if fa_cache.resolve(strict=True) != args.out.resolve(strict=True) / "fa-cache":
+                raise RuntimeError("FA build cache must be inside this private probe output directory")
+            with open_trace(out.with_suffix(".dit.jsonl"), rank, torch.npu.synchronize) as trace:
+                with trace.span("dit.prefix"):
+                    report["dit_prefix"] = run_prefix(torch, pipeline, device, values[:3], trace, fa_cache=fa_cache)
         report["completed"] = True
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"

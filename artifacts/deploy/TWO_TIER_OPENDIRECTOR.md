@@ -149,16 +149,17 @@ about 80% of FP16 words in these live T2VA activations (~0.279% relative L2).
 That does not reproduce the original BF16 encoder or identify the cause of the
 wrong final subject on its own.
 
-The optional [DiT prefix diagnostic](h3_t2va_dit_prefix_probe.py) timed out at
-480 s before returning any first-block measurements; no 49-step T2VA or content
-regression was run. This was not a failed full-model prediction. The existing
-server is restored with its original arguments, so the repair is still a
-candidate, not a production release. Do not switch precision, sampler, or TP
-layout without a controlled full path check and approval. See the prior
-[TP2 residency result](../diagnostics/round125/README.md#L41-L54): full DiT
-resident TP2+USP4 cannot be assumed to fit on these 32 GiB cards, even with the
-encoder absent; the on-host FSDP startup also rejects TP2+HSDP. See the
-[maintenance record](H3_T2VA_CONDITIONING_20261130.md) for exact scope and recovery.
+The first [DiT prefix diagnostic](h3_t2va_dit_prefix_probe.py) timed out at
+480 s before reporting any boundary. A traced follow-up completed on all eight
+ranks: changing only the subject produced ~39.3% relative L2 at the token
+refiner and ~0.106% on 102 sampled video rows after block 0 (same-subject
+repeat ~0.023% there). Pre-block video rows and noise were bit-identical.
+This demonstrates video rows respond to text in the matched R124 prefix;
+there is still no full 49-step T2VA content regression. The repair remains a
+candidate, not a production release. See the [first maintenance record](H3_T2VA_CONDITIONING_20261130.md)
+and the [traced prefix result](H3_T2VA_DIT_PREFIX_20261130.md) for timing,
+uncertainty, and recovery. Do not change precision, sampler, or TP layout to
+bypass the [TP2 residency limit](../diagnostics/round125/README.md#L41-L54).
 
 A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
 
