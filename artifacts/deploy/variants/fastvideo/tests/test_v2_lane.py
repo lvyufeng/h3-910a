@@ -66,6 +66,19 @@ class PinnedEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 upstream.verify_pinned_sources(root)
 
+    def test_exact_public_release_uses_eight_actual_forwards(self) -> None:
+        pinned = upstream.verify_release_metadata()
+        self.assertEqual(set(pinned), {upstream.V2_CONTRACT_FILENAME, upstream.V2_MODEL_INDEX_FILENAME})
+        release = Path(upstream.__file__).resolve().parent/'release_metadata'
+        params = json.loads((release/upstream.V2_CONTRACT_FILENAME).read_bytes())
+        self.assertEqual(params['num_inference_steps'], 9)
+        self.assertEqual(v2.parse_v2_metadata(params).transformer_forwards, 8)
+        self.assertEqual(params['vsa_kernel'], 'sm100a')
+        mod = json.loads((release/upstream.V2_MODEL_INDEX_FILENAME).read_bytes())
+        self.assertEqual(mod['_class_name'], 'MiniMaxH3ModularPipeline')
+        self.assertEqual(mod['transformer'][2]['pretrained_model_name_or_path'], upstream.V2_MODEL_ID)
+        self.assertNotEqual(mod['transformer_ref'][2]['pretrained_model_name_or_path'], upstream.V2_MODEL_ID)
+
     def test_v2_pins_are_the_expected_release(self) -> None:
         self.assertEqual(upstream.V2_MODEL_ID, "FastVideo/FastVideo-FastH3-8-Step-V2")
         self.assertEqual(upstream.V2_REVISION,

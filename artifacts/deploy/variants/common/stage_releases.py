@@ -34,6 +34,11 @@ SOURCES = {
         ("minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors", "1bdabc2e9fce20b1db563b96bcf6e46adcad4c1964f423676436bf266cc7416c"),
         ("minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors", "4c94278f9207209c193efd489e89c992d225e3fb3986c3658cf992c1e51f7b39"),
     )),
+    'fasth3-v2-transformer': Source('FastVideo/FastVideo-FastH3-8-Step-V2', '3da2ddfe1954d9cda4c05b643dc0f26007a655c5', 'transformer'),
+    'fasth3-v2-release-meta': Source('FastVideo/FastVideo-FastH3-8-Step-V2', '3da2ddfe1954d9cda4c05b643dc0f26007a655c5', picked=(
+        ('fastvideo_inference.json', 'git_blob_sha1:135da311f7abfb4fd4036dfe7466b3b72b963e12'),
+        ('modular_model_index.json', 'git_blob_sha1:7d45517bfd81aa1201521f5bfdcbc3bbf12fced1'),
+    )),
     "hyperflow": Source("VideoRebirthAI/hyperflow-h3-flash", "6834923e1a9ca4d15a2349a622b6677bea1404cb", "fl2va_bf16"),
     "pika-fl2va": Source("Pika-Labs/Pika-H3-Flex", "ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56", "fl2va", picked=(
         ("fl2va/adapter.safetensors", "8ed6115d647ab11c1b38d04e63c4c6e1594128ae312f7b5635cd50563b7b9327"),
@@ -107,8 +112,11 @@ def objects(source, hub):
             algo, digest = "git_blob_sha1", row["oid"]
             if not re.fullmatch(r"[a-f0-9]{40}", digest) or size > 64 * 1024**2:
                 raise ValueError(f"Invalid Git object: {name}")
-        if name in wanted and (algo, digest) != ("sha256", wanted[name]):
-            raise ValueError(f"Adapter hash disagrees with the pinned release: {name}")
+        if name in wanted:
+            required = wanted[name]
+            digest_pin = ('git_blob_sha1', required.partition(':')[2]) if required.startswith('git_blob_sha1:') else ('sha256', required)
+            if (algo, digest) != digest_pin:
+                raise ValueError(f"Object hash disagrees with the pinned release: {name}")
         result[name] = (size, algo, digest)
     if not result or (wanted and set(result) != set(wanted)):
         raise ValueError("One or more expected files are missing")

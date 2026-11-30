@@ -38,6 +38,8 @@ FILES: tuple[str, ...] = (
     "tests/test_vsa_reference.py",
     "tests/test_vsa_h3_replay.py",
     "tests/test_vsa_910a_torch_candidate.py",
+    "release_metadata/fastvideo_inference.json",
+    "release_metadata/modular_model_index.json",
 )
 
 #: Vendored upstream trees: the PROVENANCE file plus every file it lists.
@@ -87,6 +89,7 @@ def build_manifest() -> dict[str, object]:
             "vsa_sparsity": 0.8,
             "vsa_tile_size": 64,
             "pinned_sources_verified": verified,
+            "release_metadata_verified": upstream_contract.verify_release_metadata(),
             "vllm_omni_commit": upstream_contract.VLLM_OMNI_COMMIT,
             "vllm_omni_repo": upstream_contract.VLLM_OMNI_REPO,
             "fastvideo_kernel_version": upstream_contract.FASTVIDEO_KERNEL_VERSION,
@@ -125,8 +128,7 @@ def build_manifest() -> dict[str, object]:
             "the deterministic manifest does not attest to execution; see the separately scoped test receipts",
             "no latency, quality or throughput number is claimed",
             "not wired into the production MiniMax-H3 / FastH3 Omni service",
-            "the public fastvideo_inference.json is not vendored; the V2 metadata "
-            "contract is transcribed from the pinned upstream parser",
+            "the public release's num_inference_steps=9 is not its transformer_forwards=8",
             "the replay is double precision; BF16 kernel numerics and provider "
             "differences are not reproduced",
         ],

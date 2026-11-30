@@ -25,12 +25,11 @@ VSA sparsity (checkpoint contract)   0.8                0.9 fallback only
 VSA tile size (checkpoint contract)  64                 128 fallback only
 ===================================  =================  ==========================
 
-Because the upstream ``fastvideo_inference.json`` is not vendored in this
-repository, the V2 metadata contract below is *transcribed* from the pinned
-vLLM-Omni copy that validates it (``REQUIRED`` mapping in
-``artifacts/deploy/fasth3/fasth3_checkpoint_pdd.py``) and from the roadmap.  The
-transcription is exact for the values the upstream parser compares with ``!=``;
-it is not the upstream file itself.
+The required-field subset below is transcribed from the pinned vLLM-Omni
+parser. The exact public JSON files are stored separately in release_metadata
+and checked by Git blob and SHA-256. The release also records nine schedule
+positions/inference steps in its upstream tool; the explicit Transformer
+forward count and this runtime ABI are eight, not nine.
 """
 
 from __future__ import annotations
@@ -221,6 +220,27 @@ V2_MODEL_ID: Final = "FastVideo/FastVideo-FastH3-8-Step-V2"
 V2_CONTRACT_FILENAME: Final = "fastvideo_inference.json"
 V2_PROVENANCE_FILENAME: Final = "provenance.json"
 V2_MODEL_INDEX_FILENAME: Final = "modular_model_index.json"
+RELEASE_METADATA_PINS: Final = {
+    V2_CONTRACT_FILENAME:(977,'135da311f7abfb4fd4036dfe7466b3b72b963e12','6e7d92661c607c30f36743579e84baddffe50b8306668d670307208a24f65335'),
+    V2_MODEL_INDEX_FILENAME:(3064,'7d45517bfd81aa1201521f5bfdcbc3bbf12fced1','8b4dd4222fa63565537f2f0286d25e0de07c96c6a58980d9ffe7cf7d51422b7c'),
+}
+
+
+def verify_release_metadata(root: Path | str | None = None) -> dict[str, str]:
+    root = Path(root) if root is not None else Path(__file__).resolve().parent/'release_metadata'
+    found = {}
+    for name, (size, git, sha) in RELEASE_METADATA_PINS.items():
+        p=root/name
+        if not p.is_file() or p.is_symlink() or p.stat().st_size!=size:
+            raise ValueError(f'missing exact public V2 release metadata: {name}')
+        data=p.read_bytes()
+        if (hashlib.sha256(data).hexdigest()!=sha
+                or hashlib.sha1(f'blob {size}\0'.encode()+data).hexdigest()!=git):
+            raise ValueError(f'changed pinned public V2 release metadata: {name}')
+        found[name]=sha
+    return found
+
+
 BASE_MODEL_ID: Final = "MiniMaxAI/MiniMax-H3"
 
 #: Deployed Omni PDD-8 lane that this lane must not be confused with.

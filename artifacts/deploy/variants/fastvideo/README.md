@@ -168,8 +168,7 @@ python3 artifacts/deploy/variants/fastvideo/golden_export.py --out /tmp/vsa_gold
 1. **小形状验证不是生产实现**：TS-134 CPU Torch 的 180 个测试全部通过，包括独立 per-head oracle 对照；无 V2 checkpoint、完整生成、性能或显存结论。
 2. **kernel 数值**：BF16/FP32-accum 与双精度复现的偏差需要 host 上 bf16 仿真或实测对齐；
    平局选择与 provider 差异同样待实机确认。
-3. **公开 V2 导出未 vendored**：`fastvideo_inference.json` 只按 pinned parser 的 required 字段
-   转录（其 URL 见路线图与 `fasth3_checkpoint.py`）；若导出含附加字段需按上游 parser 行为补齐。
+3. **真实 [V2 推理配置](release_metadata/fastvideo_inference.json) 和 [模块索引](release_metadata/modular_model_index.json)** 逐 Git blob 和 SHA-256 戳验。本发布记录 `num_inference_steps=9`，但明确 `transformer_forwards=8` 和八个正时间点；vLLM-Omni 追加终点零，执行八次，不把 vendor CLI 的 9 误作 9 NFE。公开 `sm100a` 配置不代表 910A 已验证。
 4. **910A 无 VSA kernel**：官方路径即稠密 SDPA（且无 gate），不能称 V2；如需 910A 加速，
    必须实现训练对应的 VSA tile/gate TIK/TBE/AscendC 算子并过本目录的 replay 数值门。
 5. **依赖来源**：本项目仓库外的精确来源已给出 URL/commit/sdist sha256；未搬运任何权重。

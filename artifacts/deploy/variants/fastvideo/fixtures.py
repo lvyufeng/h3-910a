@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Synthetic FastH3 contract fixtures for the V2 lane tests.
 
-The V2 fixture is *transcribed* from the pinned upstream parser's required
-mapping (``artifacts/deploy/fasth3/fasth3_checkpoint_pdd.py`` lines 88-98); the
-upstream ``fastvideo_inference.json`` itself is not vendored and must not be
-downloaded from this workspace.  The PDD fixtures reproduce the discriminators of
-the deployed Omni dense export so the lane's rejection path is exercised.
+The synthetic V2 fixture uses only the pinned parser's required mapping;
+exact released metadata is available separately under ``release_metadata``.
+The PDD fixtures reproduce the discriminators of the deployed Omni dense
+export so the lane's rejection path is exercised.
 
 Nothing here resembles real weights: a checkpoint root built from these fixtures
 contains only JSON metadata and an empty ``transformer/`` directory, which is all

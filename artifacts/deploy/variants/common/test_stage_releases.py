@@ -55,6 +55,19 @@ class StageTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 stage.relative(name)
 
+    def test_explicit_release_metadata_git_blob_pin_is_not_lfs(self):
+        src=stage.SOURCES['fasth3-v2-release-meta']
+        expected=dict(src.picked); rows=[{'type':'file','path':name,'size':977,'oid':pin.split(':')[1]}
+                                        for name,pin in expected.items()]
+        with patch.object(stage,'opener',return_value=Opener(Stream(json.dumps(rows).encode('utf-8')))):
+            report=stage.objects(src,'hf-mirror.com')
+        self.assertEqual(set(report),set(expected))
+        self.assertTrue(all(row[1]=='git_blob_sha1' for row in report.values()))
+        rows[0]['oid']='a'*40
+        with patch.object(stage,'opener',return_value=Opener(Stream(json.dumps(rows).encode('utf-8')))):
+            with self.assertRaisesRegex(ValueError,'pinned release'):
+                stage.objects(src,'hf-mirror.com')
+
     def test_git_blob_verification_uses_header(self):
         path = self.root / "config.json"
         path.write_bytes(b"{}")
