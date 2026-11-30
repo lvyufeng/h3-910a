@@ -1,0 +1,523 @@
+{
+  "scope": "Static verification only; no weights, no device, no inference, no service change.",
+  "host": {
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "python": "3.14.0"
+  },
+  "pinned_partitions": {
+    "fl2va": {
+      "alias": "pika-h3-flex-fl2va-6",
+      "release_id": "pika-flex-fl2va-v1",
+      "trunk": "transformer",
+      "numerics_policy": "bf16_conditioning_v1",
+      "adapter_path": "fl2va/adapter.safetensors",
+      "adapter_sha256": "8ed6115d647ab11c1b38d04e63c4c6e1594128ae312f7b5635cd50563b7b9327",
+      "tasks": [
+        "t2va",
+        "i2va",
+        "l2va",
+        "fl2va"
+      ]
+    },
+    "ref2va": {
+      "alias": "pika-h3-flex-ref2va-6",
+      "release_id": "pika-flex-ref2va-v1",
+      "trunk": "transformer_ref",
+      "numerics_policy": "fp32_conditioning_v1",
+      "adapter_path": "ref2va/adapter.safetensors",
+      "adapter_sha256": "eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5",
+      "tasks": [
+        "ref2va"
+      ]
+    }
+  },
+  "base": {
+    "repo_id": "MiniMaxAI/MiniMax-H3",
+    "revision": "42ed227ee7df40d41602854ae760620d6eb651fe"
+  },
+  "adapter_repo_revision": "0ddf55ad7067ca1e76812253bd7b4600df87f759",
+  "hf_snapshot_revision": "ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56",
+  "sampling": {
+    "knots": [
+      1000,
+      750,
+      500,
+      250,
+      100,
+      40,
+      0
+    ],
+    "video_shift": 12.0,
+    "audio_shift": 3.0,
+    "method": "renoise",
+    "num_eval_steps": 6
+  },
+  "lora": {
+    "rank": 128,
+    "alpha": 128,
+    "target_modules": [
+      "to_q",
+      "to_k",
+      "to_v",
+      "to_out.0",
+      "ff.net.0.proj",
+      "ff.net.2"
+    ]
+  },
+  "sigma_ladders": {
+    "video": [
+      1.0,
+      0.9729729890823364,
+      0.9230769276618958,
+      0.800000011920929,
+      0.5714285969734192,
+      0.3333333432674408,
+      0.0
+    ],
+    "audio": [
+      1.0,
+      0.8999999761581421,
+      0.75,
+      0.5,
+      0.25,
+      0.1111111119389534,
+      0.0
+    ],
+    "eval_sigmas_video": [
+      1.0,
+      0.9729729890823364,
+      0.9230769276618958,
+      0.800000011920929,
+      0.5714285969734192,
+      0.3333333432674408
+    ],
+    "eval_sigmas_audio": [
+      1.0,
+      0.8999999761581421,
+      0.75,
+      0.5,
+      0.25,
+      0.1111111119389534
+    ],
+    "num_eval_steps": 6,
+    "noise_version": "pika-flex-noise-v1"
+  },
+  "step_plans": {
+    "fl2va": {
+      "partition": "fl2va",
+      "alias": "pika-h3-flex-fl2va-6",
+      "num_eval_steps": 6,
+      "fresh_noise_draws_expected": 10,
+      "initial_noise_streams": [
+        "video",
+        "audio"
+      ],
+      "renoise_noise_version": "pika-flex-noise-v1",
+      "entries": [
+        {
+          "index": 0,
+          "video_sigma": 1.0,
+          "audio_sigma": 1.0,
+          "video_timestep": 0.0,
+          "audio_timestep": 0.0,
+          "renoise_to_video_sigma": 0.9729729890823364,
+          "renoise_to_audio_sigma": 0.8999999761581421,
+          "terminal": false
+        },
+        {
+          "index": 1,
+          "video_sigma": 0.9729729890823364,
+          "audio_sigma": 0.8999999761581421,
+          "video_timestep": 0.027027010917663574,
+          "audio_timestep": 0.10000002384185791,
+          "renoise_to_video_sigma": 0.9230769276618958,
+          "renoise_to_audio_sigma": 0.75,
+          "terminal": false
+        },
+        {
+          "index": 2,
+          "video_sigma": 0.9230769276618958,
+          "audio_sigma": 0.75,
+          "video_timestep": 0.07692307233810425,
+          "audio_timestep": 0.25,
+          "renoise_to_video_sigma": 0.800000011920929,
+          "renoise_to_audio_sigma": 0.5,
+          "terminal": false
+        },
+        {
+          "index": 3,
+          "video_sigma": 0.800000011920929,
+          "audio_sigma": 0.5,
+          "video_timestep": 0.19999998807907104,
+          "audio_timestep": 0.5,
+          "renoise_to_video_sigma": 0.5714285969734192,
+          "renoise_to_audio_sigma": 0.25,
+          "terminal": false
+        },
+        {
+          "index": 4,
+          "video_sigma": 0.5714285969734192,
+          "audio_sigma": 0.25,
+          "video_timestep": 0.4285714030265808,
+          "audio_timestep": 0.75,
+          "renoise_to_video_sigma": 0.3333333432674408,
+          "renoise_to_audio_sigma": 0.1111111119389534,
+          "terminal": false
+        },
+        {
+          "index": 5,
+          "video_sigma": 0.3333333432674408,
+          "audio_sigma": 0.1111111119389534,
+          "video_timestep": 0.6666666567325592,
+          "audio_timestep": 0.8888888880610466,
+          "renoise_to_video_sigma": null,
+          "renoise_to_audio_sigma": null,
+          "terminal": true
+        }
+      ],
+      "notes": [
+        "conditioning numerics policy: bf16_conditioning_v1",
+        "trunk: transformer",
+        "terminal entry returns the clean x0 prediction; the 0 knot is never evaluated",
+        "sigma != timestep: the transformer consumes t = 1 - sigma"
+      ]
+    },
+    "ref2va": {
+      "partition": "ref2va",
+      "alias": "pika-h3-flex-ref2va-6",
+      "num_eval_steps": 6,
+      "fresh_noise_draws_expected": 10,
+      "initial_noise_streams": [
+        "video",
+        "audio"
+      ],
+      "renoise_noise_version": "pika-flex-noise-v1",
+      "entries": [
+        {
+          "index": 0,
+          "video_sigma": 1.0,
+          "audio_sigma": 1.0,
+          "video_timestep": 0.0,
+          "audio_timestep": 0.0,
+          "renoise_to_video_sigma": 0.9729729890823364,
+          "renoise_to_audio_sigma": 0.8999999761581421,
+          "terminal": false
+        },
+        {
+          "index": 1,
+          "video_sigma": 0.9729729890823364,
+          "audio_sigma": 0.8999999761581421,
+          "video_timestep": 0.027027010917663574,
+          "audio_timestep": 0.10000002384185791,
+          "renoise_to_video_sigma": 0.9230769276618958,
+          "renoise_to_audio_sigma": 0.75,
+          "terminal": false
+        },
+        {
+          "index": 2,
+          "video_sigma": 0.9230769276618958,
+          "audio_sigma": 0.75,
+          "video_timestep": 0.07692307233810425,
+          "audio_timestep": 0.25,
+          "renoise_to_video_sigma": 0.800000011920929,
+          "renoise_to_audio_sigma": 0.5,
+          "terminal": false
+        },
+        {
+          "index": 3,
+          "video_sigma": 0.800000011920929,
+          "audio_sigma": 0.5,
+          "video_timestep": 0.19999998807907104,
+          "audio_timestep": 0.5,
+          "renoise_to_video_sigma": 0.5714285969734192,
+          "renoise_to_audio_sigma": 0.25,
+          "terminal": false
+        },
+        {
+          "index": 4,
+          "video_sigma": 0.5714285969734192,
+          "audio_sigma": 0.25,
+          "video_timestep": 0.4285714030265808,
+          "audio_timestep": 0.75,
+          "renoise_to_video_sigma": 0.3333333432674408,
+          "renoise_to_audio_sigma": 0.1111111119389534,
+          "terminal": false
+        },
+        {
+          "index": 5,
+          "video_sigma": 0.3333333432674408,
+          "audio_sigma": 0.1111111119389534,
+          "video_timestep": 0.6666666567325592,
+          "audio_timestep": 0.8888888880610466,
+          "renoise_to_video_sigma": null,
+          "renoise_to_audio_sigma": null,
+          "terminal": true
+        }
+      ],
+      "notes": [
+        "conditioning numerics policy: fp32_conditioning_v1",
+        "trunk: transformer_ref",
+        "terminal entry returns the clean x0 prediction; the 0 knot is never evaluated",
+        "sigma != timestep: the transformer consumes t = 1 - sigma"
+      ]
+    }
+  },
+  "preflight": {
+    "variant_family": "pika-h3-flex",
+    "status": "wiring_only",
+    "approved": false,
+    "executed": false,
+    "partitions": {
+      "fl2va": {
+        "partition": "fl2va",
+        "alias": "pika-h3-flex-fl2va-6",
+        "num_eval_steps": 6,
+        "fresh_noise_draws_expected": 10,
+        "initial_noise_streams": [
+          "video",
+          "audio"
+        ],
+        "renoise_noise_version": "pika-flex-noise-v1",
+        "entries": [
+          {
+            "index": 0,
+            "video_sigma": 1.0,
+            "audio_sigma": 1.0,
+            "video_timestep": 0.0,
+            "audio_timestep": 0.0,
+            "renoise_to_video_sigma": 0.9729729890823364,
+            "renoise_to_audio_sigma": 0.8999999761581421,
+            "terminal": false
+          },
+          {
+            "index": 1,
+            "video_sigma": 0.9729729890823364,
+            "audio_sigma": 0.8999999761581421,
+            "video_timestep": 0.027027010917663574,
+            "audio_timestep": 0.10000002384185791,
+            "renoise_to_video_sigma": 0.9230769276618958,
+            "renoise_to_audio_sigma": 0.75,
+            "terminal": false
+          },
+          {
+            "index": 2,
+            "video_sigma": 0.9230769276618958,
+            "audio_sigma": 0.75,
+            "video_timestep": 0.07692307233810425,
+            "audio_timestep": 0.25,
+            "renoise_to_video_sigma": 0.800000011920929,
+            "renoise_to_audio_sigma": 0.5,
+            "terminal": false
+          },
+          {
+            "index": 3,
+            "video_sigma": 0.800000011920929,
+            "audio_sigma": 0.5,
+            "video_timestep": 0.19999998807907104,
+            "audio_timestep": 0.5,
+            "renoise_to_video_sigma": 0.5714285969734192,
+            "renoise_to_audio_sigma": 0.25,
+            "terminal": false
+          },
+          {
+            "index": 4,
+            "video_sigma": 0.5714285969734192,
+            "audio_sigma": 0.25,
+            "video_timestep": 0.4285714030265808,
+            "audio_timestep": 0.75,
+            "renoise_to_video_sigma": 0.3333333432674408,
+            "renoise_to_audio_sigma": 0.1111111119389534,
+            "terminal": false
+          },
+          {
+            "index": 5,
+            "video_sigma": 0.3333333432674408,
+            "audio_sigma": 0.1111111119389534,
+            "video_timestep": 0.6666666567325592,
+            "audio_timestep": 0.8888888880610466,
+            "renoise_to_video_sigma": null,
+            "renoise_to_audio_sigma": null,
+            "terminal": true
+          }
+        ],
+        "notes": [
+          "conditioning numerics policy: bf16_conditioning_v1",
+          "trunk: transformer",
+          "terminal entry returns the clean x0 prediction; the 0 knot is never evaluated",
+          "sigma != timestep: the transformer consumes t = 1 - sigma"
+        ]
+      },
+      "ref2va": {
+        "partition": "ref2va",
+        "alias": "pika-h3-flex-ref2va-6",
+        "num_eval_steps": 6,
+        "fresh_noise_draws_expected": 10,
+        "initial_noise_streams": [
+          "video",
+          "audio"
+        ],
+        "renoise_noise_version": "pika-flex-noise-v1",
+        "entries": [
+          {
+            "index": 0,
+            "video_sigma": 1.0,
+            "audio_sigma": 1.0,
+            "video_timestep": 0.0,
+            "audio_timestep": 0.0,
+            "renoise_to_video_sigma": 0.9729729890823364,
+            "renoise_to_audio_sigma": 0.8999999761581421,
+            "terminal": false
+          },
+          {
+            "index": 1,
+            "video_sigma": 0.9729729890823364,
+            "audio_sigma": 0.8999999761581421,
+            "video_timestep": 0.027027010917663574,
+            "audio_timestep": 0.10000002384185791,
+            "renoise_to_video_sigma": 0.9230769276618958,
+            "renoise_to_audio_sigma": 0.75,
+            "terminal": false
+          },
+          {
+            "index": 2,
+            "video_sigma": 0.9230769276618958,
+            "audio_sigma": 0.75,
+            "video_timestep": 0.07692307233810425,
+            "audio_timestep": 0.25,
+            "renoise_to_video_sigma": 0.800000011920929,
+            "renoise_to_audio_sigma": 0.5,
+            "terminal": false
+          },
+          {
+            "index": 3,
+            "video_sigma": 0.800000011920929,
+            "audio_sigma": 0.5,
+            "video_timestep": 0.19999998807907104,
+            "audio_timestep": 0.5,
+            "renoise_to_video_sigma": 0.5714285969734192,
+            "renoise_to_audio_sigma": 0.25,
+            "terminal": false
+          },
+          {
+            "index": 4,
+            "video_sigma": 0.5714285969734192,
+            "audio_sigma": 0.25,
+            "video_timestep": 0.4285714030265808,
+            "audio_timestep": 0.75,
+            "renoise_to_video_sigma": 0.3333333432674408,
+            "renoise_to_audio_sigma": 0.1111111119389534,
+            "terminal": false
+          },
+          {
+            "index": 5,
+            "video_sigma": 0.3333333432674408,
+            "audio_sigma": 0.1111111119389534,
+            "video_timestep": 0.6666666567325592,
+            "audio_timestep": 0.8888888880610466,
+            "renoise_to_video_sigma": null,
+            "renoise_to_audio_sigma": null,
+            "terminal": true
+          }
+        ],
+        "notes": [
+          "conditioning numerics policy: fp32_conditioning_v1",
+          "trunk: transformer_ref",
+          "terminal entry returns the clean x0 prediction; the 0 knot is never evaluated",
+          "sigma != timestep: the transformer consumes t = 1 - sigma"
+        ]
+      }
+    },
+    "open_gates": [
+      {
+        "id": "G1-precision-policy",
+        "summary": "Released conditioning precision is BF16 (FL2VA) / FP32 (Ref2VA); our DiT matrices are FP16 with FP32 residual/norm.",
+        "status": "open",
+        "why_blocking": "The adapter trains and runs against a BF16 master trunk with BF16 resident LoRA compute. Merging a rank-128 FP32 LoRA into an FP16 base and running FP16 matrices is a different numeric path. Per the repository contract an attributable numeric change needs a measured comparison and an explicit user decision, not an automatic tolerance.",
+        "recovery": "Merge into FP16 base under an explicit dtype map, then measure per-stage against an independently computed reference before any quality claim."
+      },
+      {
+        "id": "G2-base-revision",
+        "summary": "Pinned base revision 42ed227e\u2026 differs from the revisions used by earlier rounds of this repository.",
+        "status": "open",
+        "why_blocking": "The adapters declare base 42ed227ee7df40d41602854ae760620d6eb651fe. A locally cached H3 base at a different revision is a different model; LoRA weights are derivatives of the pinned one.",
+        "recovery": "Verify which base revision is present on the host; stage the pinned revision if absent. Do not substitute."
+      },
+      {
+        "id": "G3-sharding",
+        "summary": "Released package is single-GPU per request; it implements no tensor/sequence parallelism.",
+        "status": "open",
+        "why_blocking": "Our baseline is TP2+USP4 across two HCCS islands. The adapter's packing/layout code assumes one document per forward and batch_size=1. A TP/USP plan for the packed audio+video document does not exist and must be designed and proven with real shards, not assumed.",
+        "recovery": "Design and prove TP/USP row/column ownership for the packed document on the 910A two-island topology."
+      },
+      {
+        "id": "G4-environment",
+        "summary": "Released package pins torch 2.13.0+cu129, transformers 5.15.0, peft 0.20.0, and a specific diffusers commit.",
+        "status": "open",
+        "why_blocking": "Our host runs torch 2.10 with torch_npu and a different transformers. The package also applies private patches to diffusers (tools/apply_diffusers_patches.py), which our vLLM-Omni stack does not use. Version substitution must be validated, not assumed compatible.",
+        "recovery": "Re-express the adapter arithmetic on our stack; do not install the upstream CUDA package on shared hosts."
+      },
+      {
+        "id": "G5-adapter-hash-not-yet-verified-locally",
+        "summary": "Adapter SHA-256 values are the publisher's declared hashes; no local file has been hashed.",
+        "status": "open",
+        "why_blocking": "The pinned hashes come from the publisher's manifest/release.json. This development host has no weights and downloaded none. Hash equality can only be claimed after the real files are present.",
+        "recovery": "On the designated GPU/staging host, hash adapter.safetensors and compare to the pinned value before loading."
+      }
+    ],
+    "open_gate_count": 5,
+    "stack_invariants": {
+      "tensor_parallel": "on",
+      "matrix_dtype": "fp16",
+      "fp32_exceptions": [
+        "front/time/final/VAE parameters",
+        "residual/norm/wide-GEMM outputs"
+      ],
+      "forbidden": [
+        "runtime_cpu_weight_offload",
+        "bf16_roundtrip",
+        "hf32_tf32",
+        "clipping",
+        "student_lora_substitution",
+        "teacher_hidden_reuse",
+        "skip_step",
+        "approximate_activation_cache",
+        "sparse_attention",
+        "pipefusion_previous_step_kv",
+        "distilled_checkpoint_substitution"
+      ]
+    },
+    "cuda_only_knobs_not_portable": {
+      "torch.backends.cuda.matmul.allow_tf32": false,
+      "torch.backends.cudnn.allow_tf32": true
+    },
+    "notes": [
+      "Six generator evaluations; the terminal 0 knot is a re-noise target only.",
+      "Generic six-step Euler is not equivalent and must not be substituted.",
+      "No weights were downloaded and no device was touched by this preflight."
+    ]
+  },
+  "file_sha256": {
+    "pika_contract.py": "8c2c68aed096446fc3c543cc8576db82c34556b1ae5f8bbe7c3069923050ef41",
+    "pika_scheduler.py": "1baac2196eeed57a18c02418cc58d5ec17a197af6798d0bcf74fe03efe5c7814",
+    "pika_runtime_adapter.py": "bb1f4b28c349e40d5248e2e6357fa8482f61a6f69ded7bcb7abf01a5ae449ff6",
+    "verify_variant.py": "16d6bb4cf96c79d1157b2248444f05f8fce4346c7361386187e16e680c400468",
+    "manifests/fl2va.manifest.json": "6abe9e9b921edb655fdd867db6587b1f39cb991b6f0ed2377ef51cfd35badc45",
+    "manifests/ref2va.manifest.json": "7250a672f3d302807d9eab1f82a1f66c6ad620cfd669274751c2a48f0fb5fda8",
+    "manifests/release.json": "0e8227bb6e10795a44fbea938c06bcf454c573520541d5334108206a019726f3",
+    "tests/_fake_backend.py": "0e775b91e4227ab348085e3b1e7084819e7f8683f8aee92dd8bb1620d8cfe275",
+    "tests/test_pika_contract.py": "15a5a838fc573f81f4c3934639e9b3f7965f19d64ba585893cebecae076d76da",
+    "tests/test_pika_scheduler.py": "1054914ee8be925824fda78356c680b2f62b5f89d8a14d5484f33c2600dc77fb",
+    "tests/test_pika_adapter.py": "558d00c1cd968ddf6f6148907c069cbc5a81bd8fbb5bc238901a2c591ca4412a"
+  },
+  "claims": {
+    "weights_downloaded": false,
+    "device_touched": false,
+    "cpu_weight_offload_used": false,
+    "inference_run": false,
+    "quality_measured": false,
+    "npu_approved": false,
+    "variant_published": false
+  },
+  "open_gate_count": 5,
+  "status": "wiring_only"
+}

@@ -1,0 +1,48 @@
+{
+  "_instructions": [
+    "Structural example only — this file intentionally contains NO measurements.",
+    "Replace every null under estimates.per_request_s with the operator-measured wall",
+    "seconds per request for the declared card_count, before running `cli plan`.",
+    "concurrency_efficiency for C=2 and C=4 must come from measured aggregate throughput;",
+    "1.0 for C=1 is definitional, not a measurement.",
+    "The planner refuses null anchors (exit 2, 'missing per_request_s estimate'), which is",
+    "the intended failure: no fabricated numbers can enter a plan.",
+    "warm_uncached and warm_ref_hit are separate regimes; legacy 'cached' is rejected."
+  ],
+  "variants": [
+    "minimax-h3-original",
+    "minimax-h3-turbo-fl2va-8-v12"
+  ],
+  "cards": [
+    "910A"
+  ],
+  "budget": {
+    "max_runs": 200,
+    "max_card_hours": 20,
+    "max_wall_hours": 10
+  },
+  "estimates": {
+    "card_count": 8,
+    "per_request_s": {
+      "480p": {
+        "5": null,
+        "10": null
+      },
+      "768p": {
+        "5": null,
+        "10": null
+      }
+    },
+    "concurrency_efficiency": {
+      "1": 1.0,
+      "2": null,
+      "4": null
+    }
+  },
+  "warm_states": [
+    "warm_uncached",
+    "warm_ref_hit"
+  ],
+  "samples_per_cell": 5,
+  "min_samples_for_p95": 40
+}

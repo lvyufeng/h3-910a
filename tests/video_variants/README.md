@@ -1,0 +1,257 @@
+# `tests/video_variants/` — offline variant evaluation harness
+
+Shared, **stdlib-only, offline** tooling to compare MiniMax‑H3 variants
+(original 49‑eval baseline, distilled/LoRA arms such as lightx2v Turbo 8‑step
+v1.2, 6‑step renoise arms, …) on fixed inputs, fixed cards and fixed durations.
+
+It exists so that two different claims can be made honestly:
+
+1. **Throughput / latency** — jobs completed and *qualified* per hour and per
+   card‑hour, p50/p95 latency, `cold` / `warm_uncached` / `warm_ref_hit` states
+   separated, latency vs service vs queue separated, and same‑card concurrency
+   (1/2/4) claimed **only** when measured start/finish intervals actually
+   overlapped.
+2. **Quality** — a randomised, blind A/B over evidence IDs, where media stays on
+   the server and reviewers see only opaque tokens until the sheet is complete.
+
+## What this package never does
+
+- no sockets, no HTTP, no model download, no host lease, no GitHub write;
+- no process launch: the planner emits a JSON plan for an operator, it does not
+  execute it (`"executes": false` is in the plan payload);
+- no media, weights or activations: receipts carry SHA‑256 digests, frame/sample
+  counts and scalars only; media payload keys are actively rejected by the
+  schema validator;
+- no `torch`/`numpy`/`requests` imports (a test enforces this).
+
+## Layout
+
+| module | role |
+|---|---|
+| `schema.py` | `h3.video_variant.receipt/v1` validation, derived timings, canonical hashing |
+| `aggregate.py` | dedupe/repeated‑POST detection, buckets, percentiles, overlap proof, throughput |
+| `gates.py` | pre‑registered verdicts: `PASS` / `FAIL` / `INSUFFICIENT_EVIDENCE` / `CONFOUNDED` |
+| `blind_review.py` | blind packet + separate key, score ingestion, Krippendorff α, win rate + bootstrap CI |
+| `plan.py` | bounded run matrix (variants × 480/768p × 5/10 s × C1/2/4 × cold/warm_uncached/warm_ref_hit) with budget refusal |
+| `fixtures.py` | deterministic synthetic receipts for tests and `cli demo` |
+| `cli.py` | `python -m tests.video_variants.cli …` |
+
+Run the tests:
+
+```bash
+python -m unittest discover -s tests/video_variants -t . -p 'test_*.py' -v
+```
+
+94 tests, ~0.5 s, no host/GPU/NPU/network required.
+
+## 1. Receipt contract (`h3.video_variant.receipt/v1`)
+
+One JSON object per submitted request. The operator/root emits these from the
+real run; this package only consumes them.
+
+Required (abridged; see `schema.py` for the authoritative list):
+
+```jsonc
+{
+  "schema": "h3.video_variant.receipt/v1",
+  "evidence_id": "ev-…",              // unique per POST
+  "request_id": "req-…",              // unique per served request (repeated POST detected)
+  "variant": {"id": "minimax-h3-turbo-fl2va-8-v12", "kind": "distilled_lora",
+              "artifact_sha256": "<64 hex>"},
+  "runtime": {"host_alias": "…", "card_model": "910A", "card_count": 8,
+              "precision": "fp16", "sources_sha256": {"pipeline": "<64 hex>"}},
+  "workload": {"resolution": {"width": 1344, "height": 768, "label": "768p"},
+               "requested_seconds": 5.0, "frames": 124, "steps": 8,
+               "concurrency": 1, "seed": 1234},
+  "input_fingerprint": {"prompt_sha256": "<64 hex>", "image_sha256": ["<64 hex>"]},
+  "state": {"warm_state": "warm_ref_hit"},  // cold | warm_uncached | warm_ref_hit; legacy "cached" = ambiguous
+  "timing": {"submitted_unix": 0.0, "started_unix": 0.0, "finished_unix": 180.0,
+             "queue_wait_s": 0.0, "latency_s": 180.0, "wall_s": 180.0,
+             "stage_s": {"encode": 10.0, "dit": 140.0, "decode": 30.0},
+             "dit_step_rank_max_s": [3.9, 3.95, …]},
+  "outcome": {"status": "completed", "qualified": true,
+              "qualification": {"checks": {"finite": true}, "failures": []}},
+  "media": {"frames_sha256": "<64 hex>", "frame_count": 124,
+            "audio_sha256": "<64 hex>", "audio_samples": 165600},
+  "purpose": "throughput"             // throughput | quality | repeatability
+}
+```
+
+Validation is fail-closed and reports **all** problems at once. Derived values
+(`wall_s`, `latency_s`, `service_s`, `queue_wait_s`) are recomputed from
+timestamps; a receipt whose supplied values disagree by more than 50 ms is
+rejected. Stage times may not exceed the observed service time.
+
+## 2. Aggregation rules (the part that prevents fake numbers)
+
+- **Only completed + qualified + `purpose == "throughput"` samples are counted**
+  as served work. Queued, failed and unqualified samples never contribute.
+- **Deduping**: duplicate `evidence_id`, shared `request_id` (a repeated POST) and
+  byte-identical rows are dropped to one row and reported in `warnings`.
+- **Thermal / reference-cache state is part of the bucket key.** Three explicit
+  states are recognised:
+  `cold` = fresh engine (diagnostic only, never steady‑state throughput),
+  `warm_uncached` = warm engine with **no** reference‑cache reuse,
+  `warm_ref_hit` = warm engine with reference‑cache hits (repeat‑input regime).
+  The legacy value `cached` is preserved for reading old receipts but is
+  **ambiguous** (it cannot say whether the reference cache was hit), so it is
+  marked `warm_state_known: false`, `comparison_eligible: false`, is blocked with
+  `warm_state_ambiguous`, and is never paired against the explicit states.
+- **Concurrency is proven, not declared.** `observed_max_overlap` is the maximum
+  number of simultaneously open `[started, finished)` intervals in the bucket.
+  If `C=4` was served serially, the bucket is blocked with
+  `queued/serialized: observed overlap 1 < requested 4`, and no concurrency-scaled
+  throughput is reported.
+- **p95 is withheld** below `--min-p95-samples` (default **40**, the roadmap
+  convention for a usable tail) instead of being invented from five points.
+  p50/mean still print, with an explicit `insufficient_samples` reason.
+- **One configuration per bucket.** Different step counts, precision, artifact
+  hash or card count inside one bucket mark it `inconsistent_fields` and block it.
+- A declared `--window-s` can be supplied when the campaign window is known;
+  otherwise the observed submit→finish span is used and labelled as derived.
+
+```bash
+python -m tests.video_variants.cli aggregate --receipts runs/*.json --format table
+python -m tests.video_variants.cli aggregate --receipts runs/*.json --window-s 3600 --out agg.json
+```
+
+## 3. Gates (`gates.py`)
+
+Verdicts: `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, `CONFOUNDED`.
+`INSUFFICIENT_EVIDENCE` is **not** a pass, and `CONFOUNDED` invalidates the cell.
+
+- `quality_gate` — paired non-inferiority against a pre-registered margin, decided
+  three ways from the **95 % bootstrap CI of the paired difference**:
+  `PASS` when the CI lower bound is at or above `-tolerance`; `FAIL` when the CI
+  upper bound is below `-tolerance` (clearly worse); `INSUFFICIENT_EVIDENCE` when
+  the CI crosses the margin. A gate can never pass without an actual CI:
+  `min_items` is floored at **2**, non-finite pairs are excluded and counted, and
+  malformed bounds (`NaN`/`inf`/negative tolerance, `alpha` outside `(0,1)`) raise
+  `GateSpecError`. The sign test is reported for context but does not override the
+  margin.
+- `throughput_gate` — `qualified_per_card_hour ≥ bound`, optional `p95 ≤ bound`;
+  refuses to evaluate serialized, cold, legacy-ambiguous or too-small buckets.
+- `concurrency_gate` — requested vs observed overlap.
+- `speedup_gate` — paired **explicit warm-state** cell only (default
+  `warm_ref_hit`); refuses mismatched cells (card, resolution, duration,
+  concurrency, purpose) as `CONFOUNDED` and legacy `cached` as `INSUFFICIENT`.
+- `input_identity_check` — all arms in one comparison cell must share prompt,
+  images and seed. Step count is intentionally **not** part of this identity: it
+  is the variable under test.
+
+Spec template (`gates --spec spec.json`):
+
+```jsonc
+{
+  "baseline_variant": "minimax-h3-original",
+  "candidates": ["minimax-h3-turbo-fl2va-8-v12"],
+  "cells": [{"resolution": "768p", "requested_seconds": 5, "concurrency": 1,
+              "warm_state": "warm_ref_hit"}],
+  "throughput": {"min_qualified_per_card_hour": 1.0, "max_p95_latency_s": null},
+  "speedup": {"metric": "latency_s.p50", "min_speedup": 4.0},
+  "quality": {"metric": "vbench_total", "direction": "higher_better",
+               "tolerance": 1.0, "min_items": 20, "items": [
+                 {"vbench_total": {"baseline": 70.0, "candidate": 69.6}}
+               ]}
+}
+```
+
+Exit codes: `0` promote, `3` blocked (gates did not all pass), `2` usage/schema.
+
+## 4. Blind quality review (`blind_review.py`)
+
+The operator generates each arm's media on the server, computes its SHA‑256 and
+passes only `{evidence_id, variant, media_sha256, input_fingerprint}` here. The
+harness returns a **packet** (opaque token → media hash; no variant, no evidence
+id) and a **separate key** (token → variant/evidence id).
+
+- `blind make` refuses to write a packet without an explicit `--key-out`, and the
+  key is never embedded in the packet (`variants_hidden: true`).
+- Every item must share the same fixed input fingerprint, otherwise the A/B is
+  rejected as not like-for-like.
+- `blind score` refuses to report while any packet item is unscored, and exposes
+  the reveal table only with `--reveal` **after** full coverage.
+- Report contains per-item decoded votes, win rate over decided pairs, bootstrap
+  95 % CI, exact sign test, mean ratings per variant, and Krippendorff's
+  α (ordinal) when ≥ 2 reviewers overlap. Treat α < 0.4 as "sheet not reliable".
+
+```bash
+python -m tests.video_variants.cli blind make --items items.json --seed 7 \
+    --packet-out packet.json --key-out key.json --sheet-out sheet.csv
+python -m tests.video_variants.cli blind score --packet packet.json \
+    --key key.json --scores scores.json --reveal --out report.json
+```
+
+Sheet rows: `item_id, token_A, token_B, preference(A|B|tie), rating_A(1-5),
+rating_B(1-5), reviewer, comment`.
+
+## 5. Bounded run planner (`plan.py`)
+
+Expands and **bounds** the matrix before anyone touches a card:
+`variants × cards × {480p,768p} × {5s,10s} × C{1,2,4} ×
+{cold, warm_uncached, warm_ref_hit}`. Legacy `cached` is rejected as a plan
+state: it cannot distinguish the two warm regimes, which is exactly what the
+comparison needs.
+
+- `budget.max_runs`, `budget.max_card_hours`, `budget.max_wall_hours` are hard
+  refusals, not warnings.
+- Cold runs are capped at one sample per variant/card/resolution/duration and
+  only at C=1; cold is diagnostic, not throughput. The two warm regimes are
+  planned separately so their timings are never averaged.
+- Per‑request duration must come from an explicit operator anchor
+  (`estimates.per_request_s`); the planner refuses to guess. Concurrency latency
+  uses a declared `concurrency_efficiency` table — no invented speedup.
+- The acceptance template ships with `null` bounds to be filled **before** the
+  run; moving them afterwards invalidates the comparison.
+- `examples/matrix.json` is a committed **structural** example with every timing
+  anchor set to `null`. `cli plan` on it fails with
+  `missing per_request_s estimate` — the intended behaviour: no fabricated
+  measurement can enter a plan.
+
+```bash
+python -m tests.video_variants.cli plan --matrix matrix.json --markdown --out plan.json
+# the committed example is expected to be refused until anchors are measured:
+python -m tests.video_variants.cli plan --matrix tests/video_variants/examples/matrix.json
+```
+
+## 6. Interface with root / lead (division of labour)
+
+This package is the shared measurement layer only. Root still owns:
+
+1. **Host planning & leases** — which 910A/910B host, when, with what opt-in;
+   receipt `runtime.host_alias` / `card_model` / `card_count` are supplied there.
+2. **Client/runtime integration** — actually submitting the request, measuring
+   `submitted_unix` / `started_unix` / `finished_unix`, stage timings and
+   `dit_step_rank_max_s`, and writing one receipt per POST to a directory. The
+   runtime must record **`warm_uncached` vs `warm_ref_hit` explicitly**; a
+   generic "cached" receipt is preserved but cannot be used in a comparison.
+3. **Media handling** — keeps media on the server, computes frame/audio hashes,
+   and returns only hashes/counts plus evidence IDs. Media bytes must never be
+   relayed through this harness.
+4. **Quality metric extraction** — VBench/VBench‑2.0 scores, audio FAD, A/V sync
+   etc. are computed elsewhere and fed in as `quality.items` pairs (one entry per
+   fixed-input item) and as `per_item.metrics` for the blind report.
+
+Suggested wiring:
+
+```
+root: run matrix (plan.py output) -> receipts/*.json + media hashes
+  -> this harness: aggregate -> gates -> (quality items) -> blind make/score
+  -> root: attach aggregate/gates/blind report to the GitHub Issue as evidence
+```
+
+## 7. Known limitations
+
+- This is a measurement harness, not a statistics package: it reports exact sign
+  tests and a percentile bootstrap CI, not a full mixed‑effects model. Reviewer
+  effects across many raters are out of scope.
+- Quality gates are only as meaningful as the pre-registered margin and item set;
+  the harness will happily evaluate a badly chosen metric.
+- `SUPPORTED_SECONDS` / `SUPPORTED_CONCURRENCY` are deliberately narrow
+  (5/10 s, 1/2/4). Extend the constants *and* the planner together, not one side.
+- p95 needs 40 samples per bucket (roadmap convention). If an experiment cannot
+  afford 40 repeats, report p50/mean and say the tail is unqualified — do not
+  lower the floor silently.
+- Receipts are trusted for `qualified` flags only in the sense that gate logic
+  refuses unexplained unqualified completions; the qualification criteria
+  themselves remain the operator's contract.
