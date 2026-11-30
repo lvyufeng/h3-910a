@@ -192,6 +192,31 @@ PINNED_SOURCES: Final[tuple[PinnedSource, ...]] = (
 
 #: Upstream V2 revision pinned by the roadmap.
 V2_REVISION: Final = "3da2ddfe1954d9cda4c05b643dc0f26007a655c5"
+
+#: Public vLLM-Omni revision pinned by the variant roadmap (recipes links).  This
+#: is the source-of-record for the VSA operator, the V2 checkpoint contract and
+#: the DMD2 schedule implementation transcribed below.
+VLLM_OMNI_REPO: Final = "vllm-project/vllm-omni"
+VLLM_OMNI_COMMIT: Final = "8656334235dcd1c034dc61443fbcf6e3c4550ce3"
+VLLM_OMNI_RAW_BASE: Final = (
+    f"https://raw.githubusercontent.com/{VLLM_OMNI_REPO}/{VLLM_OMNI_COMMIT}/")
+VENDORED_VLLM_OMNI_DIR: Final = "upstream_vllm_omni"
+
+#: public fastvideo-kernel release the pinned vLLM-Omni ``[vsa]`` extra installs
+#: (``pyproject.toml`` at VLLM_OMNI_COMMIT: ``fastvideo-kernel==0.3.4``).
+FASTVIDEO_KERNEL_VERSION: Final = "0.3.4"
+FASTVIDEO_KERNEL_REPO: Final = "hao-ai-lab/FastVideo"
+FASTVIDEO_KERNEL_SDIST_URL: Final = (
+    "https://files.pythonhosted.org/packages/88/17/"
+    "c40e5a4ddb39c1e70b102bf8d3d4a3c7f768a9180d65753ba65953f6bda0/"
+    "fastvideo_kernel-0.3.4.tar.gz")
+FASTVIDEO_KERNEL_SDIST_SHA256: Final = (
+    "e6c3fb2d4e9615d07ac81de3bc821e3c9224bc21e9d83be734e0cefcb379ef5c")
+VENDORED_FASTVIDEO_KERNEL_DIR: Final = "upstream_fastvideo_kernel"
+
+#: V2 public exports omit ``provenance.json``; the pinned adapter then uses this
+#: native VAE compatibility revision (fasth3_checkpoint.py at VLLM_OMNI_COMMIT).
+V2_NATIVE_VAE_REVISION: Final = "9bfb6693f2cf6de171db46d1aa586f67d773a1da"
 V2_MODEL_ID: Final = "FastVideo/FastVideo-FastH3-8-Step-V2"
 V2_CONTRACT_FILENAME: Final = "fastvideo_inference.json"
 V2_PROVENANCE_FILENAME: Final = "provenance.json"
@@ -314,17 +339,54 @@ VSA_POLICY_DISCREPANCY: Final[dict[str, object]] = {
                "describes the PDD-8 export lane"),
 }
 
-#: Facts the pinned repository cannot establish.  Root must fill them from the
-#: exact upstream revision before any numeric claim.
+#: The trained operator is now source-proven at the pinned public revision.  The
+#: remaining limits are *numeric/kernel/backend* limits, not unknown semantics.
+VSA_OPERATOR_SOURCE_PROVEN: Final = True
+
+#: Exact operator mathematics proved from the pinned sources.
+VSA_OPERATOR_MATH: Final[tuple[str, ...]] = (
+    "geometry (fastvideo_h3.py::_get_h3_tile_metadata): tile64 path splits "
+    "each prefix segment into 64-element chunks plus a final remainder, tiles "
+    "the target video as a 3-D (4,4,4) cube grid, packs rows as prefix++video, "
+    "and restores order via non_pad[argsort(partition)]",
+    "scores (mean_pool_tiles + MiniMaxH3VSAImpl): per-block mean pooling of Q "
+    "and K (FP32 accumulation upstream, zero padding), then "
+    "q_pool @ k_pool^T * softmax_scale([B,H,blocks,blocks])",
+    "selection (_build_h3_region_block_map): count = max(1, min(ceil(rate*(end-start)), "
+    "end-start)) with rate = 1-sparsity for the target region (V2 leaves "
+    "vsa_h3_ref_keep_rate=None, so ref_rate = target_rate); top-k key blocks are "
+    "scattered True, then every query attends all prefix key blocks and every "
+    "prefix query block attends all key blocks",
+    "attention (fastvideo-kernel 0.3.4 Triton forward): per query block, softmax "
+    "over the selected key blocks only; each key block contributes exactly its "
+    "valid rows (variable_block_sizes), invalid columns masked to -inf; no "
+    "causal/attention mask beyond the block selection",
+    "compression gate (MiniMaxH3VSAImpl): compressed = softmax(scores, dim=-1) @ "
+    "v_pool (dense over ALL blocks, including unselected ones), then every row in "
+    "a query block adds gate[row] * compressed[query_block]; the learned gate "
+    "projection is a required checkpoint parameter (missing_param_init=error)",
+    "schedule (sigma_schedule.py + time_request.py): "
+    "DMD2SigmaSchedule.from_positions(positions).shifted_sigmas(shift) = "
+    "[s*u/(1+(s-1)*u) for u in positions], validated as finite, starting in "
+    "(0,1], ending at 0.0 and strictly decreasing; base_schedule takes "
+    "precedence over num_steps",
+    "V2 serving (fasth3_checkpoint.py::check_serving_contract): startup resolves "
+    "the VSA provider on the worker device and calls require_fastvideo_sparse() "
+    "at tile 64, so a host without the fastvideo kernel refuses to serve V2",
+)
+
+#: Limits of the offline replay; they do not change mask/selection semantics.
 VSA_UNVERIFIED: Final[tuple[str, ...]] = (
-    "the per-query-block tile score used to rank key/value blocks",
-    "the exact rule that turns sparsity + tile size into a block count "
-    "(round/floor/ceil are all consistent with the pinned text)",
-    "whether selection keeps the query tile itself, a fixed reference tile, or "
-    "prefix segments unconditionally",
-    "how gate_compress reweights the sparse attention result",
-    "whether the trained operator runs on 910A at all (no TIK/TBE/AscendC VSA "
-    "kernel is committed in this repository)",
+    "the Triton kernel runs BF16 dot products with an FP32 accumulator and "
+    "exp2-based softmax; the pure-Python replay is double precision, so element "
+    "wise agreement needs a BF16-emulating run",
+    "torch.topk tie-breaking is unspecified upstream; the replay keeps the "
+    "lower block index for exact ties",
+    "FlashInfer tile64 and the FastVideo Triton provider share the block mask "
+    "but differ numerically; which provider a host resolves is not replayed",
+    "no 910A/NPU VSA kernel exists: the pinned operator exposes forward_npu as "
+    "plain dense SDPA, which also ignores the learned gate, so an NPU run is "
+    "not the V2 operator",
 )
 
 # ---------------------------------------------------------------------------
@@ -339,13 +401,23 @@ VSA_UNVERIFIED: Final[tuple[str, ...]] = (
 #: against a live vLLM-Omni run and must be confirmed against the exact upstream
 #: time_request.py revision before the numbers are called official.
 SCHEDULE_SHIFT_APPLIED_TO_RELEASE_POSITIONS: Final = True
-SCHEDULE_INTERPRETATION_VERIFIED: Final = False
+#: Proven at the pinned public revision: time_request._time_shift_sigmas delegates
+#: to DMD2SigmaSchedule.from_positions(base_schedule).shifted_sigmas(shift_scale),
+#: whose body is exactly s*u/(1+(s-1)*u).
+SCHEDULE_INTERPRETATION_VERIFIED: Final = True
+SCHEDULE_SOURCE: Final = (
+    f"{VLLM_OMNI_REPO}@{VLLM_OMNI_COMMIT}: "
+    "vllm_omni/diffusion/sched/sigma_schedule.py and "
+    "vllm_omni/diffusion/models/minimax_h3/time_request.py")
 
-#: The alternative reading (use the release positions as the final sigmas and
-#: ignore the shift) is kept here only so a reviewer can see it was considered.
+#: Historical alternative that was rejected; kept so the decision is auditable.
 SCHEDULE_ALTERNATIVE: Final = (
-    "use the release's boundary positions unchanged; keeps shifts 10/3 as "
-    "contract metadata only")
+    "OBSOLETE: use the release's boundary positions unchanged and ignore the "
+    "shift; rejected after reading the pinned time_request.py, which always "
+    "applies shifted_sigmas to a provided base_schedule")
+
+#: The keep-count rule is source-proven (ceil(rate*n), clamped to [1, n]).
+VSA_KEEP_RULE_PROVEN: Final = True
 
 # ---------------------------------------------------------------------------
 # 910A availability: the trained sparse execution does not exist here
@@ -356,10 +428,12 @@ SCHEDULE_ALTERNATIVE: Final = (
 #: FlashAttention lane.  No VSA tile-selection or gate kernel exists for it.
 VSA_910A_AVAILABLE: Final = False
 VSA_910A_BLOCKER: Final = (
-    "no trained VSA tile-selection / compression-gate implementation exists for "
-    "the 910A stack; only dense TIK/TBE FlashAttention is committed. Disabling "
-    "VSA would change the model the release was trained as, so the lane fails "
-    "closed instead of substituting dense attention.")
+    "the pinned V2 serving check resolves the VSA provider on the worker device "
+    "and calls require_fastvideo_sparse() at tile 64, and the fastvideo-kernel "
+    "0.3.4 provider is a CUDA/Triton artifact; the pinned operator's NPU entry "
+    "point (forward_npu) is plain dense SDPA, which also ignores the learned "
+    "compression gate. A 910A run therefore is not the V2 operator, so the lane "
+    "fails closed instead of substituting dense attention.")
 
 # ---------------------------------------------------------------------------
 # Read-only verification of the pinned evidence
@@ -394,6 +468,41 @@ def pinned_sources() -> tuple[PinnedSource, ...]:
     return PINNED_SOURCES
 
 
+def verify_vendored_upstreams(lane_root: Path | str | None = None) -> dict[str, object]:
+    """Re-hash every vendored upstream file against its PROVENANCE.json.
+
+    Both trees were downloaded at exact public revisions: the vLLM-Omni files
+    against a commit, the fastvideo-kernel files against the PyPI sdist.  The git
+    blob SHA-1 (``blob <len>\0`` + bytes) is recomputed here, so a byte change is
+    caught even if a PROVENANCE file were edited too.
+    """
+    import json
+
+    root = Path(lane_root) if lane_root is not None else Path(__file__).resolve().parent
+    verified: dict[str, object] = {}
+    for directory in (VENDORED_VLLM_OMNI_DIR, VENDORED_FASTVIDEO_KERNEL_DIR):
+        provenance_path = root / directory / "PROVENANCE.json"
+        if not provenance_path.is_file():
+            raise FileNotFoundError(f"missing vendored provenance: {provenance_path}")
+        provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+        for record in provenance.get("files", []):
+            content = (root / directory / record["path"]).read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            if digest != record["sha256"] or len(content) != record["bytes"]:
+                raise ValueError(
+                    f"vendored upstream changed: {directory}/{record['path']} "
+                    f"sha256={digest} bytes={len(content)}")
+            blob = hashlib.sha1(
+                b"blob %d\0" % len(content) + content).hexdigest()
+            expected_blob = record.get("git_blob_sha1")
+            if expected_blob is not None and blob != expected_blob:
+                raise ValueError(
+                    f"vendored upstream git blob mismatch: {directory}/"
+                    f"{record['path']} {blob} != {expected_blob}")
+        verified[directory] = provenance
+    return verified
+
+
 __all__ = [
     "BASE_MODEL_ID",
     "PDD_DISCRIMINATORS",
@@ -409,6 +518,7 @@ __all__ = [
     "V2_AUDIO_SHIFT",
     "V2_CONTRACT_FILENAME",
     "V2_MODEL_ID",
+    "V2_NATIVE_VAE_REVISION",
     "V2_PROVENANCE_FILENAME",
     "V2_RELEASE_METADATA",
     "V2_REQUIRED_METADATA",
@@ -427,6 +537,10 @@ __all__ = [
     "VSA_POLICY_DISCREPANCY",
     "VSA_TOPK_FIELD",
     "VSA_UNVERIFIED",
+    "VLLM_OMNI_COMMIT",
+    "VLLM_OMNI_RAW_BASE",
+    "VLLM_OMNI_REPO",
+    "verify_vendored_upstreams",
     "pinned_sources",
     "verify_pinned_sources",
 ]

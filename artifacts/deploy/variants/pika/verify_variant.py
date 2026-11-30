@@ -22,6 +22,8 @@ sys.path.insert(0, str(PACKAGE_DIR))
 import pika_bridge as bridge  # noqa: E402
 import pika_geometry as geometry  # noqa: E402
 import pika_model_runtime as model_runtime  # noqa: E402
+import pika_native_adapter as native_adapter  # noqa: E402
+import pika_native_lora_binding as lora_binding  # noqa: E402
 import pika_packing as packing  # noqa: E402
 import pika_contract as contract  # noqa: E402
 import pika_runtime_adapter as adapter  # noqa: E402
@@ -37,6 +39,8 @@ TRACKED = (
     "pika_geometry.py",
     "pika_packing.py",
     "pika_model_runtime.py",
+    "pika_native_adapter.py",
+    "pika_native_lora_binding.py",
     "verify_variant.py",
     "manifests/fl2va.manifest.json",
     "manifests/ref2va.manifest.json",
@@ -48,6 +52,8 @@ TRACKED = (
     "tests/test_pika_tensor_runtime.py",
     "tests/test_pika_bridge.py",
     "tests/test_pika_packing108.py",
+    "tests/test_pika_native_adapter.py",
+    "tests/test_pika_native_lora_binding.py",
 )
 
 
@@ -115,6 +121,35 @@ def build_receipt() -> dict:
                 "renoise": runtime.RENOISE_SEED_OFFSET,
                 "augmentation": runtime.AUGMENTATION_SEED_OFFSET,
             },
+        },
+        "native_binding": {
+            "native_supported_kwargs": sorted(native_adapter.NATIVE_SUPPORTED_KWARGS),
+            "adapter_emitted_kwargs": sorted(native_adapter.NATIVE_EMITTED_KWARGS),
+            "contract_table": native_adapter.native_contract_table(),
+            "architecture": {
+                "hidden_size": lora_binding.ARCH.hidden_size,
+                "attention_inner_size": lora_binding.ARCH.attention_inner_size,
+                "ffn_hidden_size": lora_binding.ARCH.ffn_hidden_size,
+                "qkv_out": lora_binding.ARCH.qkv_out,
+                "num_query_groups": lora_binding.ARCH.num_query_groups,
+                "head_dim": lora_binding.ARCH.head_dim,
+                "native_rank": lora_binding.ARCH.native_rank,
+                "native_inference_steps": lora_binding.ARCH.native_inference_steps,
+            },
+            "pika_fl2va_adapter_fit": lora_binding.fit_pika_fl2va().summary(),
+            "binding_path_ahead": lora_binding.binding_path_ahead(),
+            "missing_protocol": native_adapter.missing_protocol(),
+            "ref2va_requirements": dict(native_adapter.REF2VA_REQUIREMENTS),
+            "source_pins": [
+                "artifacts/diagnostics/round124/NPU_transformer_before124.py",
+                "artifacts/diagnostics/round124/NPU_denoise_loop_before124.py",
+                "private v0.30 snapshots: denoise_loop_old.py, time_request_old.py, npu_lora_old.py",
+            ],
+            "unported_native_sources": [
+                "packed_sequence.py (minimax_h3_packed_sequence / _ref2va_blocks) - row order unverified",
+                "scheduling_minimax_h3_euler_ancestral.py (minimax_h3_euler_eta0_step) - native update unverified",
+                "DMD2SigmaSchedule - native shift formula unverified",
+            ],
         },
         "packed_runtime": {
             "entry_points": model_runtime.deployable_callable(),

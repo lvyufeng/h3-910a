@@ -35,7 +35,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dim", type=int, default=4)
     parser.add_argument("--sparsity", type=float, default=0.8)
     parser.add_argument("--tile-size", type=int, default=64)
-    parser.add_argument("--rounding", default="round_half_up")
     args = parser.parse_args(argv)
 
     case = vsa_reference.golden_case(
@@ -44,7 +43,6 @@ def main(argv: list[str] | None = None) -> int:
         dim=args.dim,
         sparsity=args.sparsity,
         tile_size=args.tile_size,
-        rounding=args.rounding,
     )
     destination = Path(args.out)
     destination.parent.mkdir(parents=True, exist_ok=True)

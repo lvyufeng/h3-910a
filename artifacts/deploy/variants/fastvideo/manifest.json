@@ -21,48 +21,70 @@
       "artifacts/diagnostics/round122/source_support122/time_request.py": "9bf880418209cc91e7131bd44595d140db5e9b213f0c3585da4b41e25b4691fc",
       "docs/h3-910a-variant-roadmap.md": "71ec282b203d4eea7934b0b841a1bb16b0631e236a3bd0b185b5a826e7bb8af1",
       "artifacts/deploy/FASTH3_B_TIER.md": "66e5e10faa60d16ed5589ff2d26e17a2b43c1484d80a544f2091f588579cf0e9"
-    }
+    },
+    "vllm_omni_commit": "8656334235dcd1c034dc61443fbcf6e3c4550ce3",
+    "vllm_omni_repo": "vllm-project/vllm-omni",
+    "fastvideo_kernel_version": "0.3.4",
+    "fastvideo_kernel_sdist_sha256": "e6c3fb2d4e9615d07ac81de3bc821e3c9224bc21e9d83be734e0cefcb379ef5c",
+    "vendored_directories_verified": [
+      "upstream_fastvideo_kernel",
+      "upstream_vllm_omni"
+    ],
+    "v2_native_vae_revision": "9bfb6693f2cf6de171db46d1aa586f67d773a1da"
   },
+  "verified_operator_math": [
+    "geometry (fastvideo_h3.py::_get_h3_tile_metadata): tile64 path splits each prefix segment into 64-element chunks plus a final remainder, tiles the target video as a 3-D (4,4,4) cube grid, packs rows as prefix++video, and restores order via non_pad[argsort(partition)]",
+    "scores (mean_pool_tiles + MiniMaxH3VSAImpl): per-block mean pooling of Q and K (FP32 accumulation upstream, zero padding), then q_pool @ k_pool^T * softmax_scale([B,H,blocks,blocks])",
+    "selection (_build_h3_region_block_map): count = max(1, min(ceil(rate*(end-start)), end-start)) with rate = 1-sparsity for the target region (V2 leaves vsa_h3_ref_keep_rate=None, so ref_rate = target_rate); top-k key blocks are scattered True, then every query attends all prefix key blocks and every prefix query block attends all key blocks",
+    "attention (fastvideo-kernel 0.3.4 Triton forward): per query block, softmax over the selected key blocks only; each key block contributes exactly its valid rows (variable_block_sizes), invalid columns masked to -inf; no causal/attention mask beyond the block selection",
+    "compression gate (MiniMaxH3VSAImpl): compressed = softmax(scores, dim=-1) @ v_pool (dense over ALL blocks, including unselected ones), then every row in a query block adds gate[row] * compressed[query_block]; the learned gate projection is a required checkpoint parameter (missing_param_init=error)",
+    "schedule (sigma_schedule.py + time_request.py): DMD2SigmaSchedule.from_positions(positions).shifted_sigmas(shift) = [s*u/(1+(s-1)*u) for u in positions], validated as finite, starting in (0,1], ending at 0.0 and strictly decreasing; base_schedule takes precedence over num_steps",
+    "V2 serving (fasth3_checkpoint.py::check_serving_contract): startup resolves the VSA provider on the worker device and calls require_fastvideo_sparse() at tile 64, so a host without the fastvideo kernel refuses to serve V2"
+  ],
   "files": {
     "README.md": {
-      "sha256": "85272f44d89b66f1d7f0d20849f5e12882545e61ea4f31b6ad66e90306839e5f",
-      "bytes": 17349
+      "sha256": "29edcdf68354a3c070959add78236d5942ac69283ddcafe21a0067222d99e63d",
+      "bytes": 12517
     },
     "golden_export.py": {
-      "sha256": "a188dc6d513b04186bd8a08005771eff5cb92a10d5370c8bba2701bec98d8fa9",
-      "bytes": 2042
+      "sha256": "dead23cb4e6dd1c737268b378167a2e28bf44bbb2effb4dba96924673524fb2e",
+      "bytes": 1947
     },
     "fixtures.py": {
-      "sha256": "0a96b2b731c19e8d83ed948325c0a24704e0f08cedc62c9cd1a5785b7eaee18f",
-      "bytes": 3154
+      "sha256": "0bd6ad270ddc6f08de8c5f27b5ae77616a4080c5a07eea53afe020f000c3a7e5",
+      "bytes": 3155
     },
     "make_manifest.py": {
-      "sha256": "3e896daa477b1b06a1adf5b3651339242bfa5e2555e8c1317cd84c6d1dbd2fdc",
-      "bytes": 3524
+      "sha256": "619c99c02ff96618844ccbff48717c0f41b839afacd5ba71f0eb2115bf2404f7",
+      "bytes": 5191
     },
     "upstream_contract.py": {
-      "sha256": "ff6200a0906d9e3ad2fb65644017460c0bfcb9c7159de1501cb064f8a044017a",
-      "bytes": 20538
+      "sha256": "18d57429d0a76af943782e7f3b3fae1a1a05fcac8d3c12b4b0c7a4e0e2a1f170",
+      "bytes": 27063
     },
     "v2_contract.py": {
-      "sha256": "3a01b14d6523f250a439d87616611dcdbf5076807019529f466181a90f9b68b3",
-      "bytes": 25794
+      "sha256": "df9741f613ebde2f04764c91a0eb8717be2652d0be0b62c8352468549a883019",
+      "bytes": 25736
     },
     "v2_launcher.py": {
-      "sha256": "108f392935133a1fbd0fce734ba5b8ee913636231f98576276d01d6873de1d51",
-      "bytes": 13336
+      "sha256": "4544ae77ac71a32585d57f3d584265643548687859b57811d1f269e8f198129a",
+      "bytes": 14418
+    },
+    "vsa_h3_replay.py": {
+      "sha256": "e76be6c4fa0f4ff3bada89079806185308e07e11ea5c9bab8e33da6e42424986",
+      "bytes": 31967
     },
     "vsa_tiles.py": {
-      "sha256": "d3eeeb983adc4373eb354f21b5a07b331db97293d795dd0bcded045c3fb2dd0f",
-      "bytes": 15909
+      "sha256": "90e8772f8f6e0666fd2c68056b3aa0d638634fd3d0f4cb0a6a2a9e559010cef9",
+      "bytes": 16001
     },
     "vsa_reference.py": {
-      "sha256": "6478b418e907bbdbf54f95977a3776dc3326473f280777b569f6e857664488f3",
-      "bytes": 15340
+      "sha256": "53654bc1d1bf7f8539a29808eb4c21cd892445093fe31f099a683ab4c58f8341",
+      "bytes": 15383
     },
     "tests/test_v2_lane.py": {
-      "sha256": "52d5ac65bbbee6f5fbf26e74993323e52a0d3b3692a1a55a7c46f921a7daa702",
-      "bytes": 24207
+      "sha256": "ec430eae469e247fec9d304d46581b1158b282090575556cd0bc10366896baff",
+      "bytes": 26998
     },
     "tests/test_vsa_tiles.py": {
       "sha256": "7e1edeeabdd743d50cf4dd38196b1c84da4e3deb410c6278934ef2eb847da3f5",
@@ -71,19 +93,93 @@
     "tests/test_vsa_reference.py": {
       "sha256": "2f7f3dea04f8e363cdc8a62e6f78a8d3e58d9f8e685bdc7d420f726c0269f21d",
       "bytes": 11590
+    },
+    "tests/test_vsa_h3_replay.py": {
+      "sha256": "4a3dc4f0d449474b7624c846e26cc0d6923255ed779fd1042bea889ba6464688",
+      "bytes": 16455
+    },
+    "upstream_vllm_omni/PROVENANCE.json": {
+      "sha256": "30d595ba64de6ed265802135a4ee7def2fed77fb4c9a20fc8ff72d57ca6e1411",
+      "bytes": 3282
+    },
+    "upstream_vllm_omni/LICENSE": {
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/models/minimax_h3/attention/fastvideo_h3.py": {
+      "sha256": "5f5f410aeba7596b8651b669d7052ac6f08dbbdbd44e2f68f21df8610ae21581",
+      "bytes": 15220
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/attention/backends/fastvideo_vsa.py": {
+      "sha256": "a2ee28de5e6201b33b817ec828f09277637eafa5fc6fad6523ee8722252f4b16",
+      "bytes": 19452
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/attention/ops/block_sparse.py": {
+      "sha256": "d8bfd35fe784ee815a6408d48bb1b3edccbd9e09847fdb083cfeae7758426b35",
+      "bytes": 19227
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/attention/ops/video_tiles.py": {
+      "sha256": "a90712d8bcbb81f9e2ffafccc66c820619f9ccab427cb6a763aec38a8c5977fe",
+      "bytes": 3294
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/sched/sigma_schedule.py": {
+      "sha256": "f6fe37c2d62ab0ea5450b7130cfe427eb381785709a6cdadd55332322dc151c2",
+      "bytes": 3462
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/models/minimax_h3/time_request.py": {
+      "sha256": "c1b4b4027ec6756037fcdf929523afa196e95d8d273444f4e7efaf0cf04cc0c9",
+      "bytes": 4310
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/models/minimax_h3/fasth3_checkpoint.py": {
+      "sha256": "3c879821f8dc0c4d3f3df8c607fd0ba13cc042c9409b4007eb0b9e68af2707e9",
+      "bytes": 15222
+    },
+    "upstream_vllm_omni/vllm_omni/diffusion/models/minimax_h3/minimax_h3_blocks.py": {
+      "sha256": "b1a9112becf8fac383199ad00cce67f5fca61780c3cf7a1b802d248b2f5be0eb",
+      "bytes": 39178
+    },
+    "upstream_fastvideo_kernel/PROVENANCE.json": {
+      "sha256": "f8ff0b371fd921d2b8a03b72dfd8fdc82ea334a5fe298bc5fb7899eac3997244",
+      "bytes": 1346
+    },
+    "upstream_fastvideo_kernel/LICENSE": {
+      "sha256": "75e6c1ef7801ca7fdd3fb92ef2a0abbc341ff6e23a071cb9d4dba3391d4ba5c3",
+      "bytes": 12147
+    },
+    "upstream_fastvideo_kernel/fastvideo_kernel/block_sparse_attn.py": {
+      "sha256": "ebdf9106b6a3fd429fbfcd5a0f739b506918d8ebf8ad5a2f5310948073758f93",
+      "bytes": 13189
+    },
+    "upstream_fastvideo_kernel/fastvideo_kernel/triton_kernels/block_sparse_attn_triton.py": {
+      "sha256": "7745127b12343a13066f85c5dc741a478c1c63c2152efbb869ada23034417b3d",
+      "bytes": 25496
+    },
+    "upstream_fastvideo_kernel/fastvideo_kernel/triton_kernels/index.py": {
+      "sha256": "a6d033cb296efb39fd11ee449a3e356a606180fc9288b3bfb58181c65f424cc7",
+      "bytes": 7246
+    },
+    "upstream_fastvideo_kernel/.gitattributes": {
+      "sha256": "1f2eed42ccc352cb67c7529aa053414dac425fd2c7c2904f2cbefa882aee908c",
+      "bytes": 217
     }
   },
   "unverified": [
-    "the per-query-block tile score used to rank key/value blocks",
-    "the exact rule that turns sparsity + tile size into a block count (round/floor/ceil are all consistent with the pinned text)",
-    "whether selection keeps the query tile itself, a fixed reference tile, or prefix segments unconditionally",
-    "how gate_compress reweights the sparse attention result",
-    "whether the trained operator runs on 910A at all (no TIK/TBE/AscendC VSA kernel is committed in this repository)",
-    "use the release's boundary positions unchanged; keeps shifts 10/3 as contract metadata only"
+    "the Triton kernel runs BF16 dot products with an FP32 accumulator and exp2-based softmax; the pure-Python replay is double precision, so element wise agreement needs a BF16-emulating run",
+    "torch.topk tie-breaking is unspecified upstream; the replay keeps the lower block index for exact ties",
+    "FlashInfer tile64 and the FastVideo Triton provider share the block mask but differ numerically; which provider a host resolves is not replayed",
+    "no 910A/NPU VSA kernel exists: the pinned operator exposes forward_npu as plain dense SDPA, which also ignores the learned gate, so an NPU run is not the V2 operator"
   ],
+  "replay": {
+    "module": "vsa_h3_replay.py",
+    "source_proven": true,
+    "schedule_proven": true,
+    "keep_rule_proven": true,
+    "topk_tie_break_unspecified": true,
+    "precision": "double-precision replay, not the BF16/FP32-accum kernel"
+  },
   "fail_closed": {
     "910a_trained_vsa_available": false,
-    "blocker": "no trained VSA tile-selection / compression-gate implementation exists for the 910A stack; only dense TIK/TBE FlashAttention is committed. Disabling VSA would change the model the release was trained as, so the lane fails closed instead of substituting dense attention.",
+    "blocker": "the pinned V2 serving check resolves the VSA provider on the worker device and calls require_fastvideo_sparse() at tile 64, and the fastvideo-kernel 0.3.4 provider is a CUDA/Triton artifact; the pinned operator's NPU entry point (forward_npu) is plain dense SDPA, which also ignores the learned compression gate. A 910A run therefore is not the V2 operator, so the lane fails closed instead of substituting dense attention.",
     "dense_substitution_permitted": false
   },
   "run_tests": "python3 -B -m unittest discover -s artifacts/deploy/variants/fastvideo/tests",
@@ -92,7 +188,7 @@
     "no host, NPU, CANN or torch execution was performed",
     "no latency, quality or throughput number is claimed",
     "not wired into the production MiniMax-H3 / FastH3 Omni service",
-    "the upstream fastvideo_inference.json is not vendored; the V2 metadata contract is transcribed from the committed upstream parser",
-    "the upstream VSA operator (fastvideo_h3.py) is not vendored, so the trained tile score and gate application are not reproduced"
+    "the public fastvideo_inference.json is not vendored; the V2 metadata contract is transcribed from the pinned upstream parser",
+    "the replay is double precision; BF16 kernel numerics and provider differences are not reproduced"
   ]
 }

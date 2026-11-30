@@ -12,26 +12,22 @@ pinned vLLM-Omni pipeline does with a *modular* FastH3 checkpoint:
 and it refuses anything that is the Omni PDD-8 ref2va export.  It reads JSON
 metadata only: no weights, no tensors, no network, no torch/numpy import.
 
-Two facts are pinned *inferences*, not verified upstream behaviour, and are
-marked as such:
+The two earlier open questions are now resolved from the pinned public source
+(``vllm_omni`` @ ``8656334235dcd1c034dc61443fbcf6e3c4550ce3``):
 
-``SCHEDULE_INTERPRETATION_VERIFIED = False``
-    The pinned pipeline passes both the release's own boundary positions and the
-    pinned shift scale into ``minimax_h3_time_shift_sigmas``.  The vendored body
-    of that helper always applies ``f_s(u) = s*u / (1 + (s-1)*u)``, so this lane
-    applies it to the release positions.  Confirm against the exact upstream
-    ``time_request.py`` on the host before calling the ladder official.
-
-``VSA_KEEP_ROUNDING``
-    The checkpoint pins sparsity 0.8 and tile 64 but rejects a fixed top-k
-    override, so the block count is derived upstream from sparsity and tile
-    count.  The pinned text does not say how the result is rounded; this module
-    exposes the rounding explicitly and never pretends one is verified.
+* schedule: ``time_request._time_shift_sigmas`` delegates to
+  ``DMD2SigmaSchedule.from_positions(base_schedule).shifted_sigmas(shift)``,
+  whose body is exactly ``s*u/(1+(s-1)*u)`` per position, validated as finite,
+  strictly decreasing, starting in ``(0, 1]`` and ending at ``0.0``.
+* block count: ``ceil(rate * n)`` clamped to ``[1, n]`` with
+  ``rate = 1 - sparsity`` for the V2 target region (the V2 spec leaves
+  ``vsa_h3_ref_keep_rate=None``, so the reference rate equals the target rate).
 """
 
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Mapping, Sequence
@@ -43,6 +39,7 @@ from upstream_contract import (
     V2_AUDIO_SHIFT,
     V2_CONTRACT_FILENAME,
     V2_MODEL_ID,
+    V2_NATIVE_VAE_REVISION,
     V2_PROVENANCE_FILENAME,
     V2_RELEASE_METADATA,
     V2_REQUIRED_METADATA,
@@ -86,9 +83,9 @@ V2_NUM_INFERENCE_STEPS: Final = 8
 V2_VSA_SPARSITY: Final = 0.8
 V2_VSA_TILE_SIZE: Final = 64
 
-#: Guards for the derived block count; not an upstream-verified rounding rule.
-VSA_KEEP_ROUNDINGS: Final[tuple[str, ...]] = ("ceil", "floor", "round_half_up")
-VSA_KEEP_ROUNDING_UNVERIFIED: Final = True
+#: The keep-count rule proved from the pinned operator: ceil(rate * n) clamped to
+#: [1, n]; diagnostic floor/round variants were removed after the source landed.
+VSA_KEEP_RULE_PROVEN: Final = True
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +329,11 @@ def check_serving_contract(
         "lora_path": None,
         "ring_degree": int(ring_degree),
         "allgather_degree": int(allgather_degree),
+        # Pinned serving check resolves the provider and calls
+        # require_fastvideo_sparse() at tile 64: a host without the kernel
+        # refuses to serve V2.
+        "requires_fastvideo_sparse": True,
+        "fastvideo_kernel_requirement": "fastvideo-kernel==0.3.4",
     }
 
 
@@ -389,55 +391,46 @@ def _shift_unit(value: float, shift_scale: float) -> float:
     return shift_scale * value / (1.0 + (shift_scale - 1.0) * value)
 
 
-def time_shift_sigmas(
+def shifted_sigmas(
     positions: Sequence[float],
     shift_scale: float,
-    *,
-    drop_consecutive_duplicates: bool = True,
 ) -> tuple[float, ...]:
-    """Apply the H3 time shift to boundary positions and validate the ladder.
+    """Exact ``DMD2SigmaSchedule.shifted_sigmas`` from the pinned source.
 
-    Mirrors the vendored uniform-path helper: map every position through the
-    shift, optionally fold consecutive duplicates (``unique_consecutive``), and
-    require the ladder to end at exactly 0.0.  The shift is strictly increasing
-    on [0, 1] for ``shift_scale > 0``, so the fold is a no-op for the V2
-    positions; it is kept because the pinned helper does it.
+    Validation mirrors ``DMD2SigmaSchedule.__post_init__``: finite entries,
+    strictly decreasing, first entry in ``(0, 1]``, last entry exactly ``0.0``.
+    The pinned implementation neither dedupes nor appends a trailing zero.
     """
     scale = float(shift_scale)
-    if not scale > 0:
-        raise ScheduleError(f"shift_scale must be > 0, got {shift_scale!r}")
+    if not scale > 0.0 or not math.isfinite(scale):
+        raise ScheduleError(f"shift_scale must be finite and > 0, got {shift_scale!r}")
     values = [float(value) for value in positions]
     if len(values) < 2:
-        raise ScheduleError(f"a sigma ladder needs at least two points, got {len(values)}")
+        raise ScheduleError(f"a DMD2 base_schedule needs at least two entries, got {len(values)}")
     for value in values:
+        if not math.isfinite(value):
+            raise ScheduleError(f"positions must be finite, got {value!r}")
         if not 0.0 <= value <= 1.0:
             raise ScheduleError(f"positions must lie in [0, 1], got {value!r}")
-    for left, right in zip(values, values[1:]):
-        if left < right:
-            raise ScheduleError(
-                f"positions must be non-increasing, got {left!r} then {right!r}")
+    if not 0.0 < values[0] <= 1.0:
+        raise ScheduleError(f"first position must lie in (0, 1], got {values[0]!r}")
     if values[-1] != 0.0:
-        raise ScheduleError(f"positions must end at 0.0, got {values[-1]!r}")
-
-    shifted = [_shift_unit(value, scale) for value in values]
-    if drop_consecutive_duplicates:
-        folded: list[float] = []
-        for value in shifted:
-            if not folded or folded[-1] != value:
-                folded.append(value)
-        shifted = folded
-    if shifted[-1] != 0.0:
-        raise ScheduleError(f"shifted ladder must end at 0.0, got {shifted[-1]!r}")
-    for left, right in zip(shifted, shifted[1:]):
-        if drop_consecutive_duplicates:
-            if not left > right:
-                raise ScheduleError(
-                    f"shifted ladder must be strictly decreasing, got {left!r} "
-                    f"then {right!r}")
-        elif not left >= right:
+        raise ScheduleError(f"last position must be exactly 0.0, got {values[-1]!r}")
+    for left, right in zip(values, values[1:]):
+        if not left > right:
             raise ScheduleError(
-                f"shifted ladder must be non-increasing, got {left!r} then {right!r}")
-    return tuple(shifted)
+                f"positions must be strictly decreasing, got {left!r} then {right!r}")
+    shifted = tuple(_shift_unit(value, scale) for value in values)
+    for left, right in zip(shifted, shifted[1:]):
+        if not left > right:
+            raise ScheduleError(
+                f"shifted ladder must remain strictly decreasing, got {left!r} then {right!r}")
+    return shifted
+
+
+def time_shift_sigmas(positions: Sequence[float], shift_scale: float) -> tuple[float, ...]:
+    """Backwards-compatible alias of :func:`shifted_sigmas`."""
+    return shifted_sigmas(positions, shift_scale)
 
 
 def v2_sigma_ladders() -> dict[str, tuple[float, ...]]:
@@ -453,29 +446,22 @@ def v2_sigma_ladders() -> dict[str, tuple[float, ...]]:
 # ---------------------------------------------------------------------------
 
 
-def keep_blocks(n_blocks: int, sparsity: float, rounding: str = "round_half_up") -> int:
-    """Derive how many key/value blocks a query block keeps.
+def keep_blocks(n_blocks: int, sparsity: float) -> int:
+    """Source-proven key/value block count: ``ceil((1 - sparsity) * n)`` clamped.
 
-    The checkpoint pins sparsity and tile size and rejects a fixed top-k, so the
-    count is ``(1 - sparsity) * n_blocks`` rounded somehow.  The pinned text does
-    not specify the rounding, so it is a caller-visible argument and every result
-    is at least 1 and at most ``n_blocks``.
+    Pinned operator: ``count = max(1, min(math.ceil(rate * (end - start)),
+    end - start))`` with ``rate = 1 - sparsity`` for the V2 target region.
     """
+    return keep_blocks_for_rate(n_blocks, 1.0 - float(sparsity))
+
+
+def keep_blocks_for_rate(n_blocks: int, rate: float) -> int:
+    """``max(1, min(ceil(rate * n), n))``, exactly as the pinned block map does."""
     if not isinstance(n_blocks, int) or isinstance(n_blocks, bool) or n_blocks <= 0:
         raise ContractViolation(f"n_blocks must be a positive int, got {n_blocks!r}")
-    if not 0.0 <= float(sparsity) < 1.0:
-        raise ContractViolation(f"sparsity must lie in [0, 1), got {sparsity!r}")
-    exact = (1.0 - float(sparsity)) * n_blocks
-    if rounding == "ceil":
-        keep = int(exact) + (0 if exact == int(exact) else 1)
-    elif rounding == "floor":
-        keep = int(exact)
-    elif rounding == "round_half_up":
-        keep = int(exact // 1) + (1 if exact % 1 >= 0.5 else 0)
-    else:
-        raise ContractViolation(
-            f"rounding must be one of {VSA_KEEP_ROUNDINGS}, got {rounding!r}")
-    return max(1, min(n_blocks, keep))
+    if not 0.0 <= float(rate) <= 1.0:
+        raise ContractViolation(f"rate must lie in [0, 1], got {rate!r}")
+    return max(1, min(int(math.ceil(float(rate) * n_blocks)), n_blocks))
 
 
 def validate_vsa_policy(sparsity: float, tile_size: int) -> dict[str, object]:
@@ -491,42 +477,48 @@ def validate_vsa_policy(sparsity: float, tile_size: int) -> dict[str, object]:
         raise DenseSubstitutionForbidden(
             f"sparsity={sparsity!r} would make the operator dense")
     return {"vsa_sparsity": float(sparsity), "vsa_tile_size": int(tile_size),
-            "topk_override": None}
+            "topk_override": None, "keep_rule": "ceil", "keep_rule_proven": True}
 
 
-def require_v2_provenance(model_root: Path | str) -> dict[str, object]:
-    """Validate the V2 provenance file *offline*; never fetch the base model.
+def resolve_v2_native_vaes(model_root: Path | str) -> dict[str, object]:
+    """Resolve the native VAE pin offline, exactly as the pinned adapter does.
 
-    The pinned loader resolves the frozen base VAEs from this file
-    (``resolve_native_vaes``).  A planned loader must not download them, so this
-    function only checks the pinned shape and returns the staging requirement.
+    The pinned ``FastH3CheckpointSpec.resolve_native_vaes`` honors an explicit
+    ``provenance.json`` when the export ships one and otherwise falls back to the
+    adapter's compatibility revision ``FASTH3_V2_NATIVE_VAE_REVISION`` (public V2
+    exports omit the file).  Only ``FL2VA/video_vae`` and ``FL2VA/audio_vae`` are
+    fetched upstream; this function never downloads anything.
     """
     root = Path(model_root)
     provenance_path = root / V2_PROVENANCE_FILENAME
-    if not provenance_path.is_file():
-        raise ContractViolation(
-            f"FastH3 V2 requires {V2_PROVENANCE_FILENAME} pinning the base model "
-            f"revision; missing at {provenance_path}")
-    try:
-        provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ContractViolation(f"{provenance_path} is not valid JSON: {exc}") from exc
-    base = provenance.get("base_model")
-    prefix = f"hf://{BASE_MODEL_ID}@"
-    if not isinstance(base, str) or not base.startswith(prefix) or base == prefix:
-        raise ContractViolation(
-            f"FastH3 V2 provenance must pin a {BASE_MODEL_ID} base revision "
-            f"(hf://{BASE_MODEL_ID}@<revision>), got {base!r}; the lane will not "
-            "guess or download a base model")
-    revision = base[len(prefix):]
+    source = "v2_adapter_compatibility_pin"
+    revision = V2_NATIVE_VAE_REVISION
+    if provenance_path.is_file():
+        try:
+            provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ContractViolation(f"{provenance_path} is not valid JSON: {exc}") from exc
+        base = provenance.get("base_model")
+        prefix = f"hf://{BASE_MODEL_ID}@"
+        if not isinstance(base, str) or not base.startswith(prefix) or base == prefix:
+            raise ContractViolation(
+                f"FastH3 V2 provenance must pin a {BASE_MODEL_ID} base revision "
+                f"(hf://{BASE_MODEL_ID}@<revision>), got {base!r}")
+        revision = base[len(prefix):]
+        source = "provenance.json"
     return {
         "base_model": BASE_MODEL_ID,
         "base_revision": revision,
+        "revision_source": source,
         "vae_components_required": ["FL2VA/video_vae", "FL2VA/audio_vae"],
         "download_performed": False,
         "note": ("planned loader validates the pin only; staging the two VAE "
                  "components happens on the host that owns the checkpoint"),
     }
+
+
+# Historical name kept for callers that only need the provenance check.
+require_v2_provenance = resolve_v2_native_vaes
 
 
 def target_vsa_availability(target: str = "910A") -> dict[str, object]:
@@ -588,11 +580,16 @@ __all__ = [
     "PddContractRejected",
     "ScheduleError",
     "SparseBackendUnavailable",
+    "V2_NATIVE_VAE_REVISION",
     "V2_NUM_INFERENCE_STEPS",
     "V2_VSA_SPARSITY",
     "V2_VSA_TILE_SIZE",
-    "VSA_KEEP_ROUNDINGS",
-    "VSA_KEEP_ROUNDING_UNVERIFIED",
+    "VSA_KEEP_RULE_PROVEN",
+    "V2_SIGMA_POSITIONS",
+    "keep_blocks_for_rate",
+    "require_v2_provenance",
+    "resolve_v2_native_vaes",
+    "shifted_sigmas",
     "check_request_contract",
     "check_serving_contract",
     "keep_blocks",

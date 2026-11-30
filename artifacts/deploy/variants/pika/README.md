@@ -21,7 +21,7 @@ Scope: `artifacts/deploy/variants/pika/` only.
 | [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
 | [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | reproducible receipt |
 | [manifests/](<manifests/>) | verbatim upstream snapshots |
-| [tests/](<tests/>) | 165 tests |
+| [tests/](<tests/>) | 210 tests |
 
 Prospective IDs (unpublished): `pika-h3-flex-fl2va-6`, `pika-h3-flex-ref2va-6`.
 
@@ -232,9 +232,62 @@ absent rather than approximated, and `run_fl2va` rejects the Ref2VA partition.
 - non-finite velocity (stops instead of continuing);
 - audio with a non-64 external width.
 
-## 6. What is verified locally
+## 6. Native vLLM-Omni binding (task-114)
 
-`python3 -m unittest discover -s tests` → **165 tests pass** (85 skip on a
+The native ``MiniMaxH3DiTModel.forward`` has an **exhaustive 18-keyword contract**
+that rejects anything else with ``TypeError``. It is not the diffusers wrapper
+shape, so the runtime translates rather than renames:
+
+| native kwarg | shape | filled from |
+|---|---|---|
+| `x` / `audio_x` | `[1, S, 96]` / `[1, S, 32]` | rows **scattered** at `img_pos` / `audio_pos` |
+| `img_position_ids` | `[1, S, 3]` | packed rotary grid |
+| `unique_timesteps` / `inverse_indices` | `[K]` / `[S]` | row-timestep reduction |
+| `update_mask` | `[num_video_rows]` | `False` marks condition rows |
+| `img_pos_for_infer_output_info` | `dict(position_ids)` | output is gathered here, then masked |
+| `packed_seq_params` | `cu_seqlens_q=[0,S]`, `num_requests=1` | one document |
+| `refiner_packed_seq_params` | `cu_seqlens_q=[0,text_len,text_len]` | text refiner padding |
+
+`rope_table` and `update_audio_mask` are optional and deliberately omitted so the
+native path builds them itself.
+
+**Two ingestion paths, on purpose.** `pika_packing` reproduces the layout from the
+*diffusers* builder, but the native row emitter lives in `packed_sequence.py`,
+which is **not** among the pinned sources. So `plan_from_native_packed()` accepts
+the native emitter's dict directly and `compare_ported_and_native_plan()` diffs
+the two instead of assuming they agree. If the orders differ, bind the native dict.
+
+### The adapter cannot go through the native loader — four gates
+
+`load_minimax_h3_native_lora` is hard-wired to one artifact:
+
+| gate | native requires | Pika FL2VA adapter |
+|---|---|---|
+| filename | `minimax_h3_t2va_flashgen_4step_v1.0_768p_bf16.safetensors` | `fl2va/adapter.safetensors` |
+| `lora_rank` | 64 | **128** |
+| `lora_alpha` | 64 | **128** |
+| base_schedule | 4 intervals | **6** |
+
+Plus the native loader rejects `ref2va` outright. This is a policy/loader limit,
+not a shape impossibility, so it is reported rather than worked around.
+
+### What *is* implementable, and implemented
+
+The name/packing translation is real, not a sketch:
+
+- `to_out.0 → attn.out_proj`, `ff.net.0.proj → mlp.fc1`, `ff.net.2 → mlp.fc2` are
+  direct copies;
+- `to_q`/`to_k`/`to_v` bind to one grouped `attn.qkv_proj`, which stores
+  `[q|k|v]` **per query group** (56 groups × 3 × 128 = 21504 rows). So the three
+  B matrices must be interleaved at 128-row granularity — a plain concatenation
+  silently loads wrong weights. Implemented and round-trip tested.
+- The grouped projection has **one** LoRA A while diffusers has three. Merging is
+  only valid if they are numerically identical, so `verify_qkv_a_shared()` refuses
+  instead of averaging or picking one.
+
+## 7. What is verified locally
+
+`python3 -m unittest discover -s tests` → **210 tests pass** (92 skip on a
 torch/NumPy-free interpreter rather than passing vacuously). Two interpreters
 are involved because this Mac has no torch:
 
@@ -254,7 +307,7 @@ explicitly; `--cpu-offload` and CUDA TF32 flags refused.
 **Not verified**: pixels, audio, speed, memory, NPU behaviour, and any torch
 execution of `pika_model_runtime` (torch is absent on this host).
 
-## 7. Gates
+## 8. Gates
 
 | Gate | Status | Issue |
 |---|---|---|
@@ -267,7 +320,7 @@ execution of `pika_model_runtime` (torch is absent on this host).
 CUDA-only `allow_tf32` knobs have no NPU equivalent and are refused rather than
 copied; the intent is already covered by the stack's HF32/TF32 prohibition.
 
-## 8. Actually available here vs staging
+## 9. Actually available here vs staging
 
 `runtime.availability_report()`:
 
@@ -283,7 +336,7 @@ run on staging.
 A real sample additionally requires the torch backend, the adapters, the base
 trunk, the Qwen encoder, and VAE decode — all listed in `MISSING`.
 
-## 9. Remaining work
+## 10. Remaining work
 
 1. Run the tensor runtime on staging with `TorchBackend` to confirm the noise
    stream byte-level against the release (NumPy cannot).

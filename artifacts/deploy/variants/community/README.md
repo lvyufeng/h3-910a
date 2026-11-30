@@ -37,7 +37,7 @@ header 来自严格 HTTP 206/完整 `Content-Range` 校验的 **8-byte length + 
 
 - [Larry 作者 README](https://huggingface.co/larryvrh/MiniMax-H3-Turbo-Lora/blob/43a74557ac3f6539db8e0f2a959d03feb7a81480/README.md) 推荐 6–8 步，4 是最低实用值、快速大动作可能拖影，>8 可能过锐。这里**默认 6**，允许显式 4..8，不把 `step600` 当采样步数，不凭空默认 8。sigma 表与作者 `generate.py` 的算术逐点一致。strength=1，simple shifted grid。video/audio 独立初始噪声 seed/seed+1，NPU RNG 精确实现仍要单验。
 - Singularity 不是蒸馏加速模型，**不设 few-step 默认**、不附作者另荐的 4-step Ref2V LoRA，完整 native Ref2VA schedule/CFG 由后续明确请求与 reference 固定。12/3 来自官方 Ref2VA model index/Comfy 默认，不伪称 Singularity README 提供了全套少步配方。
-- 作者推荐的 Larry 路径是 activation-space `base(x)+B(A(x))`。作者也提供 low-VRAM merge；本阶段选择其**离线 merge algebra**。**FP32 merge+F16 storage 与 BF16 activation bypass 不逐位等价**，不可将“映射数学正确”写成作者推荐采样视频数值身份。后续需要相同输入的 precision / blind quality 门。
+- 作者推荐的 Larry 路径是 activation-space `base(x)+B(A(x))`。作者也提供 low-VRAM merge；第一阶段准备器保留该**离线 merge algebra**作为显式数值候选。新增[推荐 activation-bypass 实现及单projection canary](<ACTIVATION_BYPASS.md>)独立接通全部259目标、TP映射与AdaLN cache恢复，**不走 merge 或 FlashGen fallback**。**FP32 merge+F16 storage 与 BF16 activation bypass 不逐位等价**；即使activation-bypass实现正确，FP16 NPU lane仍需相同输入的precision / blind quality门。
 
 ## 命令（不会自己下载或启动服务）
 

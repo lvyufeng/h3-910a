@@ -57,7 +57,7 @@ def write_v2_checkpoint(
     *,
     metadata: dict[str, object] | None = None,
     provenance: dict[str, object] | None = None,
-    with_provenance: bool = True,
+    with_provenance: bool = False,
     with_weights_dir: bool = True,
 ) -> Path:
     """Write a metadata-only checkpoint root the planned loader can validate."""

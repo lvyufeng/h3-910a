@@ -30,9 +30,13 @@ from pathlib import Path
 from typing import Final, Mapping
 
 from upstream_contract import (
+    FASTVIDEO_KERNEL_VERSION,
     V2_CONTRACT_FILENAME,
     V2_MODEL_INDEX_FILENAME,
+    V2_NATIVE_VAE_REVISION,
     V2_PROVENANCE_FILENAME,
+    VLLM_OMNI_COMMIT,
+    VLLM_OMNI_REPO,
     VSA_910A_AVAILABLE,
     VSA_910A_BLOCKER,
     VSA_BACKEND,
@@ -46,17 +50,21 @@ from v2_contract import (
     keep_blocks,
     load_v2_metadata_file,
     require_sparse_execution,
-    require_v2_provenance,
+    resolve_v2_native_vaes,
     validate_vsa_policy,
 )
 
-#: Files the pinned loader stages for a modular FastH3 checkpoint (pipeline 231),
-#: plus the metadata this lane reads.  No weight shard appears here on purpose.
+#: Metadata this lane reads.  The pinned adapter treats ``provenance.json`` as
+#: optional for the public V2 export and falls back to its compatibility VAE
+#: revision, so only these two files are required.
 CONTRACT_FILES: Final[tuple[str, ...]] = (
     V2_MODEL_INDEX_FILENAME,
     V2_CONTRACT_FILENAME,
-    V2_PROVENANCE_FILENAME,
 )
+
+#: Files the upstream checkpoint downloader may stage (pipeline 231); provenance
+#: is listed separately because it is optional for V2.
+OPTIONAL_CONTRACT_FILES: Final[tuple[str, ...]] = (V2_PROVENANCE_FILENAME,)
 
 #: Request-side defaults the V2 contract pins; the plan repeats them explicitly.
 PLANNED_TASK: Final = "fl2va"
@@ -117,14 +125,14 @@ class PrivateCheckpoint:
 
     root: Path
     contract: FastH3V2Contract
-    provenance: dict[str, object]
+    native_vaes: dict[str, object]
     metadata_files: tuple[str, ...]
 
     def receipt(self) -> dict[str, object]:
         return {
             "root": str(self.root),
             "contract": self.contract.fingerprint(),
-            "provenance": dict(self.provenance),
+            "native_vaes": dict(self.native_vaes),
             "metadata_files": list(self.metadata_files),
             "weights_read": False,
             "network_used": False,
@@ -152,12 +160,13 @@ def load_private_checkpoint(model_root: Path | str) -> PrivateCheckpoint:
             f"checkpoint root {root} has no transformer/ component directory; the "
             "plan can only be produced for a staged checkpoint")
     contract = load_v2_metadata_file(root / V2_CONTRACT_FILENAME)
-    provenance = require_v2_provenance(root)
+    native_vaes = resolve_v2_native_vaes(root)
     return PrivateCheckpoint(
         root=root,
         contract=contract,
-        provenance=provenance,
-        metadata_files=CONTRACT_FILES,
+        native_vaes=native_vaes,
+        metadata_files=CONTRACT_FILES + tuple(
+            name for name in OPTIONAL_CONTRACT_FILES if (root / name).is_file()),
     )
 
 
@@ -241,17 +250,28 @@ def plan_v2_launch(
             **vsa,
             "backend": VSA_BACKEND,
             "requires_gate_weights": True,
-            "keep_blocks": {
-                rounding: keep_blocks(64, contract.vsa_sparsity, rounding)
-                for rounding in ("ceil", "floor", "round_half_up")
-            },
+            "keep_rule": "ceil",
+            "keep_rule_proven": True,
+            "keep_blocks_for_64_blocks": keep_blocks(64, contract.vsa_sparsity),
             "keep_blocks_note": (
-                "63 blocks is what a 4032-row sequence tiles to at 64; the real "
-                "row count comes from the request shape, and the rounding rule is "
-                "not pinned by the vendored sources"),
+                "kept key blocks per query block = ceil((1 - sparsity) * n) clamped "
+                "to [1, n]; the H3 geometry has separate prefix and video regions, "
+                "so the planner (vsa_h3_replay) computes the real counts"),
         },
         "availability": availability,
         "capability": capability.receipt(),
+        "upstream_pins": {
+            "vllm_omni_repo": VLLM_OMNI_REPO,
+            "vllm_omni_commit": VLLM_OMNI_COMMIT,
+            "fastvideo_kernel": f"fastvideo-kernel=={FASTVIDEO_KERNEL_VERSION}",
+            "v2_native_vae_revision": V2_NATIVE_VAE_REVISION,
+        },
+        "official_npu_path": (
+            "the pinned operator's forward_npu is plain dense SDPA and does not "
+            "apply the learned compression gate, and the V2 serving check refuses "
+            "to start without the fastvideo kernel; an NPU run must not be "
+            "labelled FastH3 V2"),
+        "requires_fastvideo_kernel": True,
         "planned": True,
         "executed": False,
         "weights_read": False,
@@ -269,7 +289,7 @@ def plan_from_checkpoint_root(
     checkpoint = load_private_checkpoint(model_root)
     plan = plan_v2_launch(checkpoint.contract, capability, **request)  # type: ignore[arg-type]
     plan["checkpoint_root"] = str(checkpoint.root)
-    plan["checkpoint_provenance"] = dict(checkpoint.provenance)
+    plan["checkpoint_native_vaes"] = dict(checkpoint.native_vaes)
     return plan
 
 
@@ -329,6 +349,7 @@ def plan_digest(plan: Mapping[str, object]) -> str:
 
 __all__ = [
     "CONTRACT_FILES",
+    "OPTIONAL_CONTRACT_FILES",
     "PLANNED_TASK",
     "PrivateCheckpoint",
     "SparseBackendCapability",

@@ -1,0 +1,37 @@
+{
+  "scope": "Read-only runtime source snapshots provided by lead; no remote connection or model runtime executed by community agent",
+  "native_linear": {
+    "provided_path": "/private/tmp/h3-overlay-321-source.8CR79RRC/linear_current.py",
+    "local_archive": "artifacts/diagnostics/round126/native_sources/linear.py",
+    "sha256": "094fdf956c35bcfcb44b924a4ff60bb1768285963e4e1ae27f3022dd7e1e852d",
+    "archive_and_current_identical": true,
+    "qkv_column_forward_lines": [599, 617],
+    "row_forward_lines": [1757, 1783],
+    "read_findings": "QKV local [Q_rank,K_rank,V_rank]; fc1 local [gate_rank,up_rank]; AdaLN column gather_output=True; row input_is_parallel=True/reduce_results=True; return_bias boolean explicit"
+  },
+  "native_transformer": {
+    "provided_path": "/private/tmp/h3-overlay-321-source.8CR79RRC/transformer_old.py",
+    "sha256": "56a8df4bd41033c3169ae29bfc6c7045f28faf60a3c3fcac7f290c18bd4028c7",
+    "read_findings": "259 same module names; native H3 callers consume tuple output; AdaLN cache may bypass linear.forward; model returns raw video/audio logits, not Comfy's negative/slope-scaled velocity"
+  },
+  "native_flashgen_loader": {
+    "provided_path": "/private/tmp/h3-overlay-321-source.8CR79RRC/npu_lora_old.py",
+    "sha256": "a8673e58060c4d632bbc39fb7df049080e247fb23bf95a97959d8315d3fe2171",
+    "read_findings": "Hard filename minmax H3 FlashGen4; rank64 every target; grouped-QKV; transformer.* .default keys; metadata DMD schedule four intervals. Does not match Larry rank16 AdaLN / contiguous-QKV / native .lora_A.weight keys. Not used or modified."
+  },
+  "native_denoise_loop": {
+    "provided_path": "/private/tmp/h3-overlay-321-source.8CR79RRC/denoise_loop_old.py",
+    "sha256": "9009d843a5097f2193d3b1aeb36a679e7ec51d88e655d791738a576a910cd0ea",
+    "read_findings": "Already uses separate video/audio sigma lists and native raw-positive logits->x0/Euler on each clock; direct use of standalone Larry slope contract would be wrong"
+  },
+  "tp_coordinator": {
+    "provided_path": "/private/tmp/h3-overlay-321-source.8CR79RRC/parallel_state_current.py",
+    "sha256": "d9b10ad56833ebc08a753e1a050ef0989c30d4134021b7b7b00150b7bd01adc6",
+    "read_findings": "Existing coordinator exposes ranks/world_size/rank_in_group/rank/all_gather(dim=-1); adapter validates exact rank map and requires external verified topology receipt, creates no group."
+  },
+  "singularity_source_audit": {
+    "source_comfy_attention": "sources/comfy_model.py@14b05228cef127ce529bc0c08660770d4af3e9a8",
+    "source_comfy_loader": ["sources/comfy_sd.py", "sources/comfy_model_detection.py"],
+    "finding": "Comfy Attention directly splits qkv_proj result by heads*head_dim into contiguous Q,K,V; loader removes model.diffusion_model prefix without a MiniMax-specific grouped-QKV transform; native Omni load_weights does grouped->contiguous. Singularity full checkpoint must transform continuous rows into grouped native source layout for that loader. Source audit is not an actual numeric checkpoint projection audit; lead owns full source checkpoint audit."
+  }
+}

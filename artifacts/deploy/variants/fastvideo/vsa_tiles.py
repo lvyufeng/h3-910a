@@ -231,16 +231,18 @@ def build_selection(
     n_rows: int,
     tile_size: int,
     sparsity: float,
-    *,
-    rounding: str = "round_half_up",
 ) -> Selection:
-    """Build a validated selection from per-query-block key-block scores."""
+    """Build a validated selection from per-query-block key-block scores.
+
+    The keep count is the source-proven upstream rule ``ceil((1-sparsity)*n)``
+    clamped to ``[1, n]`` (see ``v2_contract.keep_blocks``).
+    """
     if len(scores) != (n_rows + tile_size - 1) // tile_size:
         raise TileSelectionError(
             f"score rows {len(scores)} do not match "
             f"ceil({n_rows}/{tile_size}) query blocks")
     grid = TileGrid(n_rows, tile_size)
-    keep = keep_blocks(grid.n_tiles, sparsity, rounding)
+    keep = keep_blocks(grid.n_tiles, sparsity)
     allowed = tuple(select_blocks(row, keep) for row in scores)
     selection = Selection(grid=grid, allowed=allowed, keep=keep)
     selection.assert_not_dense(sparsity=sparsity)

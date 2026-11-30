@@ -78,6 +78,7 @@ def main():
     p.add_argument('--seed', type=int, default=437)
     p.add_argument('--timeout', type=int, default=1200)
     p.add_argument('--wait-id', help='query an existing job; never submit')
+    p.add_argument('--adapter', type=Path, help='use the exact server-local artifact for the dynamic route')
     a = p.parse_args()
     if socket.gethostname() != a.expect_host or sys.platform != 'linux' or not 28440 <= a.port <= 28549:
         p.error('only a loopback candidate on the named leased 910A test host')
@@ -94,7 +95,12 @@ def main():
     if [x['id'] for x in identity['data']] != [a.model]:
         p.error('live model identity differs; no POST was sent')
     receipt = out/'submitted.json'
-    body, kind = multipart(fields(a.model,a.prompt,a.seconds,a.size,a.seed), [])
+    request_fields = fields(a.model,a.prompt,a.seconds,a.size,a.seed)
+    if a.adapter is not None:
+        if a.adapter.resolve()!=a.adapter or not a.adapter.is_file() or a.adapter.is_symlink() or prefix not in a.adapter.parents:
+            p.error('dynamic adapter must be an exact file on the served host')
+        request_fields['lora']=json.dumps({'name':a.model,'path':str(a.adapter),'scale':1.0})
+    body, kind = multipart(request_fields, [])
     if a.wait_id is None:
         # Commit the claim before a POST, preventing accidental replay after a
         # disconnected terminal. Report the original server identity via GET.

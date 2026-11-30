@@ -322,7 +322,6 @@ def golden_case(
     dim: int = 8,
     sparsity: float = 0.8,
     tile_size: int = 64,
-    rounding: str = "round_half_up",
     segments: SegmentLayout | None = None,
 ) -> dict[str, object]:
     """A complete reference case: tensors, selection, mask, output, digest.
@@ -330,14 +329,15 @@ def golden_case(
     The dict is JSON-serialisable so a host can ship it to a comparison script.
     The selection uses :func:`vsa_tiles.reference_tile_scores`, which is an
     explicit stand-in policy (``REFERENCE_SCORE_UNVERIFIED``), not the trained
-    FastH3 VSA score.
+    FastH3 VSA score.  The exact H3 operator is replayed separately in
+    ``vsa_h3_replay``; this module remains the flat-tile masked-softmax oracle.
     """
     from vsa_tiles import build_selection, reference_tile_scores
 
     tensors = synth_tensors(seq_len, heads, dim)
     grid = TileGrid(seq_len, tile_size)
     scores = reference_tile_scores(tensors["q"], tensors["k"], scale=dim ** -0.5)
-    selection = build_selection(scores, seq_len, tile_size, sparsity, rounding=rounding)
+    selection = build_selection(scores, seq_len, tile_size, sparsity)
     output = masked_attention(tensors["q"], tensors["k"], tensors["v"], selection,
                               scale=dim ** -0.5, segments=segments)
     mask = mask_from_selection(selection, segments)
@@ -353,7 +353,6 @@ def golden_case(
         "dim": dim,
         "tile_size": tile_size,
         "sparsity": sparsity,
-        "rounding": rounding,
         "keep_blocks": selection.keep,
         "kept_blocks_per_query": selection.kept_blocks(),
         "selection": [list(blocks) for blocks in selection.allowed],

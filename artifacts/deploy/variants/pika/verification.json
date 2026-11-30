@@ -562,6 +562,221 @@
       "augmentation": 7919
     }
   },
+  "native_binding": {
+    "native_supported_kwargs": [
+      "audio_pos_info",
+      "audio_x",
+      "img_pos_for_infer_output_info",
+      "img_pos_info",
+      "img_position_ids",
+      "inverse_indices",
+      "packed_seq_params",
+      "prompt_embeds",
+      "refiner_packed_seq_params",
+      "rope_table",
+      "skip_mask_out_condition",
+      "text_pos_info",
+      "token_tags",
+      "unique_timesteps",
+      "update_audio_mask",
+      "update_mask",
+      "video_token_layout",
+      "x"
+    ],
+    "adapter_emitted_kwargs": [
+      "audio_pos_info",
+      "audio_x",
+      "img_pos_for_infer_output_info",
+      "img_pos_info",
+      "img_position_ids",
+      "inverse_indices",
+      "packed_seq_params",
+      "prompt_embeds",
+      "refiner_packed_seq_params",
+      "skip_mask_out_condition",
+      "text_pos_info",
+      "token_tags",
+      "unique_timesteps",
+      "update_mask",
+      "video_token_layout",
+      "x"
+    ],
+    "contract_table": [
+      {
+        "kwarg": "x",
+        "shape": "[1, S, 96]",
+        "source": "video rows scattered at img_pos"
+      },
+      {
+        "kwarg": "audio_x",
+        "shape": "[1, S, 32]",
+        "source": "audio rows scattered at audio_pos"
+      },
+      {
+        "kwarg": "img_position_ids",
+        "shape": "[1, S, 3]",
+        "source": "pika_packing rotary grid (t,h,w)"
+      },
+      {
+        "kwarg": "unique_timesteps",
+        "shape": "[K]",
+        "source": "build_row_timesteps unique values"
+      },
+      {
+        "kwarg": "inverse_indices",
+        "shape": "[S]",
+        "source": "build_row_timesteps per-row index"
+      },
+      {
+        "kwarg": "update_mask",
+        "shape": "[num_video_rows]",
+        "source": "False for condition rows"
+      },
+      {
+        "kwarg": "token_tags",
+        "shape": "[S]",
+        "source": "video 0 / text 1 / audio 2"
+      },
+      {
+        "kwarg": "skip_mask_out_condition",
+        "shape": "bool",
+        "source": "False (mask, do not skip)"
+      },
+      {
+        "kwarg": "prompt_embeds",
+        "shape": "[text_len, 5120]",
+        "source": "Qwen3-VL layer-50 hidden"
+      },
+      {
+        "kwarg": "img_pos_info",
+        "shape": "dict(position_ids[num_video_rows])",
+        "source": "video row indices"
+      },
+      {
+        "kwarg": "audio_pos_info",
+        "shape": "dict(position_ids[num_audio_rows])",
+        "source": "audio row indices"
+      },
+      {
+        "kwarg": "text_pos_info",
+        "shape": "dict(position_ids[text_len])",
+        "source": "text row indices"
+      },
+      {
+        "kwarg": "img_pos_for_infer_output_info",
+        "shape": "dict(position_ids[num_video_rows])",
+        "source": "same as img_pos"
+      },
+      {
+        "kwarg": "packed_seq_params",
+        "shape": "cu_seqlens_q[2], max_seqlen_q, num_requests",
+        "source": "[0, S], S, 1"
+      },
+      {
+        "kwarg": "refiner_packed_seq_params",
+        "shape": "cu_seqlens_q[3], max_seqlen_q",
+        "source": "[0, text_len, text_len], text_len"
+      },
+      {
+        "kwarg": "video_token_layout",
+        "shape": "VideoTokenLayout",
+        "source": "prefix_len=video_row_start, latent_grid=(F,H,W)"
+      },
+      {
+        "kwarg": "rope_table",
+        "shape": "optional",
+        "source": "omitted -> native builds it on NPU"
+      },
+      {
+        "kwarg": "update_audio_mask",
+        "shape": "optional [num_audio_rows]",
+        "source": "omitted -> native uses all ones"
+      }
+    ],
+    "architecture": {
+      "hidden_size": 5376,
+      "attention_inner_size": 7168,
+      "ffn_hidden_size": 14336,
+      "qkv_out": 21504,
+      "num_query_groups": 56,
+      "head_dim": 128,
+      "native_rank": 64,
+      "native_inference_steps": 4
+    },
+    "pika_fl2va_adapter_fit": {
+      "bindable_through_native_loader": false,
+      "blocker_count": 4,
+      "blockers": [
+        {
+          "gate": "filename",
+          "native_requirement": "minimax_h3_t2va_flashgen_4step_v1.0_768p_bf16.safetensors",
+          "adapter": "fl2va/adapter.safetensors",
+          "why": "load_minimax_h3_native_lora raises unless the file is exactly the flashgen artifact"
+        },
+        {
+          "gate": "lora_rank",
+          "native_requirement": "64",
+          "adapter": "128",
+          "why": "_validate_native_metadata raises on rank mismatch; tensors also differ in shape"
+        },
+        {
+          "gate": "lora_alpha",
+          "native_requirement": "64",
+          "adapter": "128",
+          "why": "_validate_native_metadata raises on alpha mismatch"
+        },
+        {
+          "gate": "base_schedule_steps",
+          "native_requirement": "4",
+          "adapter": "6",
+          "why": "the native loader requires a 4-interval base_schedule (5 sigma positions)"
+        }
+      ],
+      "mapped_module_count": 6,
+      "notes": [
+        "q/k/v bind to one grouped attn.qkv_proj and need a per-group interleave of B rows",
+        "to_out.0 -> attn.out_proj, ff.net.0.proj -> mlp.fc1, ff.net.2 -> mlp.fc2 are direct copies",
+        "the Pika adapter carries no adaln_proj.linear rows; a partial LoRA is fine, not a blocker",
+        "q/k/v LoRA A matrices must be verified identical before merging into the single grouped A",
+        "native architecture: hidden 5376, attention inner 7168, ffn 14336, 56 groups x 1 head x 128"
+      ]
+    },
+    "binding_path_ahead": [
+      "decide whether to add a second native LoRA loader path for non-flashgen artifacts (the current one is filename-, rank- and step-gated), or relax those gates behind an audit switch",
+      "declare the Pika 6-step base_schedule in safetensors metadata (sigma positions, comma separated) and confirm DMD2SigmaSchedule.from_positions reproduces the FL2VA ladder",
+      "map the checkpoint's diffusers module names to native grouped names and regroup q/k/v B rows per query group (implemented here, exercised once real tensors are available)",
+      "audit the numeric consequence of rank 128 vs the native rank-64 fast path before any quality claim (gate G1 stays open)",
+      "keep Ref2VA out: the native loader rejects it and its layout builder is still unported"
+    ],
+    "missing_protocol": [
+      "torch + torch_npu on the 910A host (absent on the Mac that wrote this)",
+      "vllm_omni importable for VideoTokenLayout and the native DiT class",
+      "real MiniMax-H3 trunk weights at the pinned revision, resident in the isolated env",
+      "Pika FL2VA adapter merged into the trunk in the decided dtype (open gate G1)",
+      "Qwen3-VL 32B text encoder producing layer-50 hidden states [text_len, 5120]",
+      "tokenizer + fl2va vision-span token_tags overrides for keyframe rows",
+      "VAE decode for pixels and audio (not needed for a latent-only fit check)",
+      "Ref2VA separately: transformer_ref trunk + build_ref2va_packed_sequence + audio_update_mask anchors",
+      "TP2+USP4 plan for the single packed document (open gate G3): native forward is single-rank-shaped"
+    ],
+    "ref2va_requirements": {
+      "layout_builder": "build_ref2va_packed_sequence \u2014 the Ref2VA form of the layout. It is NOT build_packed_sequence with extra flags: it places reference video rows and reference audio anchor rows into the condition segments, and it fills packed['audio_update_mask'] so those anchors are excluded from the sampler. Its source was not among the pinned files read here, so it is not guessed.",
+      "trunk": "transformer_ref weights, not transformer; different checkpoint than FL2VA",
+      "numerics_policy": "fp32_conditioning_v1, not FL2VA's bf16_conditioning_v1",
+      "base_identity": "the Ref2VA base tree identity was explicitly NOT claimed (gate G2 open for Ref2VA)",
+      "row_budget": "packed_token_count(reference_video_rows=..., reference_audio_rows=...) extends the condition budget beyond keyframes; the native forward reads audio_update_mask to keep reference-audio rows out of the sampler"
+    },
+    "source_pins": [
+      "artifacts/diagnostics/round124/NPU_transformer_before124.py",
+      "artifacts/diagnostics/round124/NPU_denoise_loop_before124.py",
+      "private v0.30 snapshots: denoise_loop_old.py, time_request_old.py, npu_lora_old.py"
+    ],
+    "unported_native_sources": [
+      "packed_sequence.py (minimax_h3_packed_sequence / _ref2va_blocks) - row order unverified",
+      "scheduling_minimax_h3_euler_ancestral.py (minimax_h3_euler_eta0_step) - native update unverified",
+      "DMD2SigmaSchedule - native shift formula unverified"
+    ]
+  },
   "packed_runtime": {
     "entry_points": {
       "run": "pika_model_runtime.run_fl2va(model, *, text_token_tags, prompt_embeds, num_frames, seed, height=None, width=None, keyframe_anchors=(), keyframe_latents=())",
@@ -646,8 +861,10 @@
     "pika_bridge.py": "374deadc7ec9435c70378d1e2aa6730cd28d993c35d5758d33ee4a9f835ed973",
     "pika_geometry.py": "29a91426386ca3c2360a34e358e9e331d1134de463d0940b208d0af91f63450c",
     "pika_packing.py": "8fef6c50f12bf230d48c3ad7ba3018f3b513ba4d059e22fe8f864182008eab7d",
-    "pika_model_runtime.py": "d823804f4233c8151e56bea8735c90b2ab35482714477300650ef8f31e16be1f",
-    "verify_variant.py": "22093ca4467534ba68fce9c208cab5fd03c8f89d0b72162614565654284f163a",
+    "pika_model_runtime.py": "5f00a242254aa3ab7c85bc4447c22883ec5611a6c1ba6a158070ffebd461e20d",
+    "pika_native_adapter.py": "6fc84f4661ab905100ad2094383a03d8a5f857da7c1cec3b4a9d74452a602501",
+    "pika_native_lora_binding.py": "91a89a64cf69b41ed5a3e7458aaf8c350ed1e613cb5c9182e15b3b755b988758",
+    "verify_variant.py": "2eda9535aa5ff3621e87e7cbe0bef6dc7d3983d0fd2d079d069698b308474cab",
     "manifests/fl2va.manifest.json": "6abe9e9b921edb655fdd867db6587b1f39cb991b6f0ed2377ef51cfd35badc45",
     "manifests/ref2va.manifest.json": "7250a672f3d302807d9eab1f82a1f66c6ad620cfd669274751c2a48f0fb5fda8",
     "manifests/release.json": "0e8227bb6e10795a44fbea938c06bcf454c573520541d5334108206a019726f3",
@@ -657,7 +874,9 @@
     "tests/test_pika_adapter.py": "558d00c1cd968ddf6f6148907c069cbc5a81bd8fbb5bc238901a2c591ca4412a",
     "tests/test_pika_tensor_runtime.py": "11ff27a047b86908e44cf1a495b8d4b4df80f8c27c1671145ea519ba027861dd",
     "tests/test_pika_bridge.py": "7ed62236fb794d05245a70f139890e89db943947d438630a7d995ef74fd6be69",
-    "tests/test_pika_packing108.py": "0a9d14dac090882d115e46a9ecafb4fa75a022fd2f2fa97bb3d81d107626d37a"
+    "tests/test_pika_packing108.py": "0a9d14dac090882d115e46a9ecafb4fa75a022fd2f2fa97bb3d81d107626d37a",
+    "tests/test_pika_native_adapter.py": "6329c0fddce1ed339154457e9ffdb5e0e3b1131dd3de2b254bbf961d22d1701b",
+    "tests/test_pika_native_lora_binding.py": "59e8f0f8f15d41f1f3a620fa7aa761591aeb19be2d3e3d24cfc5d2aa157dc071"
   },
   "claims": {
     "weights_downloaded": false,

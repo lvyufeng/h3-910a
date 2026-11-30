@@ -16,6 +16,8 @@ No weights, no media, no service wiring, never run on an accelerator.
 | [`hyperflow_torch.py`](hyperflow_torch.py) | Torch façade: lazy import, checkpoint inventory audit, attention policy, base-revision policy, split-clock bridge, `--self-test` / `--audit` / `--plan`. |
 | [`numpy_oracle.py`](numpy_oracle.py) | Complementary vectorized NumPy mirror used to cross-check the executor here and Torch on the host. |
 | [`test_hyperflow_torch.py`](test_hyperflow_torch.py) | 46 tests: 29 run anywhere (numpy), 17 auto-skip until torch is present. |
+| [`run_real_forward.py`](run_real_forward.py) | Real-checkpoint 14B loader + one-forward probe with injected TIK FA, budget/SHA/pins guards, JSON evidence. |
+| [`test_run_real_forward.py`](test_run_real_forward.py) | 19 torch-free tests: estimates, receipt parsing, padded-rank geometry, budget fail-closed, FA signature, alignment guards. |
 
 ```bash
 cd artifacts/deploy/variants/hyperflow
@@ -35,8 +37,8 @@ $P hyperflow_torch.py --plan                     # 708-tensor inventory contract
 $P hyperflow_torch.py --audit inventory.json     # staging gate (--mini for the mini spec)
 ```
 
-Latest local run: **137 tests OK** (43 contract + 48 executor + 46 torch-layer, of which 17 are
-torch-gated skips) plus `--selfcheck` 8/8 and a 708-tensor full-size audit that passes
+Latest local run: **156 tests OK** (43 contract + 48 executor + 46 torch-layer + 15 runner, of
+which 17 are torch-gated skips) plus `--selfcheck` 8/8 and a 708-tensor full-size audit that passes
 (`ok=True`, both heads, 102 factored modules, 16 FP32 islands). NumPy-oracle vs pure-Python
 executor parity: video 2.24e-8, audio 9.45e-9.
 
@@ -279,6 +281,66 @@ python3 -m unittest -v test_hyperflow_torch.py                           # 46 te
 `--self-test` builds the mini spec, runs the pinned 6-step `(t, r)` batch, checks determinism,
 that a missing endpoint is refused, factored==dense with padded ranks, and no-offload residency.
 It reports `torch` version, weights/sampler pins and its own unverified list.
+
+## Real-checkpoint runner (ts-58 probe)
+
+[`run_real_forward.py`](run_real_forward.py) is the strict one-device probe: audit the real
+safetensors headers, stream the six real shards tensor by tensor (meta build, host-side cast,
+one H2D copy per tensor — no device double-copy, no offload), then run **one full transformer
+forward** on a tiny synthetic packed sequence. No pipeline, no HCCL, no TP. Fail-closed exit
+codes: 2 args/env, 3 torch, 4 attention, 5 budget, 6 checkpoint, 7 TP, 8 forward.
+
+```bash
+# lead, on ts-58 (strictly NPU 0)
+export H3_FA215_LIB=... H3_FA215_KERNEL_DIR=... H3_FA215_PKG=...
+python3 run_real_forward.py \
+  --weights-dir /home/h3-variants-437-extra-stage/hyperflow \
+  --pins-file /home/h3-variants-437-extra-stage/verified-pins.json --require-pins \
+  --attention-file /path/to/fa910a_private.py --attention-name flash_attention_910a \
+  --text-rows 64 --video-rows 62 --audio-rows 2 \
+  --device npu:0 --budget-mib 32768 --out /tmp/hyperflow_forward.json
+
+# off-host numbers only (torch-free, reads no weights):
+python3 run_real_forward.py --weights-dir <dir> --dry-run --budget-mib 32768
+```
+
+**Estimates** (verified torch-free here): 708 tensors, **26,162 MiB** weights (692 FP16 body +
+16 FP32 islands preserved), device transient 64 MiB + activation bound 60 MiB at 128 rows →
+**26,798 MiB required**, 5,970 MiB headroom on a 32 GiB budget; smaller budgets exit 5.
+
+**What the run enforces**
+
+* **Headers before allocation** (`audit_headers`): all 708 keys, exact shapes and dtype
+  histogram from `safetensors.get_slice` must match the contract, else exit 6.
+* **Pins, exact receipt format** `{id: [part, filename, bytes, sha]}`: the eight release objects
+  (6 shards + config + index) are matched by filename and verified with **full** SHA256 equality;
+  `--require-pins` makes a missing entry fatal. The FA private source is pinned to the full
+  `f4252782f5e0…` hash when loaded via `--attention-file`.
+* **Padded lowrank**: `LowRankLinear.pad_rank` pads the runtime rank to 64, so the checkpoint's
+  `(rank, in)`/`(out, rank)` tensors are copied into the zeroed `(padded, in)`/`(out, padded)`
+  parameters (`padded_rank_plan`); a shape difference that is not that exact padding is exit 6.
+* **FP32 audit**: every FP32 island (time/endpoint embedders, in/out projections, rope) is
+  checked to be `torch.float32` on device after load (exit 6 otherwise) and listed by name.
+* **NPU discipline**: `torch.npu.set_device(0)`, HF32 explicitly disabled
+  (`torch.npu.conv/matmul.allow_hf32 = False`, reported), no distributed/HCCL import, non-zero
+  NPU index refused.
+* **TIK FA exact contract**: `flash_attention_910a(q, k, v, scale=None, stream=None, n_pad=0)`,
+  B,H,N,D FP16 NPU, `N`/`D` multiples of 16; `scale=None` gives the kernel's own `1/sqrt(D)`
+  scaling. Wrong signature/dtype/device/alignment is exit 4, never a fallback.
+* **Probe geometry matches the preflighted kernels**: 64 text + 62 video + 2 audio = 128 packed
+  rows → refiner (1,56,64,128) and blocks (1,56,128,128), so a warm kernel dir means no cold
+  compile (cold builds measured 57.5 s / 23.1 s).
+* **Measured memory timeline**: device allocated/reserved/peak after materialize, after load,
+  before/after forward; host peak RSS; plus the measured-free gate before allocation
+  (exit 5 if the card reports less than weights + 256 MiB).
+
+Body tensors are BFloat16 in the release and are cast to **FP16** for the kernel (FP32 islands
+kept); that is recorded as an attributable numeric change, not a quality claim. The run says
+nothing about longer sequences, TP or the pipeline.
+
+**Still unverified**: only the torch-free paths ran here (19 tests: estimates, receipt parsing,
+padded-rank geometry, FA signature, strict budget, alignment guards). The real load/forward
+needs ts-58.
 
 ## Staging gate usage
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -80,10 +81,38 @@ class PinnedEvidenceTests(unittest.TestCase):
         self.assertEqual(record["pdd_reference_note"]["vsa_tile_size"], 128)
         self.assertIn("0.8 / 64", str(record["resolved_for_this_lane"]))
 
-    def test_unvendored_vsa_operator_is_declared(self) -> None:
-        self.assertFalse(upstream.VSA_IMPLEMENTATION_VENDORED)
-        self.assertIn("fastvideo_h3", upstream.VSA_IMPLEMENTATION_IMPORT)
-        self.assertTrue(any("tile score" in item for item in upstream.VSA_UNVERIFIED))
+    def test_vsa_operator_source_is_vendored_and_verified(self) -> None:
+        verified = upstream.verify_vendored_upstreams()
+        self.assertEqual(set(verified), {"upstream_vllm_omni",
+                                         "upstream_fastvideo_kernel"})
+        vllm = verified["upstream_vllm_omni"]
+        self.assertEqual(vllm["commit"], upstream.VLLM_OMNI_COMMIT)
+        self.assertEqual(len(vllm["files"]), 8)
+        kernel = verified["upstream_fastvideo_kernel"]
+        self.assertEqual(kernel["version"], upstream.FASTVIDEO_KERNEL_VERSION)
+        self.assertEqual(kernel["sdist_sha256"],
+                         upstream.FASTVIDEO_KERNEL_SDIST_SHA256)
+        self.assertEqual(len(kernel["files"]), 3)
+        self.assertTrue(upstream.VSA_OPERATOR_SOURCE_PROVEN)
+        self.assertTrue(upstream.SCHEDULE_INTERPRETATION_VERIFIED)
+        self.assertTrue(upstream.VSA_KEEP_RULE_PROVEN)
+        maths = " ".join(upstream.VSA_OPERATOR_MATH)
+        for fragment in ("mean pooling", "ceil(rate", "compression gate",
+                         "shifted_sigmas", "require_fastvideo_sparse"):
+            self.assertIn(fragment, maths)
+
+    def test_tampered_vendored_source_is_detected(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(upstream.REPO_ROOT / "artifacts/deploy/variants/fastvideo",
+                            root / "lane")
+            target = root / "lane" / "upstream_vllm_omni" / "vllm_omni/diffusion/" \
+                "models/minimax_h3/attention/fastvideo_h3.py"
+            target.write_bytes(target.read_bytes() + b"\n")
+            with self.assertRaises(ValueError):
+                upstream.verify_vendored_upstreams(root / "lane")
 
 
 class V2MetadataTests(unittest.TestCase):
@@ -208,13 +237,14 @@ class ScheduleTests(unittest.TestCase):
         self.assertNotEqual(raw, shifted)
         self.assertGreater(shifted[0], raw[0])
 
-    def test_duplicate_positions_fold_like_unique_consecutive(self) -> None:
-        folded = v2.time_shift_sigmas((1.0, 1.0, 0.5, 0.0), 3.0)
-        self.assertEqual(len(folded), 3)
-        unfurled = v2.time_shift_sigmas((1.0, 1.0, 0.5, 0.0), 3.0,
-                                        drop_consecutive_duplicates=False)
-        self.assertEqual(len(unfurled), 4)
-        self.assertEqual(unfurled[0], unfurled[1])
+    def test_duplicate_and_pinned_validation(self) -> None:
+        # Source-proven DMD2 validation: finite, first in (0,1], last == 0.0,
+        # strictly decreasing; duplicates are rejected, not folded.
+        with self.assertRaises(v2.ScheduleError):
+            v2.shifted_sigmas((0.9, 0.9, 0.0), 3.0)
+        with self.assertRaises(v2.ScheduleError):
+            v2.shifted_sigmas((0.0, 0.0), 3.0)
+        self.assertEqual(v2.shifted_sigmas((1.0, 0.0), 3.0), (1.0, 0.0))
 
     def test_invalid_positions_are_rejected(self) -> None:
         for bad in ((0.5, 0.6, 0.0), (0.9, 0.5), (1.2, 0.0), (0.9, -0.1)):
@@ -228,11 +258,17 @@ class ScheduleTests(unittest.TestCase):
 
 
 class KeepBlockTests(unittest.TestCase):
-    def test_rounding_variants_for_4032_rows_at_64(self) -> None:
-        # 4032 rows tile to exactly 63 blocks; 20% of 63 is 12.6.
-        self.assertEqual(v2.keep_blocks(63, 0.8, "ceil"), 13)
-        self.assertEqual(v2.keep_blocks(63, 0.8, "floor"), 12)
-        self.assertEqual(v2.keep_blocks(63, 0.8, "round_half_up"), 13)
+    def test_source_proven_ceil_rule(self) -> None:
+        # ceil((1 - 0.8) * 63) = ceil(12.6) = 13; ceil(0.2 * 8) = 2.
+        self.assertEqual(v2.keep_blocks(63, 0.8), 13)
+        self.assertEqual(v2.keep_blocks(8, 0.8), 2)
+        self.assertEqual(v2.keep_blocks(4, 0.8), 1)
+        self.assertEqual(v2.keep_blocks(1, 0.8), 1)
+
+    def test_rate_variant_matches_the_pinned_operator(self) -> None:
+        self.assertEqual(v2.keep_blocks_for_rate(8, 0.2), 2)
+        self.assertEqual(v2.keep_blocks_for_rate(63, 0.9), 57)
+        self.assertEqual(v2.keep_blocks_for_rate(10, 0.0), 1)
 
     def test_keep_is_clamped_to_one_and_all(self) -> None:
         self.assertEqual(v2.keep_blocks(10, 0.99), 1)
@@ -247,16 +283,16 @@ class KeepBlockTests(unittest.TestCase):
                 self.assertLessEqual(keep, blocks)
 
     def test_invalid_keep_inputs_are_rejected(self) -> None:
-        for blocks, sparsity, rounding in (
-                (0, 0.8, "ceil"), (-1, 0.8, "ceil"),
-                (63, 1.0, "ceil"), (63, -0.1, "ceil"), (63, 0.8, "nearest")):
-            with self.subTest(blocks=blocks, sparsity=sparsity, rounding=rounding):
+        for blocks, sparsity in ((0, 0.8), (-1, 0.8), (63, -0.1)):
+            with self.subTest(blocks=blocks, sparsity=sparsity):
                 with self.assertRaises(v2.ContractViolation):
-                    v2.keep_blocks(blocks, sparsity, rounding)
+                    v2.keep_blocks(blocks, sparsity)
+        with self.assertRaises(v2.ContractViolation):
+            v2.keep_blocks_for_rate(8, 1.5)
 
-    def test_rounding_rule_is_declared_unverified(self) -> None:
-        self.assertTrue(v2.VSA_KEEP_ROUNDING_UNVERIFIED)
-        self.assertEqual(v2.VSA_KEEP_ROUNDINGS, ("ceil", "floor", "round_half_up"))
+    def test_keep_rule_is_source_proven(self) -> None:
+        self.assertTrue(v2.VSA_KEEP_RULE_PROVEN)
+        self.assertTrue(upstream.VSA_KEEP_RULE_PROVEN)
 
 
 class ServingContractTests(unittest.TestCase):
@@ -350,33 +386,42 @@ class FailClosedTests(unittest.TestCase):
     def test_vsa_policy_must_match_the_release(self) -> None:
         self.assertEqual(v2.validate_vsa_policy(0.8, 64),
                          {"vsa_sparsity": 0.8, "vsa_tile_size": 64,
-                          "topk_override": None})
+                          "topk_override": None, "keep_rule": "ceil",
+                          "keep_rule_proven": True})
         with self.assertRaises(v2.ContractViolation):
             v2.validate_vsa_policy(0.9, 64)
         with self.assertRaises(v2.ContractViolation):
             v2.validate_vsa_policy(0.8, 128)
 
-    def test_provenance_pin_is_required_and_offline(self) -> None:
+    def test_public_v2_export_uses_the_official_vae_pin(self) -> None:
+        # The pinned adapter: public V2 exports omit provenance.json and fall
+        # back to FASTH3_V2_NATIVE_VAE_REVISION.
         with tempfile.TemporaryDirectory() as tmp:
-            root = fixtures.write_v2_checkpoint(Path(tmp) / "ckpt")
-            provenance = v2.require_v2_provenance(root)
-            self.assertEqual(provenance["base_model"], "MiniMaxAI/MiniMax-H3")
-            self.assertEqual(provenance["base_revision"],
-                             "12253298adb81e36757eabebb81d2ba1c0cc70cc")
-            self.assertFalse(provenance["download_performed"])
-            self.assertEqual(provenance["vae_components_required"],
+            root = fixtures.write_v2_checkpoint(Path(tmp) / "ckpt",
+                                                with_provenance=False)
+            resolved = v2.resolve_v2_native_vaes(root)
+            self.assertEqual(resolved["base_model"], "MiniMaxAI/MiniMax-H3")
+            self.assertEqual(resolved["base_revision"],
+                             upstream.V2_NATIVE_VAE_REVISION)
+            self.assertEqual(resolved["revision_source"],
+                             "v2_adapter_compatibility_pin")
+            self.assertFalse(resolved["download_performed"])
+            self.assertEqual(resolved["vae_components_required"],
                              ["FL2VA/video_vae", "FL2VA/audio_vae"])
 
-    def test_missing_or_wrong_provenance_is_rejected(self) -> None:
+    def test_explicit_provenance_is_honored_and_validated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = fixtures.write_v2_checkpoint(Path(tmp) / "ckpt", with_provenance=False)
-            with self.assertRaises(v2.ContractViolation):
-                v2.require_v2_provenance(root)
+            root = fixtures.write_v2_checkpoint(Path(tmp) / "ckpt",
+                                                with_provenance=True)
+            resolved = v2.resolve_v2_native_vaes(root)
+            self.assertEqual(resolved["base_revision"],
+                             "12253298adb81e36757eabebb81d2ba1c0cc70cc")
+            self.assertEqual(resolved["revision_source"], "provenance.json")
             bad = fixtures.write_v2_checkpoint(
-                Path(tmp) / "ckpt2",
+                Path(tmp) / "ckpt2", with_provenance=True,
                 provenance={"base_model": "hf://Other/Model@abc"})
             with self.assertRaises(v2.ContractViolation):
-                v2.require_v2_provenance(bad)
+                v2.resolve_v2_native_vaes(bad)
 
 
 class LauncherPlanTests(unittest.TestCase):
@@ -424,6 +469,11 @@ class LauncherPlanTests(unittest.TestCase):
         self.assertEqual(plan["schedule"]["video_intervals"], 8)
         self.assertEqual(plan["schedule"]["audio_intervals"], 8)
         self.assertEqual(plan["vsa"]["vsa_sparsity"], 0.8)
+        self.assertEqual(plan["vsa"]["keep_rule"], "ceil")
+        self.assertEqual(plan["upstream_pins"]["vllm_omni_commit"],
+                         upstream.VLLM_OMNI_COMMIT)
+        self.assertTrue(plan["requires_fastvideo_kernel"])
+        self.assertIn("dense SDPA", plan["official_npu_path"])
         self.assertTrue(plan["planned"])
         self.assertFalse(plan["executed"])
         self.assertFalse(plan["weights_read"])
@@ -449,8 +499,10 @@ class LauncherPlanTests(unittest.TestCase):
             self.assertFalse(receipt["weights_read"])
             self.assertFalse(receipt["network_used"])
             self.assertEqual(receipt["metadata_files"],
-                             ["modular_model_index.json", "fastvideo_inference.json",
-                              "provenance.json"])
+                             ["modular_model_index.json",
+                              "fastvideo_inference.json"])
+            self.assertEqual(receipt["native_vaes"]["revision_source"],
+                             "v2_adapter_compatibility_pin")
 
     def test_missing_contract_files_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -468,7 +520,7 @@ class LauncherPlanTests(unittest.TestCase):
             root = fixtures.write_v2_checkpoint(Path(tmp) / "ckpt")
             plan = launcher.plan_from_checkpoint_root(root, capability)
             self.assertEqual(plan["checkpoint_root"], str(root))
-            self.assertEqual(plan["checkpoint_provenance"]["base_model"],
+            self.assertEqual(plan["checkpoint_native_vaes"]["base_model"],
                              "MiniMaxAI/MiniMax-H3")
             self.assertTrue(launcher.verify_plan_has_no_dense_fallback(plan))
 
@@ -504,7 +556,8 @@ class ModuleHygieneTests(unittest.TestCase):
     def test_lane_modules_do_not_import_torch_numpy_or_network(self) -> None:
         lane = HERE.parent.parent
         for name in ("upstream_contract.py", "v2_contract.py", "vsa_tiles.py",
-                     "vsa_reference.py", "v2_launcher.py", "fixtures.py"):
+                     "vsa_reference.py", "vsa_h3_replay.py", "v2_launcher.py",
+                     "fixtures.py"):
             source = (lane / name).read_text(encoding="utf-8")
             with self.subTest(name=name):
                 for forbidden in ("import torch", "import numpy", "import requests",

@@ -28,12 +28,32 @@ FILES: tuple[str, ...] = (
     "upstream_contract.py",
     "v2_contract.py",
     "v2_launcher.py",
+    "vsa_h3_replay.py",
     "vsa_tiles.py",
     "vsa_reference.py",
     "tests/test_v2_lane.py",
     "tests/test_vsa_tiles.py",
     "tests/test_vsa_reference.py",
+    "tests/test_vsa_h3_replay.py",
 )
+
+#: Vendored upstream trees: the PROVENANCE file plus every file it lists.
+UPSTREAM_DIRECTORIES: tuple[str, ...] = (
+    "upstream_vllm_omni",
+    "upstream_fastvideo_kernel",
+)
+
+
+def _upstream_files() -> list[str]:
+    import json
+
+    names: list[str] = []
+    for directory in UPSTREAM_DIRECTORIES:
+        provenance = json.loads(
+            (HERE / directory / "PROVENANCE.json").read_text(encoding="utf-8"))
+        names += [f"{directory}/PROVENANCE.json", f"{directory}/LICENSE"]
+        names.extend(f"{directory}/{record['path']}" for record in provenance["files"])
+    return names + ['upstream_fastvideo_kernel/.gitattributes']
 
 
 def _sha256(path: Path) -> str:
@@ -42,8 +62,9 @@ def _sha256(path: Path) -> str:
 
 def build_manifest() -> dict[str, object]:
     verified = upstream_contract.verify_pinned_sources()
+    vendored = upstream_contract.verify_vendored_upstreams()
     files = {}
-    for name in FILES:
+    for name in list(FILES) + _upstream_files():
         path = HERE / name
         if not path.is_file():
             raise FileNotFoundError(f"lane file missing: {name}")
@@ -63,11 +84,25 @@ def build_manifest() -> dict[str, object]:
             "vsa_sparsity": 0.8,
             "vsa_tile_size": 64,
             "pinned_sources_verified": verified,
+            "vllm_omni_commit": upstream_contract.VLLM_OMNI_COMMIT,
+            "vllm_omni_repo": upstream_contract.VLLM_OMNI_REPO,
+            "fastvideo_kernel_version": upstream_contract.FASTVIDEO_KERNEL_VERSION,
+            "fastvideo_kernel_sdist_sha256":
+                upstream_contract.FASTVIDEO_KERNEL_SDIST_SHA256,
+            "vendored_directories_verified": sorted(vendored),
+            "v2_native_vae_revision": upstream_contract.V2_NATIVE_VAE_REVISION,
         },
+        "verified_operator_math": list(upstream_contract.VSA_OPERATOR_MATH),
         "files": files,
-        "unverified": list(upstream_contract.VSA_UNVERIFIED) + [
-            upstream_contract.SCHEDULE_ALTERNATIVE,
-        ],
+        "unverified": list(upstream_contract.VSA_UNVERIFIED),
+        "replay": {
+            "module": "vsa_h3_replay.py",
+            "source_proven": upstream_contract.VSA_OPERATOR_SOURCE_PROVEN,
+            "schedule_proven": upstream_contract.SCHEDULE_INTERPRETATION_VERIFIED,
+            "keep_rule_proven": upstream_contract.VSA_KEEP_RULE_PROVEN,
+            "topk_tie_break_unspecified": True,
+            "precision": "double-precision replay, not the BF16/FP32-accum kernel",
+        },
         "fail_closed": {
             "910a_trained_vsa_available": upstream_contract.VSA_910A_AVAILABLE,
             "blocker": upstream_contract.VSA_910A_BLOCKER,
@@ -81,10 +116,10 @@ def build_manifest() -> dict[str, object]:
             "no host, NPU, CANN or torch execution was performed",
             "no latency, quality or throughput number is claimed",
             "not wired into the production MiniMax-H3 / FastH3 Omni service",
-            "the upstream fastvideo_inference.json is not vendored; the V2 "
-            "metadata contract is transcribed from the committed upstream parser",
-            "the upstream VSA operator (fastvideo_h3.py) is not vendored, so the "
-            "trained tile score and gate application are not reproduced",
+            "the public fastvideo_inference.json is not vendored; the V2 metadata "
+            "contract is transcribed from the pinned upstream parser",
+            "the replay is double precision; BF16 kernel numerics and provider "
+            "differences are not reproduced",
         ],
     }
 

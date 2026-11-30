@@ -5,10 +5,11 @@ if [[ ${1:-} == --help ]]; then
   printf '%s\n' 'serve_h3_variant.sh: low-level loopback backend, not the public gateway.' \
     'Required: VARIANT_ID MODEL PRIVATE_RUNTIME PRIVATE_PY RUN_ROOT EXPECT_HOST PORT.' \
     'Use only after an exact fleet lease and full checkpoint SHA verification.' \
-    'An explicit --experimental-composed is required; this path is not precision-approved.'
+    'Use --dynamic with TURBO_ADAPTER and OVERLAY_ROOT, or the unapproved --experimental-composed path.'
   exit 0
 fi
-[[ $# == 1 && $1 == --experimental-composed ]] || { echo 'The composed path is not precision-approved; --experimental-composed is for the authorized isolated test only.' >&2; exit 2; }
+[[ $# == 1 ]] && [[ $1 == --dynamic || $1 == --experimental-composed ]] || { echo 'Use --dynamic or explicit --experimental-composed on a leased isolated host only.' >&2; exit 2; }
+mode=$1
 : "${VARIANT_ID:?}" "${MODEL:?}" "${PRIVATE_RUNTIME:?}" "${PRIVATE_PY:?}" "${RUN_ROOT:?}" "${EXPECT_HOST:?}" "${PORT:?}"
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == "$EXPECT_HOST" ]] || exit 2
 case "$EXPECT_HOST" in
@@ -17,34 +18,67 @@ case "$EXPECT_HOST" in
   *) echo 'Only the two approved test hosts are configured by this candidate launcher.' >&2; exit 2 ;;
 esac
 [[ $PORT =~ ^[0-9]{1,5}$ ]] && (( PORT >= 28440 && PORT <= 28549 )) || { echo 'Use dedicated loopback port 28440..28549.' >&2; exit 2; }
-for p in "$MODEL" "$PRIVATE_RUNTIME" "$PRIVATE_PY" "$RUN_ROOT"; do
+for p in "$MODEL" "$PRIVATE_RUNTIME" "$RUN_ROOT"; do
   [[ $p == "$prefix"/h3-variants-* && $(realpath -- "$p") == "$p" ]] || { echo "Not a canonical private path: $p" >&2; exit 2; }
 done
+resolved_py=$(realpath -- "$PRIVATE_PY")
+[[ $PRIVATE_PY == "$prefix"/h3-variants-* && $resolved_py == "$prefix"/h3-variants-* && -x "$resolved_py" ]] || { echo 'Python is not an executable in this private mount.' >&2; exit 2; }
 [[ -x "$PRIVATE_PY" && -r "$PRIVATE_RUNTIME/models-source-applied.json" && -r "$PRIVATE_RUNTIME/variant-overlay.json" && ! -e "$RUN_ROOT" && ! -L "$RUN_ROOT" ]] || exit 2
 case "$VARIANT_ID" in
   minimax-h3-turbo-fl2va-4-v10) steps=4; shift=6; partition=FL2VA; task=fl2va; merges=208 ;;
   minimax-h3-turbo-fl2va-8-v12) steps=8; shift=12; partition=FL2VA; task=fl2va; merges=259 ;;
   *) echo 'No resident Omni path registered for this candidate.' >&2; exit 2 ;;
 esac
-[[ -r "$MODEL/compose_receipt.json" && -r "$MODEL/$partition/model_index.json" && -r "$MODEL/$partition/transformer/model.safetensors.index.json" ]] || exit 2
+adapter_args=()
+if [[ $mode == --dynamic ]]; then
+  : "${TURBO_ADAPTER:?}" "${OVERLAY_ROOT:?}"
+  for p in "$TURBO_ADAPTER" "$OVERLAY_ROOT"; do
+    [[ $p == "$prefix"/h3-variants-* && $(realpath -- "$p") == "$p" ]] || exit 2
+  done
+  [[ -r "$PRIVATE_RUNTIME/variant-dynamic-overlay.json" && -r "$OVERLAY_ROOT/runtime_overlay/overlay.py" && -r "$MODEL/verified-tree.json" && ! -e "$MODEL/compose_receipt.json" && -f "$TURBO_ADAPTER" && ! -L "$TURBO_ADAPTER" ]] || exit 2
+  adapter_args=(--lora-path "$TURBO_ADAPTER" --lora-backend peft)
+else
+  [[ -r "$MODEL/compose_receipt.json" ]] || exit 2
+  unset TURBO_ADAPTER OVERLAY_ROOT
+fi
+[[ -r "$MODEL/$partition/model_index.json" && -r "$MODEL/$partition/transformer/model.safetensors.index.json" ]] || exit 2
 for component in transformer text_encoder video_vae audio_vae tokenizer; do
   [[ -d "$MODEL/$partition/$component" ]] || { echo "Missing $component" >&2; exit 2; }
 done
-"$PRIVATE_PY" -I -B - "$MODEL" "$VARIANT_ID" "$partition" "$steps" "$shift" "$merges" "$PORT" <<'PY'
-import json, socket, sys
+"$PRIVATE_PY" -I -B - "$MODEL" "$VARIANT_ID" "$partition" "$steps" "$shift" "$merges" "$PORT" "$mode" "$EXPECT_HOST" "${TURBO_ADAPTER:-}" "$PRIVATE_RUNTIME" <<'PY'
+import hashlib, json, socket, sys
 from pathlib import Path
-model, alias, part, steps, shift, merges, port = sys.argv[1:]; m = Path(model)
-c = json.loads((m/'compose_receipt.json').read_text())
-a = json.loads((m/part/'model_index.json').read_text())['_minimax_h3']
-s = c['schedule']
-if (c.get('alias') != alias or c.get('applied') is not True or c.get('merged_weights') != int(merges)
-        or c.get('shards_written') != 13 or c.get('fp32_islands_copied') != 13
-        or s.get('num_steps') != int(steps) or s.get('video_shift') != int(shift) or s.get('audio_shift') != 3
-        or a.get('sigma_shift_scales') != {'video': int(shift), 'audio': 3}
-        or a.get('base_schedule') is not None):
-    raise SystemExit('wrong candidate identity, topology, or schedule')
+model, alias, part, steps, shift, merges, port, mode, host, adapter, runtime = sys.argv[1:]
+m = Path(model); a = json.loads((m/part/'model_index.json').read_text())['_minimax_h3']
+if a.get('base_schedule') is not None or a.get('partition') != 'fl2va':
+    raise SystemExit('wrong base partition or unexpected pinned ladder')
+if mode == '--dynamic':
+    f = Path(adapter); n = {4:('minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors','1bdabc2e9fce20b1db563b96bcf6e46adcad4c1964f423676436bf266cc7416c'),8:('minimax_h3_fl2v_turbo_8step_v1.2_768p_bf16.safetensors','4c94278f9207209c193efd489e89c992d225e3fb3986c3658cf992c1e51f7b39')}
+    filename, digest = n[int(steps)]
+    if f.name != filename or a.get('sigma_shift_scales') != {'video':12,'audio':3}:
+        raise SystemExit('wrong base shifts or runtime adapter filename')
+    with f.open('rb') as h:
+        if hashlib.file_digest(h,'sha256').hexdigest() != digest:
+            raise SystemExit('adapter does not match release SHA')
+    t = json.loads((m/'verified-tree.json').read_text())
+    if (t.get('host'),t.get('verified'),t.get('objects'),t.get('bytes'),t.get('pinned_manifest_sha256')) != (host,True,81,144051182625,'27505a455257e52ba4d56757ab849e8480a4f21b1cfeaa1ffae4035ed6859eb9'):
+        raise SystemExit('the exact native FL2VA base did not pass receiver verification')
+    root=Path(runtime)/'omni/vllm_omni'; receipt=json.loads((Path(runtime)/'variant-dynamic-overlay.json').read_text());
+    required={'entrypoints/openai/video/generation/helpers.py','diffusion/models/minimax_h3/pipeline_minimax_h3.py','diffusion/worker/diffusion_worker.py'}
+    if receipt.get('scope')!='isolated_dynamic_turbo_private_only' or set(receipt.get('output',{}))!=required:
+        raise SystemExit('unexpected private dynamic runtime receipt')
+    for name, sha in receipt['output'].items():
+        if hashlib.sha256((root/name).read_bytes()).hexdigest()!=sha:
+            raise SystemExit('isolated dynamic runtime files changed')
+else:
+    c = json.loads((m/'compose_receipt.json').read_text()); s = c['schedule']
+    if (c.get('alias') != alias or c.get('applied') is not True or c.get('merged_weights') != int(merges)
+            or c.get('shards_written') != 13 or c.get('fp32_islands_copied') != 13
+            or s.get('num_steps') != int(steps) or s.get('video_shift') != int(shift) or s.get('audio_shift') != 3
+            or a.get('sigma_shift_scales') != {'video': int(shift), 'audio': 3}):
+        raise SystemExit('wrong experimental composed identity, topology, or schedule')
 with socket.socket() as sock:
-    sock.bind(('127.0.0.1', int(port)))  # fail if in use; never kill anyone
+    sock.bind(('127.0.0.1', int(port)))
 PY
 umask 077
 mkdir -m 700 -- "$RUN_ROOT"
@@ -59,10 +93,13 @@ source /usr/local/Ascend/cann-9.2.0/set_env.sh
 set -u
 py_bin=$(dirname "$PRIVATE_PY")
 export PATH="$py_bin:$PATH"
-export PYTHONPATH="$PRIVATE_RUNTIME/omni:$PRIVATE_RUNTIME/site:$PRIVATE_RUNTIME/compiler:$PRIVATE_RUNTIME/fa${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="${OVERLAY_ROOT:+$OVERLAY_ROOT:}$PRIVATE_RUNTIME/omni:$PRIVATE_RUNTIME/site:$PRIVATE_RUNTIME/compiler:$PRIVATE_RUNTIME/fa${PYTHONPATH:+:$PYTHONPATH}"
+unset H3_VARIANT_ADAPTER
+if [[ $mode == --dynamic ]]; then export H3_VARIANT_ADAPTER="$TURBO_ADAPTER"; fi
 export VLLM_WORKER_MULTIPROC_METHOD=spawn TBE_PARALLEL_COMPILER=2 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS='ignore::SyntaxWarning,ignore::FutureWarning'
 export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1
+export GLOO_SOCKET_IFNAME=lo
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HCCL_CONNECT_TIMEOUT=120 HCCL_EXEC_TIMEOUT=900
 export VLLM_OMNI_910A_FLASH_ATTN=1 VLLM_OMNI_910A_FP16_SEQ=1 VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1
 export VLLM_OMNI_910A_NO_FUSED_ACT=1 VLLM_OMNI_910A_NO_FUSED_NORM=1
@@ -82,10 +119,13 @@ s=pathlib.Path(sys.argv[1]).read_text()
 if not all(k in s for k in ('H3_FA215_LIB','H3_FA215_KERNEL_DIR','H3_FA215_PKG')):
     raise SystemExit('install the private FA path overlay before launch')
 PY
-# One exact model and no offload/HSDP/quant/LoRA flags. Topology is an
-# experiment (TP8, USP1, encoder TP8) until measured on all ranks.
-exec "$PRIVATE_PY" -s -B -m vllm_omni.entrypoints.cli.main serve --omni "$MODEL" \
+# One exact model and no offload/HSDP/quant flags. Topology is an experiment
+# (TP8, USP1, encoder TP8) until measured on all ranks.
+# The generic engine discovers model_index at its argument root. The native
+# MiniMaxH3Pipeline recognizes an FL2VA path and resolves the parent itself.
+exec "$PRIVATE_PY" -s -B -m vllm_omni.entrypoints.cli.main serve "$MODEL/$partition" --omni \
   --host 127.0.0.1 --port "$PORT" --served-model-name "$VARIANT_ID" \
-  --task-type "$task" --num-gpus 8 --tensor-parallel-size 8 --ulysses-degree 1 --ring 1 \
+  --model-class-name MiniMaxH3Pipeline --task-type "$task" --num-gpus 8 --tensor-parallel-size 8 --ulysses-degree 1 --ring 1 \
   --text-encoder-tp-size 8 --diffusion-attention-backend TORCH_SDPA \
-  --vae-use-tiling --vae-use-slicing --dtype half --stage-init-timeout 1800 --init-timeout 1800
+  --vae-use-tiling --vae-use-slicing --dtype half --stage-init-timeout 1800 --init-timeout 1800 \
+  --trust-remote-code "${adapter_args[@]}"  # Only the already verified local release tree is used (offline).
