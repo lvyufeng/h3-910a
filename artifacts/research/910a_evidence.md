@@ -1,6 +1,6 @@
 # MiniMax H3 在 910A 代际 8×32 GiB 平台上的公开证据审计
 
-**检索与访问截止：2026-11-09（Asia/Shanghai）。** 本报告审查两个独立 4 卡实例部署 H3 的公开可检查证据。目标假设由本项目给出：8 张 32 GiB HBM 的 910A 代际设备，分为两个 4 卡 HCCS 组，并按 2D-mesh 组织；CANN 目标为 9.2.0；主精度为 FP16；INT8 仅用于已分别验证的量化权重或算子；不假设 BF16、FP8、NVFP4 或 SLA 在目标平台可用；每个实例优先使用一个 4 卡组，即 `0-3` 和 `4-7`。无后缀 `910B` 在本报告中按 910A 代际处理；出现 `910B3` 时保留原称，且不把两种标识互换。
+**检索与访问截止：2026-11-09（Asia/Shanghai）。硬件归类于 2026-11-30 更正。** 本报告审查两个独立 4 卡实例部署 H3 的公开可检查证据。目标平台是 8 张 32 GiB HBM 的 910A 代际设备，分为两个 4 卡 HCCS 组；每个实例优先使用 `0-3` 或 `4-7`。目标为 CANN 9.2.0、FP16；INT8 仅用于分别验证过的量化权重或算子。不假设 BF16、FP8、NVFP4 或 SLA 可用。目标包括我们的真 910A 和已核为**无编号**的 `910B`；第三方文档里的 `910B` 简称不等于确认无编号。
 
 ## 范围与证据等级
 
@@ -34,7 +34,7 @@
 | S14 | Ascend-H3 仓库 | https://github.com/Huage001/Ascend-H3 | HTTP 200；提交 `c1572731d188174cd22155acd30b0ded403608be` | 910B3/CANN 9.2.0/INT8 的相邻代际回执，非目标证据 |
 | S15 | Ascend-H3 INT8 回执 | https://github.com/Huage001/Ascend-H3/blob/c1572731d188174cd22155acd30b0ded403608be/benchmarks/ascend-int8-e2e.json | HTTP 200 | `40/40` E2E 记录及四卡数值 |
 | S16 | Ascend-H3 SP 回执 | https://github.com/Huage001/Ascend-H3/blob/c1572731d188174cd22155acd30b0ded403608be/benchmarks/ascend-sp-e2e.json | HTTP 200 | SP4 记录与独立来源哈希 |
-| S17 | minimax-h3-ascend | https://github.com/zhenhanchen1-cyber/minimax-h3-ascend | HTTP 200；提交 `14363607c8801458b27ce9f87f1c6d3dc7528247` | 裸 `910B`、2×64 GiB、INT8/ComfyUI 自述，B 级，缺少原始运行回执 |
+| S17 | minimax-h3-ascend | https://github.com/zhenhanchen1-cyber/minimax-h3-ascend | HTTP 200；提交 `14363607c8801458b27ce9f87f1c6d3dc7528247` | `910B`（公开简称；用户确认带编号），2×64 GiB 的 INT8/ComfyUI 自述；非目标平台 |
 | S18 | GitCode 镜像 | https://gitcode.com/nxxwjbl/minimax-h3-ascend-uncensored | HTTP 200 | `minimax-h3-ascend` 的镜像入口与交叉入口 |
 
 `#339` 的 GitHub 与 GitCode 状态需要分开表述：同号 GitHub issue 和 GitHub API 都是 **404**，而同号 GitCode 页面、issue API 和评论 API 都是 **200**。[S1][S2][S3][S5][S6] GitCode API 返回的 `state` 为 `closed`，标签为 `usage`、`resolved`，`milestone` 为空，评论数为 5。本次直接请求 GitCode milestones API 得到空数组 `[]`；公开元数据没有给出 milestone 名称。[S4]
@@ -64,10 +64,10 @@ MiniMax 官方 README 把 H3 描述为通用全模态生成系统。最高 2K、
 | S1–S3 `#339` 失败请求 profiler 行 | A（失败跨度） | `910PremiumA`，8 卡，约 32 GiB（`32741–32768 MiB`） | 1280×720 / 未披露 / 5 秒 | 4 步 / FP16 / USP8、ring1、文本 TP8、VAE tile 与 patch parallel 8 | 未披露 | 失败请求 `decode` 跨度 91.720247 秒 | 失败请求 `forward` 跨度 628.084641 秒（不是成功 E2E） | 两项都不是成功计时 |
 | S7 成都智算中心公告 | B（第一方公告） | 910A 集群（Ascend 910 Premium A）/ 未披露 / 未披露 | 未披露 / 未披露 / 未披露 | 未披露 / 未披露 / 未披露 | 未披露 | 未披露 | 未披露 | 未披露；公告未给运行回执 |
 | S9–S10 云南数派搜索摘要 | C（原文已删除） | 910A / 未披露 / 未披露 | 未披露 / 未披露 / 成片约 5.18 秒 | 未披露 / 未披露 / 未披露 | 未披露 | 未披露 | 未披露；摘要称“平均用时约 133s”，测量范围未定义 | 未披露 |
-| S17 `minimax-h3-ascend` 0.4MP、4 步 | B（第一方自述；无原始 trace） | 裸 `910B`，2 卡，每卡 64 GiB | 864×480 / 124 / 5 秒 | 4 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 17.8 秒 | 未披露 | 冷启 71 秒；热机 20–25 秒 | 未披露 |
-| S17 `minimax-h3-ascend` 0.4MP、8 步 | B（第一方自述；无原始 trace） | 裸 `910B`，2 卡，每卡 64 GiB | 864×480 / 124 / 5 秒 | 8 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 36.4 秒 | 未披露 | 89.7 秒 | 未披露 |
-| S17 `minimax-h3-ascend` 0.6MP | B（第一方自述；无原始 trace） | 裸 `910B`，2 卡，每卡 64 GiB | 1024×576 / 192 / 8 秒 | 4 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 约 40 秒 | 未披露 | 约 60–90 秒 | 未披露 |
-| S17 `minimax-h3-ascend` 1.0MP、长片 | B（第一方自述；无原始 trace） | 裸 `910B`，2 卡，每卡 64 GiB | 1152×864 / 294 / 12 秒 | 8 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 约 71 秒/步，合计约 570 秒 | 未披露 | 约 11 分钟 | 未披露 |
+| S17 `minimax-h3-ascend` 0.4MP、4 步 | B（第一方自述；无原始 trace） | 带编号的 `910B`（具体尾号未核），2×64 GiB；非目标平台 | 864×480 / 124 / 5 秒 | 4 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 17.8 秒 | 未披露 | 冷启 71 秒；热机 20–25 秒 | 未披露 |
+| S17 `minimax-h3-ascend` 0.4MP、8 步 | B（第一方自述；无原始 trace） | 带编号的 `910B`（具体尾号未核），2×64 GiB；非目标平台 | 864×480 / 124 / 5 秒 | 8 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 36.4 秒 | 未披露 | 89.7 秒 | 未披露 |
+| S17 `minimax-h3-ascend` 0.6MP | B（第一方自述；无原始 trace） | 带编号的 `910B`（具体尾号未核），2×64 GiB；非目标平台 | 1024×576 / 192 / 8 秒 | 4 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 约 40 秒 | 未披露 | 约 60–90 秒 | 未披露 |
+| S17 `minimax-h3-ascend` 1.0MP、长片 | B（第一方自述；无原始 trace） | 带编号的 `910B`（具体尾号未核），2×64 GiB；非目标平台 | 1152×864 / 294 / 12 秒 | 8 步 / INT8 ConvRot / 2 卡 ComfyUI，机制未披露 | 约 71 秒/步，合计约 570 秒 | 未披露 | 约 11 分钟 | 未披露 |
 | S14–S15 Ascend-H3，124 帧 Full TP4 | A（可检查回执；非目标平台） | 自述仅 `910B3`，4 卡，HBM 未披露 | 1344×768 / 124 / 未披露 | 实际 8 次 DiT forward / INT8，Q/K/V 以 BF16 进入 attention / TP4 | 未披露 | 未披露 | 64.78 秒 | 未披露；非 910A |
 | S14–S16 Ascend-H3，124 帧 Full SP4 | A（可检查回执；非目标平台） | 自述仅 `910B3`，4 卡，HBM 未披露 | 1344×768 / 124 / 未披露 | 实际 8 次 DiT forward / INT8，Q/K/V 以 BF16 进入 attention / SP4 | 未披露 | 未披露 | 52.20 秒 | 未披露；非 910A |
 | S14–S15 Ascend-H3，124 帧 Veda TP4 | A（可检查回执；非目标平台） | 自述仅 `910B3`，4 卡，HBM 未披露 | 1344×768 / 124 / 未披露 | 实际 8 次 DiT forward / INT8 Veda 90%，Q/K/V 以 BF16 进入 attention / TP4 | 未披露 | 未披露 | 43.38 秒 | 未披露；非 910A |
@@ -139,7 +139,7 @@ Ascend-H3 的 E2E 口径为：从新 prompt 提交开始，到完整 MP4 接收�
 
 因此其 attention 输入仍为 BF16，未支持层仍为 BF16；该路线不能证明目标机器的 BF16 或全链路 INT8 可用。[S14]
 
-**13. `minimax-h3-ascend` 的环境是裸 `910B`、2×64 GiB，不是目标 4×32 GiB。** 仓库固定在提交 `14363607c8801458b27ce9f87f1c6d3dc7528247`，其 README 的环境段原文为：
+**13. `minimax-h3-ascend` 的实测为带编号 `910B`、2×64 GiB，不属于目标代际。** 仓库固定在提交 `14363607c8801458b27ce9f87f1c6d3dc7528247`；其[公开环境快照](https://github.com/zhenhanchen1-cyber/minimax-h3-ascend/blob/14363607c8801458b27ce9f87f1c6d3dc7528247/docs/ENVIRONMENT-910B.txt#L1-L8)采用 `910B` 简称：
 
 > “- 硬件: 2x Ascend 910B (64GB HBM each, 合计 128GB), 229GB RAM, 40 core, 196GB disk”
 >
@@ -149,7 +149,7 @@ Ascend-H3 的 E2E 口径为：从新 prompt 提交开始，到完整 MP4 接收�
 >
 > “- torch: 2.7.1+cpu / torch_npu: 2.7.1.post4”
 
-按本题约定，裸 `910B` 归入 910A 代际；报告不把它改写成 `910B3`、`910C` 或其他型号。2 张 64 GiB 卡合计 128 GiB 仍是 2 卡拓扑，不等于 4×32 GiB，也不是双 4 卡实例。该仓库的 CANN 9.0.0 与驱动 25.5.5 不构成 CANN 9.2.0 目标验证。[S17]
+此前误把文档简称当成完整无后缀型号。用户于 2026-11-30 澄清外仓实测的是**带编号**的 `910B`；公开快照未列出具体尾号，不擅自标成 B1/B2/B3。其性能、量化算子与显存数据只作跨代参考，不作真 910A / 无编号 910B、CANN 9.2.0 或 4×32 GiB 拓扑的验证。[S17]
 
 **14. `minimax-h3-ascend` 使用 INT8 ConvRot 和 ComfyUI，性能自述缺少原始回执。** README 给出 864×480、124 帧、4 步的采样 17.8 秒、冷启 E2E 71 秒、热机 E2E 20–25 秒；864×480、124 帧、8 步的采样 36.4 秒、E2E 89.7 秒；1024×576、192 帧、4 步的采样约 40 秒、E2E 约 60–90 秒；1152×864、294 帧、8 步的采样约 570 秒、E2E 约 11 分钟。[S17] 另有单卡 32 GiB、480p/5 秒、稳态约 27–30 GiB、约 2–5 分钟的自述，以及“8 卡以上可多实例并行增加吞吐”的建议。[S17] 这些内容都没有逐次原始 trace、每卡 HBM 曲线、完整服务器响应或并发日志；4×64 GiB/910C 的描述也超出目标平台。它们只能支持路线线索，不能作为目标验收。
 
@@ -197,11 +197,11 @@ Ascend-H3 的 E2E 口径为：从新 prompt 提交开始，到完整 MP4 接收�
 
 **不能把 `#339` 的 8 卡配置机械除以二。** 其 8 卡实例使用 USP8、文本 TP8、VAE patch parallel 8、distributed layerwise offload 和 tiled VAE；改为每实例 4 卡后，这些并行度、tensor 切分、VAE 分块规则和通信组都要重新配置。公开的 Ascend-H3 SP4/TP4 数字来自 `910B3` INT8，不能补上这个缺口。[S1][S14][S16]
 
-**720p 是尚未通过的目标门槛。** 目标代际的 A 级日志在 1280×720、5 秒、4 步请求上失败；B 级第一方自述虽有较低分辨率成功数据，但平台是裸 `910B` 2×64 GiB、INT8/ComfyUI，口径不同。先证明低分辨率 FP16 单实例，再逐级提高 token、帧数和分辨率，才可讨论 720p 与并发。[S1][S17]
+**720p 是尚未通过的目标门槛。** 目标代际的 A 级日志在 1280×720、5 秒、4 步请求上失败；B 级第一方自述虽有较低分辨率成功数据，但平台是带编号的 `910B` 2×64 GiB、INT8/ComfyUI，非目标代际。先证明低分辨率 FP16 单实例，再逐级提高 token、帧数和分辨率，才可讨论 720p 与并发。[S1][S17]
 
 **双实例验收必须测“总量和互相影响”。** 需要同时记录两份请求的开始/结束、每 rank HBM 峰值、文本编码、DiT 更新、视频 VAE、音频 VAE、mux/写盘、两路时间重叠、HCCL/端口隔离与失败隔离。两次顺序运行的热机时间不能代替并发吞吐。
 
-**CANN 9.2.0 与 FP16 必须由目标机器自行验证。** `#339` 是 CANN 9.1.0 声明并引用 9.0.1 OPP 路径；成都未披露版本；云南未披露精度；Ascend-H3 是非目标 `910B3` 的 CANN 9.2.0 INT8 路径；`minimax-h3-ascend` 是 CANN 9.0.0 的裸 `910B` INT8 自述。现有材料没有目标版本的 FP16 成功回执。
+**CANN 9.2.0 与 FP16 必须由目标机器自行验证。** `#339` 是 CANN 9.1.0 声明并引用 9.0.1 OPP 路径；成都未披露版本；云南未披露精度；Ascend-H3 是非目标 `910B3` 的 CANN 9.2.0 INT8 路径；`minimax-h3-ascend` 是 CANN 9.0.0 的带编号 `910B` INT8 自述。本次公开样本没有目标配置的 FP16 4×32 GiB 成功回执。
 
 **量化路线应逐权重、逐算子准入。** INT8 只在权重和算子经过目标栈上的数值、内存与产物验证后使用。BF16、FP8、NVFP4、SLA、sparse attention 和 VSA/Veda/Spark 不能因第三方仓库出现相关字样就进入目标默认配置；无目标日志时，它们应保持不可用假设。
 
@@ -224,7 +224,7 @@ Ascend-H3 的 E2E 口径为：从新 prompt 提交开始，到完整 MP4 接收�
 - 成都是 B 级官方公告，不是 launch 日志或性能报告；页面日期与“8 月13日24:00前上线”的表述相互矛盾，未提供可用于复现的实验参数。
 - 云南数派只剩 C 级搜索摘要，原文显示已被发布者删除；“133s”没有测量范围，不能用于 E2E、吞吐或 SLA。
 - Ascend-H3 的 `40/40` 与 `30/30` 回执均属明确自述的 **910B3 only** 平台，且是 INT8、BF16 Q/K/V、未支持层 BF16 路线；没有目标 910A、FP16、4×32 GiB 或双实例证据。
-- `minimax-h3-ascend` 是裸 `910B`、2×64 GiB、CANN 9.0.0、驱动 25.5.5 的 INT8/ComfyUI 自述；没有原始逐次 trace、每卡 HBM 曲线、完整服务器返回或并发日志。报告按题目约定把裸 `910B` 归于 910A 代际，但不把它改称为 `910B3`。
+- `minimax-h3-ascend` 是带编号的 `910B`、2×64 GiB、CANN 9.0.0、驱动 25.5.5 的 INT8/ComfyUI 自述；公开资料未核到具体尾号、原始逐次 trace、每卡 HBM 曲线、完整服务器返回或并发日志。不作目标代际证据。
 - 公开材料普遍缺少两路实例同时运行时的逐阶段耗时、每 rank 内存曲线、并发下的失败隔离、连续重复次数和产物校验。报告中的任何“100 秒”“133 秒”“20–25 秒”都不是目标 FP16 双路 SLA。
 
 报告结论限于上述检索范围和访问状态。**NOT FOUND** 指本次审查没有找到，不是对公开互联网或未公开工程记录的绝对否定。
@@ -247,5 +247,5 @@ Ascend-H3 的 E2E 口径为：从新 prompt 提交开始，到完整 MP4 接收�
 - **[S14]** Huage001/Ascend-H3，提交 `c1572731d188174cd22155acd30b0ded403608be`；仓库状态 HTTP 200，自述 `Ascend 910B3 only`，CANN 9.2.0。访问日期：2026-11-09。https://github.com/Huage001/Ascend-H3
 - **[S15]** Ascend-H3 INT8 E2E 回执；状态 HTTP 200。访问日期：2026-11-09。https://github.com/Huage001/Ascend-H3/blob/c1572731d188174cd22155acd30b0ded403608be/benchmarks/ascend-int8-e2e.json
 - **[S16]** Ascend-H3 SP E2E 回执；状态 HTTP 200。访问日期：2026-11-09。https://github.com/Huage001/Ascend-H3/blob/c1572731d188174cd22155acd30b0ded403608be/benchmarks/ascend-sp-e2e.json
-- **[S17]** zhenhanchen1-cyber/minimax-h3-ascend，提交 `14363607c8801458b27ce9f87f1c6d3dc7528247`；状态 HTTP 200，裸 `910B`、2×64 GiB、CANN 9.0.0、驱动 25.5.5、INT8/ComfyUI 自述。访问日期：2026-11-09。https://github.com/zhenhanchen1-cyber/minimax-h3-ascend
+- **[S17]** zhenhanchen1-cyber/minimax-h3-ascend，提交 `14363607c8801458b27ce9f87f1c6d3dc7528247`；状态 HTTP 200，`910B` 公开简称（带编号，尾号未披露）、2×64 GiB、CANN 9.0.0、驱动 25.5.5、INT8/ComfyUI 自述。访问日期：2026-11-09。https://github.com/zhenhanchen1-cyber/minimax-h3-ascend
 - **[S18]** minimax-h3-ascend GitCode 镜像；状态 HTTP 200，作为交叉入口。访问日期：2026-11-09。https://gitcode.com/nxxwjbl/minimax-h3-ascend-uncensored

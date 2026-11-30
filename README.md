@@ -52,4 +52,5 @@ python3 scripts/video_job.py generate --tier fasth3 --base http://127.0.0.1:1809
 
 - [两档启动、网关与 OpenDirector 配置](artifacts/deploy/TWO_TIER_OPENDIRECTOR.md)：需要已有的适配版 vLLM-Omni、CANN/TIK 环境及服务器上的权重，不会下载或搬运模型。
 - [FastH3 移植与源码补丁](artifacts/deploy/fasth3/README.md) · [H3 独立 FL2VA 验证服务](artifacts/deploy/SERVICE.md) · [历史实验](docs/research-history.md)
+- [910A 加速档开发计划](docs/h3-910a-variant-roadmap.md)：Turbo、蒸馏和少卡吞吐候选，尚未上线。
 - [GitHub 路线图 #1](https://github.com/lvyufeng/h3-910a/issues/1) · [Project #10](https://github.com/users/lvyufeng/projects/10) · [精度与资源约定](AGENTS.md)
