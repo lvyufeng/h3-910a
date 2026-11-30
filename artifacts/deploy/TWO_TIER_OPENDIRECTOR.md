@@ -5,11 +5,11 @@ Two servers, one model tier each:
 | Tier | Host | Hardware | Service | Port | OpenDirector connection |
 |---|---|---|---|---|---|
 | **FastH3** (fast draft) | ts-87 (910A) | 8×32 GB 910A, CANN 9.2 | vLLM-Omni, FastH3 FP16, PDD-8 | `18091` | `minimax-h3-fasth3` (adapter `fasth3`) |
-| **MiniMax-H3** (HQ) | ts-217 (910B, "A 机") | 8×32 GB 910B, CANN 9.2 | native vLLM-Omni, native full checkpoint, 49 steps | `9198` | `minimax-h3` (adapter `minimax_h3`) |
+| **MiniMax-H3** (HQ) | ts-217 (910B, "A 机") | 8×32 GB 910B, CANN 9.2 | native vLLM-Omni, non-student checkpoint; validated explicit 49-step FL2VA execution | `9198` | `minimax-h3` (adapter `minimax_h3`) |
 
-Mac (browser-mode OpenDirector) runs two `od_gateway.py` shims that add the
-`GET /v1/omni/capabilities` document OpenDirector probes for; everything else is
-streamed straight through to the backend.
+OpenDirector (desktop or browser mode) uses two `od_gateway.py` shims. They
+provide the `GET /v1/omni/capabilities` declaration and adapt video submission
+fields; video jobs and results are served by the configured backend.
 
 ## A 机 (ts-217): full MiniMax-H3
 
@@ -40,19 +40,26 @@ Config rationale (all measured on this box, 2026-11-29):
 - **`DLO_MODE=rank-local` alone is not enough**: the default AllGather DLO is
   rejected with `Distributed layerwise offload with AllGather is incompatible
   with HSDP`.
-- The server's **default `num_inference_steps` is 4** (turbo default). To get
-  the true 49-step H3 schedule, the request must pass `num_inference_steps=49`
-  explicitly (client does; verified in the log line
-  `Video sampling params: steps=49`).
+- The **four-step default belongs to the distilled checkpoint**, not the
+  current native deployment. The native fallback is **50 DiT evaluations**
+  when the request omits `num_inference_steps` (observed in the desktop T2VA
+  job on 2026-11-30). This OpenDirector adapter does not send a step count.
+  For the project's separate **49-evaluation** reference, pass top-level
+  `num_inference_steps=49` explicitly. Successful sampling, MP4 encoding,
+  and a 49-step smoke test do not certify prompt adherence.
 
-Measured on ts-217 (864×480, 4 s, 107 frames, 24 fps):
+Measured on ts-217 (864×480, 4 s requested, 107 frames, 24 fps):
 
-- first inference after startup (distilled ckpt): **2398.9 s** (one-off graph compile)
-- warm 4-step (distilled ckpt): **71.5 s** total (`stage_gen 70.2 s`) → ~17.6 s/step,
-  matching the historical R126 whole-step 19.372 s
-- **native ckpt, 49 steps: 631.7 s** total (`stage_gen 630.5 s`) → **~12.9 s/step**;
-  output 5,252,376 B MP4, verified end-to-end through the Mac gateway
-  (`http://127.0.0.1:18094/v1`), 2026-11-29 19:56
+- First request on the previous distilled checkpoint: **2398.9 s**; warm
+  four-step request on that checkpoint: **71.5 s**. These are comparisons
+  within the prior deployment only, not timings of the current native model.
+- Native checkpoint, explicit 49-step image-conditioned smoke: **631.7 s**
+  server inference (`stage_gen 630.5 s`). These totals include more than DiT
+  and cannot be used as measured per-step DiT timing or as an R126 comparison.
+- Native checkpoint, desktop T2VA, default 50 steps: **372.6 s** server
+  inference. The prompt reached the backend unchanged and the served MP4
+  matched the imported file byte-for-byte, but the clip did not follow the
+  prompt. **T2VA transport works; semantic quality has not passed acceptance.**
 
 ## B 机 (ts-87): FastH3
 
@@ -71,7 +78,7 @@ PY=/Applications/OpenDirector.app/Contents/Resources/runtime/python/cpython-3.12
 cd ~/Projects/h3-910a
 nohup "$PY" artifacts/deploy/fasth3/od_gateway.py \
   --backend http://100.98.76.27:18091 --listen 127.0.0.1:18092 --model minimax-h3-fasth3 &
-nohup "$PY" artifacts/deploy/fasth3/od_gateway.py \
+nohup "$PY" artifacts/deploy/fasth3/od_gateway.py --mode h3 \
   --backend http://100.122.62.11:9198 --listen 127.0.0.1:18094 --model minimax-h3 &
 ```
 
@@ -95,8 +102,21 @@ The H3 shim must be started with `--mode h3`, otherwise text-to-video is
 declared unsupported even though the service supports it. Text-to-video
 requests to the native service must carry an explicit `aspect_ratio`
 (e.g. `16:9`); without it the service rejects with
-`t2va requires an explicit aspect_ratio`. OpenDirector's `vllm-omni-h3`
-adapter already sends it.
+`t2va requires an explicit aspect_ratio`. The `vllm-omni-h3` adapter can omit
+it when sending `size`; the shim supplies the top-level missing parameter.
+
+### T2VA content checks
+
+`available` and `completed` only attest API and media delivery, not prompt
+adherence. When a desktop result is off-prompt, compare the saved input
+snapshot, backend job prompt, task and actual sampler progress. Compare the
+server-side and imported MP4 hashes before concluding there is a playback or
+result-selection problem. For a controlled follow-up, keep seed, dimensions,
+frame count, scheduler and runtime fixed, change only the subject between
+otherwise identical prompts, and compare token IDs, encoder output and
+first-step DiT output on the server. Inspect the generated frames before
+signing off on content quality. Do not silently rewrite the user's prompt or
+change model/runtime precision to make this check pass.
 
 A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
 
