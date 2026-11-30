@@ -1,5 +1,8 @@
 # FastH3 (PDD-8) service bring-up on ts-87 — real Ascend910A
 
+> Historical bring-up (includes the experimental split layout). See the
+> [current FastH3 README](README.md) for the released single-stage entry point.
+
 Target: MiniMax-H3 FastH3 release (`fasth3-inference-contract-v1`, PDD-8, ref2va)
 running on 8x Ascend910A (32 GB each) as the **fast tier** behind OpenDirector.
 

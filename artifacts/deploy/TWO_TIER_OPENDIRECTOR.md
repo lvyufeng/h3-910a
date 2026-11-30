@@ -1,181 +1,60 @@
-# Two-tier H3 serving + OpenDirector wiring
+# H3 / FastH3 双档部署与 OpenDirector
 
-Two servers, one model tier each:
+[用法与 5/10 秒测速](../../README.md) · [原始性能证据](../../docs/video-benchmarks.md)
 
-| Tier | Host | Hardware | Service | Port | OpenDirector connection |
-|---|---|---|---|---|---|
-| **FastH3** (fast draft) | ts-87 (910A) | 8×32 GB 910A, CANN 9.2 | vLLM-Omni, FastH3 FP16, PDD-8 | `18091` | `minimax-h3-fasth3` (adapter `fasth3`) |
-| **MiniMax-H3** (HQ) | ts-217 (910B, "A 机") | 8×32 GB 910B, CANN 9.2 | native vLLM-Omni, non-student checkpoint; validated explicit 49-step FL2VA execution | `9198` | `minimax-h3` (adapter `minimax_h3`) |
+## 前置条件
 
-OpenDirector (desktop or browser mode) uses two `od_gateway.py` shims. They
-provide the `GET /v1/omni/capabilities` declaration and adapt video submission
-fields; video jobs and results are served by the configured backend.
+两档都需要 Ascend 服务器上的**已有权重**、与其相配的 `vllm-omni`/`torch_npu` 和 CANN 9.2.0，FastH3 另需已验证的 910A TIK FA 包与 launcher。这里只整理本项目的适配和入口，**不是从空机安装整套运行时**。未领取或已有服务使用的卡，不启动第二个实例。启动器不下载权重、不杀其他进程、不替换当前服务。
 
-## A 机 (ts-217): full MiniMax-H3
+## A：MiniMax-H3 原生档
 
-**Checkpoint matters**: only `~/models/MiniMax-H3-native-fp16-audit53` is the
-native (non-distilled) model. `~/models/MiniMax-H3`, `MiniMax-H3-fp16` and
-`MiniMax-H3-4step` carry `_minimax_h3.base_schedule=[1.0,0.7,0.4,0.15,0.0]` and
-pin the 4-step distilled schedule — a 49-step request against them fails with
-`this MiniMax H3 checkpoint pins a distilled sigma schedule; num_inference_steps
-must be 4 or omitted, got 49`.
+用**不含 4 步蒸馏表**的原生 FL2VA checkpoint 根目录；支持 `t2va` 和 `fl2va`，不加载 LoRA。
 
 ```bash
-cd ~/h3-910a
-MODEL=/home/mseco/models/MiniMax-H3-native-fp16-audit53 LORA="" HSDP=1 \
-OFFLOAD_CONFIG='{"mode":"layer","components":["text_encoder"],"layer_options":{"text_encoder":{"weight_transfer":"rank-local"}}}' \
-setsid nohup bash runtime/omni-serve-910a.sh > /tmp/a_start6.log 2>&1 < /dev/null &
-# wait for: "Application startup complete", then :9198 is listening
+# 仅在需要复现现有 A 机配置时，显式选择该配置。
+MODEL=/path/to/MiniMax-H3-native-fp16 \
+PY=/path/to/venv/bin/vllm-omni CANN_HOME=/path/to/cann-9.2.0 \
+  bash runtime/serve_h3_native.sh --existing-a-profile
 ```
 
-Config rationale (all measured on this box, 2026-11-29):
+[原生启动器](../../runtime/serve_h3_native.sh)复刻现有 A 机的 **8 卡 HSDP/USP8、encoder TP8、仅文本编码器按层 offload** 配置。它不是无 offload 的 R124/R126 完整数值验收栈；无法接受现有 offload 时不要启动该模式。不要启用 DiT offload、旧蒸馏表或 LoRA 来替代原生档。若没显式传步数，现用原生后端默认 50；[命令行客户端](../../scripts/video_job.py)默认传 49。
 
-- **`HSDP=1`** shards the DiT across 8 ranks (~24 GB/card resident).
-- **Only the text encoder is layerwise-offloaded** (`components: ["text_encoder"]`,
-  `weight_transfer: rank-local`). Do **not** put `dit` in the DLO config:
-  with `LORA=""` the transformer offload hooks segfault
-  (`at::native::direct_copy_kernel` in `LayerWiseOffloadBackend.restore_tensor_storage`).
-  With the 4-step LoRA loaded the same path starts cleanly, so the crash is
-  specific to the full-model (no-adapter) + transformer-DLO combination.
-- **`DLO_MODE=rank-local` alone is not enough**: the default AllGather DLO is
-  rejected with `Distributed layerwise offload with AllGather is incompatible
-  with HSDP`.
-- The **four-step default belongs to the distilled checkpoint**, not the
-  current native deployment. The native fallback is **50 DiT evaluations**
-  when the request omits `num_inference_steps` (observed in the desktop T2VA
-  job on 2026-11-30). This OpenDirector adapter does not send a step count.
-  For the project's separate **49-evaluation** reference, pass top-level
-  `num_inference_steps=49` explicitly. Successful sampling, MP4 encoding,
-  and a 49-step smoke test do not certify prompt adherence.
+[独立 49 步 FL2VA 验证服务](SERVICE.md)是另一条配置，不能拿它的 768 级时延当成线上 T2VA 数据。线上 FP16 文本编码修复仍是隔离候选：有[编码器实测](H3_T2VA_CONDITIONING_20261130.md)、[DiT 首块验证](H3_T2VA_DIT_PREFIX_20261130.md)，没有据此更改线上精度。
 
-Measured on ts-217 (864×480, 4 s requested, 107 frames, 24 fps):
-
-- First request on the previous distilled checkpoint: **2398.9 s**; warm
-  four-step request on that checkpoint: **71.5 s**. These are comparisons
-  within the prior deployment only, not timings of the current native model.
-- Native checkpoint, explicit 49-step image-conditioned smoke: **631.7 s**
-  server inference (`stage_gen 630.5 s`). These totals include more than DiT
-  and cannot be used as measured per-step DiT timing or as an R126 comparison.
-- Native checkpoint, desktop T2VA, default 50 steps: **372.6 s** server
-  inference. The prompt reached the backend unchanged and the served MP4
-  matched the imported file byte-for-byte, but the clip did not follow the
-  prompt. **T2VA transport works; semantic quality has not passed acceptance.**
-
-## B 机 (ts-87): FastH3
+## B：FastH3 PDD-8
 
 ```bash
-# on ts-87
-nohup /data/h3fast/tools/serve_fasth3_single.sh > /data/h3fast/serve.log 2>&1 &
-# :18091, tailnet 100.98.76.27
+FASTH3_ROOT=/path/to/provisioned-fasth3 \
+MODEL=/path/to/FastH3-Omni-FP16 \
+  bash runtime/serve_fasth3.sh
 ```
 
-Measured warm: 256p ref2va 43.5 s; 480p (832×480) ref2va 206.2 s, denoise 10.23 s/step.
+[FastH3 启动器](../../runtime/serve_fasth3.sh)默认单阶段、DiT TP8、encoder TP8、dense TIK FA、VAE tiling/slicing；无 CPU offload，不启用实验参考缓存或 4+4 分阶段配置。`PY`、`CANN_ENV` 和 TIK 包目录 `H3_FA215_PKG` 可覆盖，见[移植说明](fasth3/README.md)。此配方是 `ref2va`，使用 8 步，先给参考图；不能切成原生 H3 的纯文生模式。
 
-## Mac gateways + OpenDirector
+## 接到 OpenDirector
+
+两台后端默认只监听各自回环地址（A 9198 / B 18091）。如网关不在该主机上，将相应 `HOST` 设置为**已授权私网地址**，不要对公网开放无鉴权的推理端口。网关位置选在自己控制且 OpenDirector 可访问的设备上；如禁止经过客户端中转，就放在服务器上，在 OpenDirector 填它的地址，而不是把本地网关作服务器间中转。权重、缓存和原始测量产物不经过客户端。
 
 ```bash
-PY=/Applications/OpenDirector.app/Contents/Resources/runtime/python/cpython-3.12.16-macos-aarch64-none/bin/python3
-cd ~/Projects/h3-910a
-nohup "$PY" artifacts/deploy/fasth3/od_gateway.py \
-  --backend http://100.98.76.27:18091 --listen 127.0.0.1:18092 --model minimax-h3-fasth3 &
-nohup "$PY" artifacts/deploy/fasth3/od_gateway.py --mode h3 \
-  --backend http://100.122.62.11:9198 --listen 127.0.0.1:18094 --model minimax-h3 &
+# 用独立环境，不改系统或现有 NPU 运行时；已有依赖时可略过这三行。
+python3 -m venv .venv-gateway
+. .venv-gateway/bin/activate
+python -m pip install fastapi httpx uvicorn
+
+# 两个网关命令分开运行。
+python3 artifacts/deploy/fasth3/od_gateway.py --mode h3 \
+  --backend http://A_PRIVATE_IP:9198 --listen 127.0.0.1:18094
+python3 artifacts/deploy/fasth3/od_gateway.py --mode fasth3 \
+  --backend http://B_PRIVATE_IP:18091 --listen 127.0.0.1:18092
 ```
 
-OpenDirector model connections (stored in the OpenDirector profile):
+**同机示例**如下；使用远端网关时替换回环地址，并让网关只绑定相应受控私网地址。`--backend` 不加 `/v1`，OpenDirector 的 Base URL 要加 `/v1`。
 
-| modelId | adapter | url | config id |
-|---|---|---|---|
-| `minimax-h3-fasth3` | `fasth3` | `http://127.0.0.1:18092/v1` | `bd337b8e-c44b-4f5a-bee4-51ab8a9ffa3f` |
-| `minimax-h3` | `minimax_h3` | `http://127.0.0.1:18094/v1` | `419962df-a93d-49e5-92da-e7f840013e30` |
+| 模型 ID | Adapter | Base URL |
+| --- | --- | --- |
+| `minimax-h3` | `minimax_h3` | `http://127.0.0.1:18094/v1` |
+| `minimax-h3-fasth3` | `fasth3` | `http://127.0.0.1:18092/v1` |
 
-Availability (`POST /api/model-configs/availability`, header
-`X-OpenDirector-Request: 1`):
+选择「自部署服务 / vLLM-Omni」，私网且后端无 API key 时选择无鉴权。用 `GET /v1/models` 检查后端真正就绪，`GET /v1/omni/capabilities` 仅说明支持的操作。H3 的原生请求要有 `aspect_ratio`；网关会给带 `size` 的 T2VA 表单补齐缺少的字段，无损透传提示词和素材。FastH3 不声明纯文生视频。
 
-- FastH3 shim (`--mode fasth3`, default): `image_to_video` available;
-  `text_to_video`/`video_to_video` unsupported (ref2va service).
-- native-H3 shim (**`--mode h3`**): `image_to_video` **and** `text_to_video`
-  available; `video_to_video` unsupported (the native checkpoint advertises
-  tasks `t2va`/`fl2va` only).
-
-The H3 shim must be started with `--mode h3`, otherwise text-to-video is
-declared unsupported even though the service supports it. Text-to-video
-requests to the native service must carry an explicit `aspect_ratio`
-(e.g. `16:9`); without it the service rejects with
-`t2va requires an explicit aspect_ratio`. The `vllm-omni-h3` adapter can omit
-it when sending `size`; the shim supplies the top-level missing parameter.
-
-### T2VA content checks
-
-`available` and `completed` only attest API and media delivery, not prompt
-adherence. When a desktop result is off-prompt, compare the saved input
-snapshot, backend job prompt, task and actual sampler progress. Compare the
-server-side and imported MP4 hashes before concluding there is a playback or
-result-selection problem. For a controlled follow-up, keep seed, dimensions,
-frame count, scheduler and runtime fixed, change only the subject between
-otherwise identical prompts, and compare token IDs, encoder output and
-first-step DiT output on the server. Inspect the generated frames before
-signing off on content quality. Do not silently rewrite the user's prompt or
-change model/runtime precision to make this check pass.
-
-The 2026-11-30 read-only audit found that the live `:9198` server does **not**
-run the [R124/R126 alignment launcher](serve_h3.sh). All eight worker exec
-environments omit `VLLM_OMNI_910A_TE_DTYPE`. In the deployed encoder, its own
-constructor therefore initializes Qwen in BF16 regardless of the server's
-`--dtype half`; the HSDP loader moves the encoder without a dtype conversion.
-The encoder also returns `hidden.to(torch.bfloat16)` unconditionally, so
-setting the constructor flag alone would still round the FP16 activations
-through BF16 before the pipeline broadcasts FP16 embeddings. The accepted
-[R124 encoder](../diagnostics/round124/NPU_encoder_FP16_executed124.py#L1483-L1492)
-returns the input-embedding dtype instead. This is a verified deployment
-mismatch, **not yet a causal explanation** for the wrong subject.
-
-On ts-217, an equal-length subject substitution produced five tokens in both
-cases, differing at just one position. The two original vocabulary rows were
-finite and distinct. A CPU-only replay of the deployed packing and key mask
-for 864×480 / 107 frames kept all five text keys; it excluded only the 55
-padding rows (13,321 valid keys out of 13,376).
-
-During the approved 2026-11-30 window, the isolated
-[FP16 encoder candidate](h3_encoder_fp16_candidate.py) matched R124 byte for
-byte. The [live TP8 probe](probe_h3_t2va_conditioning.py) measured a 1.187–1.188%
-relative L2 difference for the one-token subject substitution, versus
-0.00436–0.00482% for repeated inputs. Each call's eight encoder outputs and
-FP16 broadcasts were bit-identical across ranks. Cold first call was 101.0 s;
-subsequent calls took 0.255–0.295 s rank-max, including sync and broadcast, at
-7.03 GiB peak allocated. This tested the standalone encoder, not production
-end-to-end latency. Reapplying only the old BF16 return cast offline changed
-about 80% of FP16 words in these live T2VA activations (~0.279% relative L2).
-That does not reproduce the original BF16 encoder or identify the cause of the
-wrong final subject on its own.
-
-The first [DiT prefix diagnostic](h3_t2va_dit_prefix_probe.py) timed out at
-480 s before reporting any boundary. A traced follow-up completed on all eight
-ranks: changing only the subject produced ~39.3% relative L2 at the token
-refiner and ~0.106% on 102 sampled video rows after block 0 (same-subject
-repeat ~0.023% there). Pre-block video rows and noise were bit-identical.
-This demonstrates video rows respond to text in the matched R124 prefix;
-there is still no full 49-step T2VA content regression. The repair remains a
-candidate, not a production release. See the [first maintenance record](H3_T2VA_CONDITIONING_20261130.md)
-and the [traced prefix result](H3_T2VA_DIT_PREFIX_20261130.md) for timing,
-uncertainty, and recovery. Do not change precision, sampler, or TP layout to
-bypass the [TP2 residency limit](../diagnostics/round125/README.md#L41-L54).
-
-A 机 tailnet address: `100.122.62.11`; B 机: `100.98.76.27`.
-
-## Operational gotchas
-
-- **Stale workers**: a crashed vLLM-Omni run leaves `vLLM-OmniDiff` /
-  `vLLM-Omni::Diff` processes holding 12–14 GB per NPU and breaking the next
-  run (OOM at first step). Clean with
-  `pkill -9 -f '[v]LLM-Omni'; pkill -9 -f '[v]llm-omni';
-   pkill -9 -f '[m]ultiprocessing.spawn'; pkill -9 -f '[m]ultiprocessing.forkserver'`
-  (the bracket avoids killing the invoking shell) and confirm with
-  `npu-smi info`.
-- **Do not use the ComfyUI stack on ts-217 for this**: that env currently fails
-  GE single-op builds for basic ops (`NanToNum`/`Slice`/`AsStrided`,
-  `BuildSingleOpModel failed 500002`), independent of CANN 9.0/9.2 and
-  torch_npu post2/post7.
-- ts-217 ↔ Mac tailnet throughput is low (a few tens of KB/s at times); an
-  8.6 MB MP4 can take several minutes to download. Generation itself is local
-  to the server.
+状态查询临时断开，可以在「生成历史 → 继续查询原任务」取回成片。发布版网关只对只读状态查询的连接错误做有限重试，不重发 POST，不吞掉服务端明确失败的任务。请求已在后台运行时不要点「重新生成」；另见[已有故障与恢复](https://github.com/lvyufeng/h3-910a/issues/20#issuecomment-7271827171)。

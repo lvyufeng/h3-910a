@@ -1,0 +1,945 @@
+--- a/vllm_omni/diffusion/attention/backends/fa910a.py
++++ b/vllm_omni/diffusion/attention/backends/fa910a.py
+@@ -107,4 +107,10 @@
+     if not isinstance(n, int) or n <= 0 or n % 16:
+         raise FlashAttn910AError("sequence length must be a positive multiple of 16")
++    forced = os.environ.get("H3_FA_FORCE_PAD", "")
++    if forced:
++        quantum = int(forced)
++        padded = ((n + quantum - 1) // quantum) * quantum
++        if padded != n and (padded - n) * 20 <= n:
++            return padded
+     if not enabled or d != 128 or pick_tile(n, 128) * pick_tile(n, 304) >= 128 * 128:
+         return n
+@@ -188,6 +194,10 @@
+
+
+-def _build(b, h, n, d, br_cap=128, bc_cap=304, key_seq_limit=None):
++def _build(b, h, n, d, br_cap=None, bc_cap=None, key_seq_limit=None):
+     """Build/reuse by shape, tiles AND physical core budget. Return (.o, symbol, blockDim)."""
++    if br_cap is None:
++        br_cap = int(os.environ.get("H3_FA_BR_CAP", "128"))
++    if bc_cap is None:
++        bc_cap = int(os.environ.get("H3_FA_BC_CAP", "304"))
+     if key_seq_limit is not None:
+         key_seq_limit = operator.index(key_seq_limit)
+--- a/vllm_omni/diffusion/models/minimax_h3/denoise_loop.py
++++ b/vllm_omni/diffusion/models/minimax_h3/denoise_loop.py
+@@ -352,4 +352,5 @@
+     on_step: Callable[[int, torch.Tensor, torch.Tensor], None] | None = None,
+     step_profiler: Callable[[int], AbstractContextManager] | None = None,
++    pdd_plan: Any | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     """Run the full denoise loop; returns final (video_rows, audio_rows).
+@@ -359,4 +360,10 @@
+     pin those rows across every step. The model's raw positive velocity is the
+     update signal; MiniMax H3 only supports cfg-distilled checkpoints.
++
++    ``pdd_plan`` selects the FastH3 PDD contract: the sigma schedules are
++    replaced by the plan's per-modality node sigmas, each step's forward emits
++    the block-fused rectified-flow direction of a widened final projection, and
++    the state advances by ``x += (sigma_next - sigma_curr) * v`` (one Euler step
++    over the block's shifted sigma interval).
+     """
+     if len(sigmas_video) != len(sigmas_audio):
+@@ -364,4 +371,10 @@
+     if len(sigmas_video) < 2:
+         raise ValueError("sigma schedules need at least 2 entries")
++    if pdd_plan is not None:
++        # PDD replaces the runtime schedule with the plan's node sigmas on each
++        # modality's own (shifted) clock and prepares the fused final heads.
++        model.prepare_pdd(pdd_plan)
++        sigmas_video = [float(value) for value in pdd_plan.node_sigmas["video"]]
++        sigmas_audio = [float(value) for value in pdd_plan.node_sigmas["audio"]]
+     # Keep CUDA/CPU on the reference path: its accuracy CI compares the
+     # generated video against the official artifact. The table reuse is an
+@@ -432,4 +445,6 @@
+                 audio_target_timesteps=audio_target_timesteps,
+             )
++            if pdd_plan is not None:
++                fk["pdd_step"] = step
+             import os as _os_d
+             import sys as _sys_d
+@@ -447,17 +462,24 @@
+             mv_audio_t = v_audio[audio_update].float()
+
+-            if video_edit is None:
+-                x0_video = minimax_h3_rf_v_to_x0(
+-                    video_rows[update],
+-                    mv_video_t,
+-                    torch.tensor(t_v, dtype=torch.float32, device=device),
++            if pdd_plan is not None:
++                # The fused head already is the block-integrated direction;
++                # one Euler step over the block's shifted sigma interval.
++                new_target = video_rows[update] + (s_v_next - s_v) * mv_video_t
++            else:
++                if video_edit is None:
++                    x0_video = minimax_h3_rf_v_to_x0(
++                        video_rows[update],
++                        mv_video_t,
++                        torch.tensor(t_v, dtype=torch.float32, device=device),
++                    )
++                else:
++                    x0_video = video_edit.x0(
++                        model_video_rows[update],
++                        mv_video_t,
++                        t_v,
++                    )
++                new_target = minimax_h3_euler_eta0_step(
++                    video_rows[update], x0_video, sigma_curr=s_v, sigma_next=s_v_next
+                 )
+-            else:
+-                x0_video = video_edit.x0(
+-                    model_video_rows[update],
+-                    mv_video_t,
+-                    t_v,
+-                )
+-            new_target = minimax_h3_euler_eta0_step(video_rows[update], x0_video, sigma_curr=s_v, sigma_next=s_v_next)
+             video_rows = video_rows.clone()
+             video_rows[update] = new_target
+@@ -465,19 +487,22 @@
+                 video_rows[~update] = cond_anchor  # per-step imgvid cond reset
+
+-            if audio_edit is None:
+-                x0_audio = minimax_h3_rf_v_to_x0(
+-                    audio_rows[audio_update],
+-                    mv_audio_t,
+-                    torch.tensor(t_a, dtype=torch.float32, device=device),
++            if pdd_plan is not None:
++                new_audio = audio_rows[audio_update] + (s_a_next - s_a) * mv_audio_t
++            else:
++                if audio_edit is None:
++                    x0_audio = minimax_h3_rf_v_to_x0(
++                        audio_rows[audio_update],
++                        mv_audio_t,
++                        torch.tensor(t_a, dtype=torch.float32, device=device),
++                    )
++                else:
++                    x0_audio = audio_edit.x0(
++                        model_audio_rows[audio_update],
++                        mv_audio_t,
++                        t_a,
++                    )
++                new_audio = minimax_h3_euler_eta0_step(
++                    audio_rows[audio_update], x0_audio, sigma_curr=s_a, sigma_next=s_a_next
+                 )
+-            else:
+-                x0_audio = audio_edit.x0(
+-                    model_audio_rows[audio_update],
+-                    mv_audio_t,
+-                    t_a,
+-                )
+-            new_audio = minimax_h3_euler_eta0_step(
+-                audio_rows[audio_update], x0_audio, sigma_curr=s_a, sigma_next=s_a_next
+-            )
+             audio_rows = audio_rows.clone()
+             audio_rows[audio_update] = new_audio if positive.locked_audio_rows is None else positive.locked_audio_rows
+--- a/vllm_omni/diffusion/models/minimax_h3/encoder.py
++++ b/vllm_omni/diffusion/models/minimax_h3/encoder.py
+@@ -38,4 +38,7 @@
+ import torch
+ import torch.nn as nn
++import os
++import time
++
+ import torch.nn.functional as F
+ from vllm.logger import init_logger
+@@ -450,16 +453,43 @@
+     value: torch.Tensor,
+ ) -> torch.Tensor:
+-    """Run causal SDPA with the reference expanded-K/V GQA behavior."""
++    """Run causal attention with the reference expanded-K/V GQA behavior.
++
++    Ascend910A: the 2048-short-edge reference canvas puts ~16k tokens through
++    this causal attention in every one of the retained decoder layers, so a
++    monolithic SDPA either materialises a 16k x 16k score matrix or falls back
++    to a slow path. Stream the query axis in blocks instead and mask only the
++    diagonal block: every earlier block is fully visible, so the result is the
++    exact causal attention with a bounded score tile.
++    """
+     num_key_value_groups = query.shape[1] // key.shape[1]
+     if num_key_value_groups != 1:
+         key = key.repeat_interleave(num_key_value_groups, dim=1)
+         value = value.repeat_interleave(num_key_value_groups, dim=1)
+-    return F.scaled_dot_product_attention(
+-        query,
+-        key,
+-        value,
+-        dropout_p=0.0,
+-        is_causal=True,
+-    )
++    if query.device.type not in ("npu", "privateuseone") or query.shape[-2] <= 1024:
++        return F.scaled_dot_product_attention(query, key, value, dropout_p=0.0, is_causal=True)
++    scale = query.shape[-1] ** -0.5
++    query_len = query.shape[-2]
++    block = 512
++    compute_dtype = query.dtype
++    outputs = []
++    for start in range(0, query_len, block):
++        stop = min(start + block, query_len)
++        q_blk = query[:, :, start:stop]
++        # Keys 0..stop-1 are the causal prefix; mask the diagonal block only.
++        k_blk = key[:, :, :stop]
++        v_blk = value[:, :, :stop]
++        scores = torch.matmul(q_blk, k_blk.transpose(-2, -1)) * scale
++        rows = stop - start
++        cols = stop
++        causal = torch.ones(rows, cols, dtype=torch.bool, device=query.device).tril(
++            diagonal=start
++        )
++        scores = scores.masked_fill(~causal, float("-inf"))
++        try:
++            probabilities = torch.softmax(scores, dim=-1).to(compute_dtype)
++        except RuntimeError:  # NPU build without an FP16 softmax kernel
++            probabilities = torch.softmax(scores.float(), dim=-1).to(compute_dtype)
++        outputs.append(torch.matmul(probabilities, v_blk))
++    return torch.cat(outputs, dim=-2) if len(outputs) > 1 else outputs[0]
+
+
+@@ -535,10 +565,22 @@
+
+     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+-        target_dtype = self.proj.weight.dtype
++        # 910A: the checkpoint loader can leave this Conv3d with an FP32 weight and
++        # a half-precision bias, which aborts the ACL call ("Input type (float) and
++        # bias type (c10::Half) should be the same"). This is a single small kernel
++        # (1152 x 3 x 2 x 16 x 16), so run it in FP32 and hand the module precision
++        # back to the tower: same math as the reference, no model-wide dtype change.
++        weight = self.proj.weight
++        bias = self.proj.bias
++        out_dtype = bias.dtype if bias is not None else weight.dtype
+         hidden_states = hidden_states.view(
+             -1, self.in_channels, self.temporal_patch_size, self.patch_size, self.patch_size
+-        )
+-        hidden_states = self.proj(hidden_states.to(dtype=target_dtype)).view(-1, self.embed_dim)
+-        return hidden_states
++        ).float()
++        hidden_states = F.conv3d(
++            hidden_states,
++            weight.float(),
++            bias.float() if bias is not None else None,
++            stride=self.proj.stride,
++        ).to(out_dtype)
++        return hidden_states.view(-1, self.embed_dim)
+
+
+@@ -669,9 +711,39 @@
+     # BF16/FP16 storage and result dtype, with FP32 arithmetic (no FP16 cast).
+     if q.device.type in ("npu", "privateuseone"):
+-        compute_dtype = torch.float32 if q.dtype in (torch.bfloat16, torch.float16) else q.dtype
+-        qf, kf, vf = (tensor.to(compute_dtype).contiguous() for tensor in (q, k, v))
+-        scores = torch.matmul(qf, kf.transpose(-2, -1)) * (q.shape[-1] ** -0.5)
+-        probabilities = torch.softmax(scores, dim=-1)
+-        return torch.matmul(probabilities, vf).to(q.dtype)
++        # 910A has no BF16 hardware path and 32 GB per card. Official Ref2VA
++        # references are resized to a 2048-short-edge canvas, i.e. ~16k vision
++        # tokens, so both the quadratic score matrix and FP32 arithmetic have to
++        # go. Prefer the TIK flash-attention kernel (non-causal dense): it needs
++        # head_dim % 16 == 0, so the 72-wide vision head is zero-padded to 80.
++        # Padding contributes nothing to the scores and its V columns produce
++        # zero outputs, so slicing back to 72 is exact.
++        if (os.environ.get("VLLM_OMNI_910A_FLASH_ATTN", "0") not in ("", "0", "false", "False")
++                and q.dtype == torch.float16 and q.shape[-1] % 16 != 0 and q.shape[-1] + 8 <= 128):
++            try:
++                from vllm_omni.diffusion.attention.backends import fa910a as _fa
++                pad = 16 - (q.shape[-1] % 16)
++                q_pad = F.pad(q, (0, pad))
++                k_pad = F.pad(k, (0, pad))
++                v_pad = F.pad(v, (0, pad))
++                out = _fa.flash_attention_910a(q_pad, k_pad, v_pad)
++                return out[..., : q.shape[-1]].to(q.dtype)
++            except Exception as exc:  # pragma: no cover - kernel fallback
++                logger.warning("910A vision flash-attention fallback: %s", exc)
++        if q.dtype not in (torch.bfloat16, torch.float16):
++            kf, vf = k.contiguous(), v.contiguous()
++            scale = q.shape[-1] ** -0.5
++            scores = torch.matmul(q, kf.transpose(-2, -1)) * scale
++            return torch.matmul(torch.softmax(scores, dim=-1), vf)
++        kf, vf = (tensor.contiguous() for tensor in (k, v))
++        scale = q.shape[-1] ** -0.5
++        query_len = q.shape[-2]
++        block = 1024
++        outputs = []
++        for start in range(0, query_len, block):
++            qf = q[:, :, start : start + block].contiguous()
++            scores = torch.matmul(qf, kf.transpose(-2, -1)) * scale
++            probabilities = torch.softmax(scores, dim=-1).to(q.dtype)
++            outputs.append(torch.matmul(probabilities, vf))
++        return torch.cat(outputs, dim=-2) if len(outputs) > 1 else outputs[0]
+     return F.scaled_dot_product_attention(q.contiguous(), k.contiguous(), v.contiguous(), dropout_p=0.0, is_causal=False)
+
+@@ -706,4 +778,10 @@
+
+         lengths = cu_seqlens[1:] - cu_seqlens[:-1]
++        if not getattr(self, "_logged_shape", False):
++            self._logged_shape = True
++            logger.info(
++                "MiniMax H3 vision attention: seq_len=%d heads=%d head_dim=%d segments=%s",
++                int(seq_length), int(self.num_heads), int(self.head_dim), lengths.tolist()[:4],
++            )
+         splits = [torch.split(tensor, lengths.tolist(), dim=2) for tensor in (query_states, key_states, value_states)]
+         attn_outputs = [_vision_sdpa_bf16_compatible(q, k, v) for q, k, v in zip(*splits)]
+@@ -1450,8 +1528,17 @@
+
+         if pixel_values is not None:
++            logger.info(
++                "MiniMax H3 vision inputs: pixel_values=%s grid_thw=%s",
++                tuple(pixel_values.shape),
++                image_grid_thw.tolist() if image_grid_thw is not None else None,
++            )
++            _vision_start = time.perf_counter()
+             image_embeds, deepstack_image_embeds = self.vision(
+                 pixel_values.to(device, torch.bfloat16),
+                 image_grid_thw.to(device, torch.long),
+             )
++            logger.info("MiniMax H3 vision tower: %.1fs for grid %s", time.perf_counter() - _vision_start, image_grid_thw.tolist() if image_grid_thw is not None else None)
++            if pixel_values is not None and pixel_values.device.type in ("npu", "privateuseone"):
++                torch.npu.empty_cache()
+             image_embeds = image_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
+             image_mask, _ = self._get_placeholder_mask(ids, inputs_embeds=inputs_embeds, image_features=image_embeds)
+--- a/vllm_omni/diffusion/models/minimax_h3/fasth3_checkpoint.py
++++ b/vllm_omni/diffusion/models/minimax_h3/fasth3_checkpoint.py
+@@ -1,5 +1,18 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+-"""Sampling contract for FastVideo FastH3 full checkpoints."""
++"""Sampling contract for FastVideo FastH3 full checkpoints.
++
++Two releases share this module:
++
++* the V2 8-step DMD ladder (``dmd_denoising_steps``, video shift 10, T2AV);
++* the PDD-8 dense export (``fasth3-inference-contract-v1`` with
++  ``pdd_steps``/``pdd_step_indices``, ref2va conditioning, video/audio shifts
++  12/3), whose widened final projection is sampled by the PDD runtime in
++  :mod:`.pdd`.
++
++Both are full checkpoints: the released weights already contain the whole
++student, including its learned compression gates, so ``FastH3WeightFusion``
++(LoRA-style deltas) never applies to them.
++"""
+
+ from __future__ import annotations
+@@ -8,5 +21,5 @@
+ import math
+ from collections.abc import Mapping
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any
+@@ -25,8 +38,27 @@
+ FASTH3_V2_BASE_SCHEDULE = DMD2SigmaSchedule.from_positions((0.999, 0.874, 0.749, 0.624, 0.5, 0.375, 0.25, 0.125, 0.0))
+
++# PDD dense export contract (FastVideo/FastH3-Omni-FP8).
++FASTH3_PDD_SCHEMA = "fasth3-inference-contract-v1"
++FASTH3_PDD_MODEL_TYPE = "ref2va"
++FASTH3_PDD_CONDITIONING = "fixed_ordered_references_target_only_flow"
++# Runtime node sigmas of the PDD-8 plan (8 steps over the [0.999, 0] fine grid
++# with the video shift); the pipeline's default step count is 8 either way and
++# the PDD path replaces the schedule with the plan's own node sigmas.
++FASTH3_PDD_BASE_SCHEDULE = (
++    1.0,
++    0.9872470588235294,
++    0.972,
++    0.9514285714285714,
++    0.9221538461538461,
++    0.8771707317073171,
++    0.7992,
++    0.6309469509269506,
++    0.0,
++)
++
+
+ @dataclass(frozen=True)
+ class FastH3CheckpointSpec:
+-    """The full V2 release has its own schedule and trained attention policy.
++    """The released checkpoint's own schedule and trained attention policy.
+
+     This is independent of ``FastH3WeightFusion``: the released weights already
+@@ -35,8 +67,21 @@
+
+     vsa_sparsity: float = 0.8
++    vsa_tile_size: int = 64
++    # PDD dense export only; zero selects the legacy V2 behaviour.
++    pdd_steps: int = 0
++    pdd_step_indices: tuple[int, ...] = ()
++    pdd_video_shift: float = 12.0
++    pdd_audio_shift: float = 3.0
++    pdd_block_sigmas: tuple[float, ...] = field(default_factory=tuple)
++
++    @property
++    def is_pdd(self) -> bool:
++        return self.pdd_steps > 0
+
+     @classmethod
+     def from_metadata(cls, metadata: Mapping[str, object]) -> FastH3CheckpointSpec:
+         """Validate the release's own fastvideo_inference.json."""
++        if metadata.get("pdd_steps") is not None or metadata.get("schema") == FASTH3_PDD_SCHEMA:
++            return cls._from_pdd_metadata(metadata)
+         required = {
+             "model_id": FASTH3_V2_MODEL_ID,
+@@ -57,6 +102,55 @@
+         return cls()
+
++    @classmethod
++    def _from_pdd_metadata(cls, metadata: Mapping[str, object]) -> FastH3CheckpointSpec:
++        """Validate the PDD-8 dense export contract."""
++        schema = metadata.get("schema") or metadata.get("schema_version")
++        if schema != FASTH3_PDD_SCHEMA:
++            raise ValueError(f"unsupported FastH3 PDD contract schema: {schema!r}")
++        required = {
++            "pdd_steps": 32,
++            "num_inference_steps": 8,
++            "transformer_forwards": 8,
++            "grid_max_t": 0.999,
++            "video_scheduler_shift": 12.0,
++            "audio_scheduler_shift": 3.0,
++            "guidance_scale": 1.0,
++            "model_type": FASTH3_PDD_MODEL_TYPE,
++            "conditioning": FASTH3_PDD_CONDITIONING,
++        }
++        for key, expected in required.items():
++            if metadata.get(key) != expected:
++                raise ValueError(f"unsupported FastH3 PDD contract: {key}={metadata.get(key)!r}, expected {expected!r}")
++        indices = metadata.get("pdd_step_indices")
++        expected_indices = list(range(0, 33, 4))
++        if list(indices or []) != expected_indices:
++            raise ValueError(
++                f"FastH3 PDD requires pdd_step_indices={expected_indices}, got {indices!r}"
++            )
++        return cls(
++            vsa_sparsity=float(metadata.get("vsa_sparsity", 0.9)),
++            vsa_tile_size=int(metadata.get("vsa_tile_size", 128)),
++            pdd_steps=32,
++            pdd_step_indices=tuple(expected_indices),
++            pdd_video_shift=12.0,
++            pdd_audio_shift=3.0,
++            pdd_block_sigmas=FASTH3_PDD_BASE_SCHEDULE,
++        )
++
+     def release_metadata(self) -> dict[str, Any]:
+         """Express the sampling policy in the existing H3 pipeline schema."""
++        if self.is_pdd:
++            return {
++                    "partition": partition,
++                    "tasks": ["ref2va"] if partition == "ref2va" else ["t2va", "fl2va"],
++                    "sigma_shift_scales": {"video": self.pdd_video_shift, "audio": self.pdd_audio_shift},
++                    "base_schedule": list(self.pdd_block_sigmas),
++                }
++            return {
++                "partition": "ref2va",
++                "tasks": ["ref2va"],
++                "sigma_shift_scales": {"video": self.pdd_video_shift, "audio": self.pdd_audio_shift},
++                "base_schedule": list(self.pdd_block_sigmas),
++            }
+         return {
+             "partition": "fl2va",
+@@ -69,7 +163,15 @@
+         """Reuse the frozen base VAEs with Omni's native tiled/parallel runtime.
+
+-        Only VAE components are fetched; the student and text encoder come
+-        directly from the FastVideo release. The release pins the base revision.
++        PDD releases mirror the frozen base VAEs next to the student, so the
++        local root is used directly when present; the V2 release instead pins
++        the base revision and only fetches the two VAE components.
+         """
++        if self.is_pdd:
++            if (model_root / "video_vae").is_dir() and (model_root / "audio_vae").is_dir():
++                return model_root
++            raise ValueError(
++                f"FastH3 PDD model root {model_root} must provide video_vae/ and audio_vae/ "
++                "(frozen MiniMax-H3 base VAEs)"
++            )
+         provenance = json.loads((model_root / "provenance.json").read_text(encoding="utf-8"))
+         base = provenance.get("base_model", "")
+@@ -91,4 +193,10 @@
+
+     def check_serving_contract(self, *, partition: str, od_config: OmniDiffusionConfig) -> None:
++        if self.is_pdd:
++            if partition != "ref2va":
++                raise ValueError("FastH3 PDD requires --task-type ref2va (ordered-reference conditioning)")
++            if getattr(od_config, "lora_path", None):
++                raise ValueError("FastH3 PDD is a full checkpoint; additional LoRA adapters are unsupported")
++            return
+         if partition != "fl2va":
+             raise ValueError("FastH3 V2 requires --task-type fl2va (T2VA requests only)")
+@@ -107,25 +215,47 @@
+
+     def check_request(self, sampling: OmniDiffusionSamplingParams, *, step_execution: bool = False) -> None:
++        steps_expected = self.num_inference_steps
+         if step_execution:
+-            # StepScheduler admits requests before the pipeline hook runs and
+-            # derives its lifetime from these fields.  The pinned schedule must
+-            # therefore be explicit and cannot be overridden by custom arrays.
+-            if sampling.num_inference_steps != FASTH3_V2_BASE_SCHEDULE.num_inference_steps:
+-                raise OmniClientError("FastH3 V2 step execution requires num_inference_steps=8")
++            if sampling.num_inference_steps != steps_expected:
++                raise OmniClientError(
++                    f"FastH3 requires num_inference_steps={steps_expected} for step execution"
++                )
+             if sampling.timesteps is not None or sampling.sigmas is not None:
+-                raise OmniClientError("FastH3 V2 step execution does not support custom timesteps or sigmas")
++                raise OmniClientError("FastH3 does not support custom timesteps or sigmas")
+         if sampling.lora_request is not None:
+-            raise OmniClientError("FastH3 V2 does not support per-request LoRA adapters")
++            raise OmniClientError("FastH3 does not support per-request LoRA adapters")
+         steps = sampling.num_inference_steps
+-        if steps is not None and steps != FASTH3_V2_BASE_SCHEDULE.num_inference_steps:
+-            raise OmniClientError("FastH3 V2 requires num_inference_steps=8 (nine sigma points), or omitted")
++        if steps is not None and steps != steps_expected:
++            raise OmniClientError(
++                f"FastH3 requires num_inference_steps={steps_expected}, got {steps}"
++            )
+         extra = sampling.extra_args or {}
+-        for key, expected in (("flow_shift", 10.0), ("audio_flow_shift", 3.0)):
++        for key, expected in (("flow_shift", self.video_shift), ("audio_flow_shift", self.audio_shift)):
+             try:
+                 value = float(extra.get(key, expected))
+             except (TypeError, ValueError) as exc:
+-                raise OmniClientError(f"FastH3 V2 requires {key}={expected:g}") from exc
++                raise OmniClientError(f"FastH3 requires {key}={expected:g}") from exc
+             if not math.isclose(value, expected):
+-                raise OmniClientError(f"FastH3 V2 requires {key}={expected:g}, got {value:g}")
++                raise OmniClientError(f"FastH3 requires {key}={expected:g}, got {value:g}")
+         if sampling.guidance_scale is not None and sampling.guidance_scale != 1.0:
+-            raise OmniClientError("FastH3 V2 requires guidance_scale=1")
++            raise OmniClientError("FastH3 requires guidance_scale=1")
++
++    @property
++    def num_inference_steps(self) -> int:
++        return 8
++
++    @property
++    def video_shift(self) -> float:
++        return self.pdd_video_shift if self.is_pdd else 10.0
++
++    @property
++    def audio_shift(self) -> float:
++        return self.pdd_audio_shift if self.is_pdd else 3.0
++
++
++__all__ = [
++    "FASTH3_PDD_SCHEMA",
++    "FASTH3_V2_BASE_SCHEDULE",
++    "FASTH3_V2_MODEL_ID",
++    "FastH3CheckpointSpec",
++]
+--- a/vllm_omni/diffusion/models/minimax_h3/minimax_h3_transformer.py
++++ b/vllm_omni/diffusion/models/minimax_h3/minimax_h3_transformer.py
+@@ -16,4 +16,5 @@
+
+ import torch
++import torch.nn.functional as F
+ import torch.nn as nn
+ from cache_dit import ForwardPattern
+@@ -119,4 +120,8 @@
+     qk_norm_eps: float = 1e-5
+     final_norm_eps: float = 1e-5
++    # FastH3/PDD: number of heads in the widened final projection (0 = the
++    # original single-head MiniMax-H3 projection).  A positive value makes the
++    # final layer emit the fused prediction of one fine-grid block per call.
++    pdd_steps: int = 0
+
+     @classmethod
+@@ -215,4 +220,5 @@
+         "video_token_layout",
+         "rope_table",
++        "pdd_step",
+     }
+ )
+@@ -1006,4 +1012,88 @@
+
+
++class MiniMaxH3PDDHead(nn.Module):
++    """Replicated final projection widened to ``pdd_steps`` PDD heads.
++
++    Head ``j`` predicts the rectified-flow direction ``q_j = eps - x0`` frozen on
++    fine-grid interval ``j``.  The runtime sampler evaluates the transformer once
++    per *block* of ``pdd_steps / num_steps`` consecutive heads and needs only the
++    integration-weighted mean of those heads, so :meth:`prepare` precomputes the
++    fused ``[num_steps * head_rows]`` weights and :meth:`forward` applies one.
++
++    The projection is replicated (not tensor-parallel): the fused output is only
++    ``head_rows`` wide, so all-gathering it would cost more than recomputing it,
++    and the native downstream code already expects the full (gathered) width.
++    """
++
++    def __init__(
++        self,
++        arch: MiniMaxH3DiTArchConfig,
++        head_rows: int,
++        *,
++        modality: str,
++        prefix: str,
++    ) -> None:
++        super().__init__()
++        self.num_heads = int(arch.pdd_steps)
++        self.head_rows = int(head_rows)
++        self.modality = modality
++        self.prefix = prefix
++        self.weight = nn.Parameter(
++            torch.empty(self.num_heads * self.head_rows, arch.hidden_size, dtype=_FP32_DTYPE),
++            requires_grad=False,
++        )
++        self.bias = nn.Parameter(
++            torch.empty(self.num_heads * self.head_rows, dtype=_FP32_DTYPE),
++            requires_grad=False,
++        )
++        self._fused_weight: torch.Tensor | None = None
++        self._fused_bias: torch.Tensor | None = None
++        self._num_steps: int | None = None
++
++    def prepare(self, plan) -> None:
++        """Precompute the fused weight/bias of every runtime step."""
++        from .pdd import fused_block_heads
++
++        fused_weight = fused_block_heads(
++            self.weight.detach(),
++            num_heads=self.num_heads,
++            head_rows=self.head_rows,
++            plan=plan,
++            modality=self.modality,
++        )
++        fused_bias = fused_block_heads(
++            self.bias.detach().unsqueeze(-1),
++            num_heads=self.num_heads,
++            head_rows=self.head_rows,
++            plan=plan,
++            modality=self.modality,
++        ).squeeze(-1)
++        self._fused_weight = fused_weight.to(device=self.weight.device, dtype=_FP32_DTYPE)
++        self._fused_bias = fused_bias.to(device=self.bias.device, dtype=_FP32_DTYPE)
++        self._num_steps = int(plan.num_steps)
++
++    def forward(self, x: torch.Tensor, step: int | None = None) -> torch.Tensor:
++        if self._fused_weight is None:
++            raise RuntimeError(
++                f"PDD head {self.prefix} has no fused weights yet; "
++                "call MiniMaxH3DiTModel.prepare_pdd(plan) first"
++            )
++        if step is None:
++            if self._num_steps != 1:
++                raise ValueError(f"PDD head {self.prefix} requires a step index")
++            step = 0
++        if not 0 <= int(step) < int(self._num_steps):
++            raise ValueError(f"pdd step {step} out of range [0, {self._num_steps})")
++        # Under module-level CPU offload the fused tables are prepared while the
++        # DiT still sits on the host, so bring them along with the activation.
++        if self._fused_weight.device != x.device:
++            self._fused_weight = self._fused_weight.to(x.device)
++            self._fused_bias = self._fused_bias.to(x.device)
++        start = int(step) * self.head_rows
++        weight = self._fused_weight[start:start + self.head_rows]
++        bias = self._fused_bias[start:start + self.head_rows]
++        return F.linear(x, weight, bias)
++
++
+ class MiniMaxH3FinalLayer(nn.Module):
+     def __init__(
+@@ -1027,22 +1117,30 @@
+             adaln_cache=adaln_cache,
+         )
+-        self.video_out = ColumnParallelLinear(
+-            arch.hidden_size,
+-            video_patch_dim,
+-            bias=True,
+-            gather_output=True,
+-            params_dtype=_FP32_DTYPE,
+-            quant_config=None,
+-            prefix=f"{prefix}.video_out",
+-        )
+-        self.audio_out = ColumnParallelLinear(
+-            arch.hidden_size,
+-            arch.audio_latents_dim,
+-            bias=True,
+-            gather_output=True,
+-            params_dtype=_FP32_DTYPE,
+-            quant_config=None,
+-            prefix=f"{prefix}.audio_out",
+-        )
++        if arch.pdd_steps:
++            self.video_out = MiniMaxH3PDDHead(
++                arch, video_patch_dim, modality="video", prefix=f"{prefix}.video_out"
++            )
++            self.audio_out = MiniMaxH3PDDHead(
++                arch, arch.audio_latents_dim, modality="audio", prefix=f"{prefix}.audio_out"
++            )
++        else:
++            self.video_out = ColumnParallelLinear(
++                arch.hidden_size,
++                video_patch_dim,
++                bias=True,
++                gather_output=True,
++                params_dtype=_FP32_DTYPE,
++                quant_config=None,
++                prefix=f"{prefix}.video_out",
++            )
++            self.audio_out = ColumnParallelLinear(
++                arch.hidden_size,
++                arch.audio_latents_dim,
++                bias=True,
++                gather_output=True,
++                params_dtype=_FP32_DTYPE,
++                quant_config=None,
++                prefix=f"{prefix}.audio_out",
++            )
+
+     def forward(
+@@ -1052,4 +1150,5 @@
+         t_emb: torch.Tensor,
+         inverse_indices: torch.Tensor,
++        pdd_step: int | None = None,
+     ) -> tuple[torch.Tensor, torch.Tensor]:
+         """x: [T, H] -> (video_logits [T, 96] fp32, audio_logits [T, 32] fp32).
+@@ -1063,4 +1162,6 @@
+         # Preserve full precision through both final output projections.
+         h = h.to(_FP32_DTYPE)
++        if isinstance(self.video_out, MiniMaxH3PDDHead):
++            return self.video_out(h, pdd_step), self.audio_out(h, pdd_step)
+         video, _ = self.video_out(h)
+         audio, _ = self.audio_out(h)
+@@ -1367,4 +1468,22 @@
+             self.adaln_cache.clear()
+         return super()._apply(fn, recurse=recurse)
++
++    def prepare_pdd(self, plan) -> None:
++        """Prepare the FastH3 PDD sampler on this model.
++
++        *plan* is a :class:`PDDSamplingPlan`.  Precomputes the fused per-step
++        final-projection weights; the denoise loop then calls
++        ``forward(pdd_step=step)`` once per runtime step.
++        """
++        if not self.arch.pdd_steps:
++            raise ValueError("prepare_pdd requires a checkpoint with pdd_steps > 0")
++        self._pdd_plan = plan
++        for module in self.modules():
++            if isinstance(module, MiniMaxH3PDDHead):
++                module.prepare(plan)
++
++    @property
++    def pdd_plan(self):
++        return getattr(self, "_pdd_plan", None)
+
+     def post_load_weights(self) -> None:
+@@ -1597,4 +1716,5 @@
+             )
+
++        pdd_step = kwargs.get("pdd_step")
+         x = _required_kwarg(kwargs, "x")
+         audio_x = _required_kwarg(kwargs, "audio_x")
+@@ -1735,4 +1855,5 @@
+                 t_emb=t_emb,
+                 inverse_indices=inverse_indices,
++                pdd_step=pdd_step,
+             )
+         else:
+@@ -1746,4 +1867,5 @@
+                 t_emb=t_emb,
+                 inverse_indices=local_inverse_indices,
++                pdd_step=pdd_step,
+             )
+             compact_logits = torch.cat((video_logits, audio_logits), dim=-1)
+--- a/vllm_omni/diffusion/models/minimax_h3/pipeline_minimax_h3.py
++++ b/vllm_omni/diffusion/models/minimax_h3/pipeline_minimax_h3.py
+@@ -112,4 +112,5 @@
+ from .encoder import MiniMaxH3Qwen3VLEncoder
+ from .fasth3 import FastH3WeightFusion, resolve_fasth3_fusion
++from .pdd import PDDModalitySchedule, build_pdd_sampling_plan
+ from .fasth3_checkpoint import FastH3CheckpointSpec
+ from .latent_mask import (
+@@ -1861,14 +1862,43 @@
+             )
+
+-        video_sigmas = minimax_h3_time_shift_sigmas(
+-            num_steps=num_steps,
+-            shift_scale=video_shift,
+-            base_schedule=base_schedule,
+-        )
+-        audio_sigmas = minimax_h3_time_shift_sigmas(
+-            num_steps=num_steps,
+-            shift_scale=audio_shift,
+-            base_schedule=base_schedule,
+-        )
++        pdd_plan = None
++        pdd_steps = int(getattr(getattr(self.transformer, "arch", None), "pdd_steps", 0) or 0)
++        if pdd_steps > 0:
++            if base_schedule is not None:
++                # The released FastH3 contract carries its own PDD fine grid and
++                # video/audio shifts; the parent FL2VA model_index.json still ships
++                # the legacy 5-point base schedule. PDD replaces the sigma schedule
++                # wholesale, so the legacy table is inert rather than conflicting.
++                logger.info(
++                    "FastH3 PDD sampling ignores the legacy base_schedule override (%s)",
++                    list(base_schedule),
++                )
++            if bool(getattr(self.od_config, "step_execution", False)):
++                raise NotImplementedError(
++                    "FastH3 PDD sampling currently requires request-mode execution "
++                    "(step_execution=False): the fused block advance is not a scheduler step"
++                )
++            pdd_plan = build_pdd_sampling_plan(
++                pdd_steps=pdd_steps,
++                num_steps=num_steps,
++                schedules={
++                    "video": PDDModalitySchedule(video_shift),
++                    "audio": PDDModalitySchedule(audio_shift),
++                },
++                device=self.device,
++            )
++            video_sigmas = [float(value) for value in pdd_plan.node_sigmas["video"]]
++            audio_sigmas = [float(value) for value in pdd_plan.node_sigmas["audio"]]
++        else:
++            video_sigmas = minimax_h3_time_shift_sigmas(
++                num_steps=num_steps,
++                shift_scale=video_shift,
++                base_schedule=base_schedule,
++            )
++            audio_sigmas = minimax_h3_time_shift_sigmas(
++                num_steps=num_steps,
++                shift_scale=audio_shift,
++                base_schedule=base_schedule,
++            )
+         return {
+             "branch": branch,
+@@ -1885,4 +1915,5 @@
+             "sigmas_video": video_sigmas,
+             "sigmas_audio": audio_sigmas,
++            "pdd_plan": pdd_plan,
+             "video_edit": video_edit,
+             "audio_edit": audio_edit,
+@@ -1988,4 +2019,5 @@
+             audio_edit_restore_mask_rows=audio_edit_restore_mask_rows,
+         )
++        self._release_stage_cache()
+         branch = inputs["branch"]
+         transformer = self._transformer_for_task(task)
+@@ -2006,7 +2038,9 @@
+                     video_edit=inputs["video_edit"],
+                     audio_edit=inputs["audio_edit"],
++                    pdd_plan=inputs.get("pdd_plan"),
+                     on_step=lambda step, video, audio: progress.update(),
+                 )
+
++        self._release_stage_cache()
+         return self._unpack_denoised_rows(
+             branch,
+@@ -2030,4 +2064,5 @@
+         video_codec_options: dict[str, str] | None = None,
+     ) -> bytes:
++        self._release_stage_cache()
+         """Decode and encode one output on the worker without full-video materialization.
+
+@@ -2046,5 +2081,7 @@
+
+         with self._component_on_device(self.audio_vae):
+-            audio = self.audio_vae.decode_latent(audio_latent)
++            audio = self._decode_with_oom_retry(
++                lambda: self.audio_vae.decode_latent(audio_latent)
++            )
+         audio_np = audio.detach().float().cpu().numpy()
+         if audio_np.ndim == 3 and audio_np.shape[0] == 1:
+@@ -2060,14 +2097,20 @@
+                 enabled=True,
+             ):
+-                videos = decode_chunks_to_mp4(
+-                    self.video_vae,
+-                    video_latent,
+-                    fps=MINIMAX_H3_FPS,
+-                    audio_waveforms=[audio_np],
+-                    audio_sample_rate=MINIMAX_H3_AUDIO_SAMPLE_RATE,
+-                    batch_frames=batch_frames,
+-                    max_pending=max_pending,
+-                    video_codec_options=video_codec_options,
+-                    crop=(height, width),
++                # Decode is the tightest stage on a 32 GB 910A card; the
++                # allocator can hold ~1 GiB of cached blocks that fragmentation
++                # prevents from serving a small workspace request. Give the
++                # device those blocks back and retry before failing the job.
++                videos = self._decode_with_oom_retry(
++                    lambda: decode_chunks_to_mp4(
++                        self.video_vae,
++                        video_latent,
++                        fps=MINIMAX_H3_FPS,
++                        audio_waveforms=[audio_np],
++                        audio_sample_rate=MINIMAX_H3_AUDIO_SAMPLE_RATE,
++                        batch_frames=batch_frames,
++                        max_pending=max_pending,
++                        video_codec_options=video_codec_options,
++                        crop=(height, width),
++                    )
+                 )
+         if not videos:
+@@ -2076,4 +2119,19 @@
+             raise ValueError("MiniMax H3 chunked MP4 encoding currently expects one output per decoder")
+         return videos[0]
++
++    def _decode_with_oom_retry(self, call, attempts: int = 3):
++        """Run one decode stage, handing cached allocator blocks back on OOM."""
++        for attempt in range(attempts):
++            try:
++                return call()
++            except torch.OutOfMemoryError:
++                if attempt == attempts - 1:
++                    raise
++                logger.warning(
++                    "910A VAE decode ran out of NPU memory; releasing cached blocks and retrying (%d/%d)",
++                    attempt + 1,
++                    attempts - 1,
++                )
++                torch.npu.empty_cache()
+
+     def _release_stage_cache(self) -> None:
+@@ -2684,5 +2742,23 @@
+             if _pf:
+                 print("[H3PERFP] denoise=%.2fs" % (_t2 - _t1), file=_sys_p.stderr, flush=True)
+-            if context["preencode_mp4"]:
++            # 910A: VAE decode is the memory peak and the encoder conditioning
++            # (16k-token text embeddings, reference latents) is dead weight from
++            # here on. Drop those references before the decoder reserves its
++            # workspace.
++            if _os_p.environ.get("H3_FREE_COND_BEFORE_DECODE", "0") not in ("", "0", "false", "False"):
++                for _drop_key in (
++                    "text_embeddings",
++                    "text_tags",
++                    "visual_condition",
++                    "audio_condition",
++                    "locked_audio_rows",
++                    "keyframe_frame_indices",
++                    "continuation_text_conditioning",
++                ):
++                    context[_drop_key] = None
++                for _dk in ("text_embeddings", "text_tags", "visual_condition", "audio_condition"):
++                    denoise_kwargs[_dk] = None
++                self._release_stage_cache()
++            if context["preencode_mp4"] or os.environ.get("H3_FORCE_STREAM_DECODE", "0") not in ("", "0", "false", "False"):
+                 videos.append(
+                     self.decode_to_mp4(
+--- a/vllm_omni/diffusion/models/minimax_h3/vae.py
++++ b/vllm_omni/diffusion/models/minimax_h3/vae.py
+@@ -359,8 +359,26 @@
+         decoder = getattr(self.remote.model, "decoder", None)
+         if decoder is not None:
+-            install_h3_vae_optimizations(
++            installed = install_h3_vae_optimizations(
+                 decoder,
+                 device=device,
+             )
++            if not installed and device.type in ("npu", "privateuseone"):
++                # The reference loader contract materializes these decoder
++                # Linear weights in FP16 on every tile ("reference decode casts
++                # those same tensors through CUDA autocast"), but the operator
++                # table has no NPU entry, so the cast never happened and 9 GiB of
++                # FP32 weights stayed resident. Casting them up front changes no
++                # arithmetic (autocast would cast each tile anyway) and frees
++                # ~4.5 GiB for the VAE decode peak on a 32 GB 910A card.
++                from .ops.vae import _decoder_block_linears
++
++                decoder_linears = _decoder_block_linears(decoder)
++                if decoder_linears:
++                    for linear in decoder_linears:
++                        linear.to(dtype=torch.float16)
++                    logger.info(
++                        "MiniMax-H3 VAE decoder block linears materialized in FP16 (%d tensors)",
++                        len(decoder_linears),
++                    )
+         install_temporal_stream_patches(self.remote.model)
+         self.model = self.remote.model

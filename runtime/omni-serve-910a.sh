@@ -13,7 +13,8 @@
 # bf16 against 170.57 TFLOPS in fp16 for the same GEMM, a 168x gap. DTYPE=half is
 # therefore required, not cosmetic -- bf16 turns a 10s clip into an hour-long run.
 #
-# Environment knobs (defaults target 10s video / 5 min):
+# Legacy runtime launcher. For original H3: runtime/serve_h3_native.sh.
+#   HOST           bind address         (legacy default 0.0.0.0)
 #   MODEL          model dir            (default /home/mseco/models/MiniMax-H3)
 #   PORT           http port            (default 9198)
 #   NUM_GPUS       cards                (default 8)
@@ -93,7 +94,7 @@ export ASCEND_RT_VISIBLE_DEVICES="${ASCEND_RT_VISIBLE_DEVICES:-$(seq -s, 0 $((NU
 args=(
   serve "$MODEL"
   --omni
-  --host 0.0.0.0
+  --host "${HOST:-0.0.0.0}"
   --port "$PORT"
   --trust-remote-code
   --task-type "$TASK_TYPE"
