@@ -1,8 +1,6 @@
 # FastH3 V2 八步 T2VA · VSA 算子离线复现线
 
-**状态：源码已证明（source-proven replay），仍无 host/NPU 执行。** 本目录不含权重、不启动
-服务、不读 NPU、不下载权重。它服务 [变体路线图](../../../../docs/h3-910a-variant-roadmap.md)
-第二波 D：**先验训练对应的 VSA tile/gates、路由与参考数值**，再谈 NPU 实现与实机计时。
+**状态：源码语义复现及 CPU Torch 小形状验证，尚无生产 910A VSA provider。** 本目录不含权重，也不启动服务。它服务 [变体路线图](../../../../docs/h3-910a-variant-roadmap.md) 第二波 D：先验训练对应的 VSA tile/gate、分头路由与参考数值，再做 NPU 大形状实现和整片验收。
 
 本线服务的是 **`FastVideo/FastVideo-FastH3-8-Step-V2` @
 `3da2ddfe1954d9cda4c05b643dc0f26007a655c5`**（纯文生 8 步 DMD2，T2VA，video/audio shift
@@ -157,7 +155,8 @@ shifted_sigmas = [ s*u / (1 + (s-1)*u) for u in base_schedule ]
 | [fixtures.py](fixtures.py) / [golden_export.py](golden_export.py) | 元数据 fixture / host 对照 golden 导出 |
 | [upstream_vllm_omni/](upstream_vllm_omni/) [upstream_fastvideo_kernel/](upstream_fastvideo_kernel/) | vendored 精确源 + PROVENANCE |
 | [make_manifest.py](make_manifest.py) → [manifest.json](manifest.json) | 文件 SHA/字节、pin、未验证项、非声明 |
-| [tests/](tests/) | 116 个 stdlib 用例 |
+| [vsa_910a_torch_candidate.py](vsa_910a_torch_candidate.py) | 小形状诊断算子：每 head 独立稀疏 K/V、prefix/video 单独执行、全块 gate 压缩项；语义 pair 与实算 padded cells 分开 |
+| [tests/](tests/) | 180 例，包括 CPU Torch 实际执行和分头回归 |
 
 ```bash
 python3 -B -m unittest discover -s artifacts/deploy/variants/fastvideo/tests
@@ -166,7 +165,7 @@ python3 artifacts/deploy/variants/fastvideo/golden_export.py --out /tmp/vsa_gold
 
 ## 8. 剩余边界 / 下一道门
 
-1. **无 host 执行**：没有 NPU/CANN/torch 运行；本线只给语义与可执行复现，不给时延/显存/画质。
+1. **小形状验证不是生产实现**：TS-134 CPU Torch 的 180 个测试全部通过，包括独立 per-head oracle 对照；无 V2 checkpoint、完整生成、性能或显存结论。
 2. **kernel 数值**：BF16/FP32-accum 与双精度复现的偏差需要 host 上 bf16 仿真或实测对齐；
    平局选择与 provider 差异同样待实机确认。
 3. **公开 V2 导出未 vendored**：`fastvideo_inference.json` 只按 pinned parser 的 required 字段
@@ -177,5 +176,4 @@ python3 artifacts/deploy/variants/fastvideo/golden_export.py --out /tmp/vsa_gold
 
 ## 9. 非声明
 
-不读/不下载/不转换任何权重；不做主机、NPU、CANN、torch 执行；不声称任何时延、吞吐、显存或
-画质结果；不修改现网服务与生产 FastH3 代码；无 GitHub 写操作（本会话无认证/写权限，仅本地证据）。
+小形状测试不读取、下载或转换此模型的权重，不声称任何端到端时延、吞吐、显存或画质结果，也不修改现网服务与生产 FastH3。
