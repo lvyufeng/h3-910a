@@ -25,41 +25,51 @@ PROFILES = {
     'minimax-h3-turbo-fl2va-4-v10': (4, 6),
     'minimax-h3-turbo-fl2va-8-v12': (8, 12),
 }
+FPS = 24
+# MiniMax H3 aligns the video VAE to 17n+5. Send the resolved frame count
+# explicitly rather than treating the initial API metadata as a media receipt.
+ALIGNED_FRAMES = {5: 124, 10: 243}
 
 
 def fields(alias, prompt, seconds, size, seed):
     steps, shift = PROFILES[alias]
     return {
         'model': alias, 'prompt': prompt, 'seconds': seconds, 'size': size,
-        'num_frames': seconds*24, 'fps': 24, 'aspect_ratio': '16:9',
+        'num_frames': ALIGNED_FRAMES[seconds], 'fps': FPS, 'aspect_ratio': '16:9',
         'guidance_scale': 1, 'flow_shift': shift, 'num_inference_steps': steps,
         'seed': seed, 'generate_sound': 'true', 'quality': 'lossless',
         'extra_params': json.dumps({'task':'t2va','audio_flow_shift':3}),
     }
 
 
-def media_census(path):
+def media_census(path, *, expected_size, expected_seconds):
     import av
 
+    width, height = (int(x) for x in expected_size.split('x'))
+    frames = ALIGNED_FRAMES[expected_seconds]
     with av.open(str(path), mode='r') as container:
         video, audio = list(container.streams.video), list(container.streams.audio)
         if len(video) != 1 or len(audio) != 1:
             raise RuntimeError('expected one video and one generated audio stream')
         v, a = video[0], audio[0]
         fps = float(v.average_rate or 0)
-        if v.frames <= 0 or fps <= 0 or a.rate <= 0 or a.channels != 2 or a.duration is None:
-            raise RuntimeError('invalid or incomplete A/V stream metadata')
-        first_video = next((frame for frame in container.decode(v)), None)
-        if first_video is None:
-            raise RuntimeError('first video frame could not be decoded')
-        result = {'frames': int(v.frames), 'width': v.width, 'height': v.height, 'fps': fps,
+        if (v.width, v.height, fps) != (width, height, FPS) or a.rate <= 0 or a.channels != 2 or a.duration is None:
+            raise RuntimeError('decoded format does not match requested size, 24 fps and stereo')
+        decoded_frames = sum(1 for _ in container.decode(v))
+        if decoded_frames != frames or v.frames not in (0, frames):
+            raise RuntimeError(f'expected {frames} aligned frames, decoded {decoded_frames}')
+        result = {'frames': decoded_frames, 'width': v.width, 'height': v.height, 'fps': fps,
                   'audio_channels': a.channels, 'audio_rate': a.rate,
                   'audio_duration_s': float(a.duration * a.time_base),
                   'video_codec': v.codec_context.name, 'audio_codec': a.codec_context.name}
     with av.open(str(path), mode='r') as container:
-        first_audio = next((frame for frame in container.decode(audio=0)), None)
-        if first_audio is None or first_audio.samples <= 0:
+        audio_samples = sum(frame.samples for frame in container.decode(audio=0))
+        if audio_samples <= 0:
             raise RuntimeError('audio track could not be decoded')
+        result['decoded_audio_samples_per_channel'] = audio_samples
+        # AAC padding and the alignment remainder are not silence/quality tests.
+        if abs(result['audio_duration_s']-frames/FPS) > 0.25:
+            raise RuntimeError('stereo audio duration differs from the aligned video by over 250 ms')
     with path.open('rb') as file:
         result['sha256'] = hashlib.file_digest(file, 'sha256').hexdigest()
     result['bytes'] = path.stat().st_size
@@ -118,11 +128,16 @@ def main():
     url=u+'/videos/'+parse.quote(job_id,safe='')
     final=wait_for_job(client,url,a.timeout,5)
     result={'scope':'candidate_av_smoke_not_quality_approval','job_id':job_id,'model':a.model,
+            'expected_media':{'size':a.size,'frames':ALIGNED_FRAMES[a.seconds],'fps':FPS,'audio_channels':2},
+            'mode':'resume_get_only' if a.wait_id is not None else 'original_submit',
             'ended':{k:final.get(k) for k in ('status','num_frames','fps','duration_s','inference_time_s','error')},
-            'client_wall_s':time.monotonic()-started}
+            'client_wait_wall_s':time.monotonic()-started}
     if final.get('status')=='completed':
-        fetch_video(client,url,out/'smoke.mp4')
-        result['probe']=media_census(out/'smoke.mp4')
+        try:
+            fetch_video(client,url,out/'smoke.mp4')
+            result['probe']=media_census(out/'smoke.mp4', expected_size=a.size, expected_seconds=a.seconds)
+        except Exception as exc:
+            result['media_validation_error']=str(exc)
     print(json.dumps(result,sort_keys=True),flush=True)
     with (out/'smoke-receipt.json').open('x') as f:
         json.dump(result,f,sort_keys=True)

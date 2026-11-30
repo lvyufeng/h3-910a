@@ -7,12 +7,12 @@
 | 模型 / Issue | 当前最接近上线的一步 | 下一项必须观察到的证据 |
 | --- | --- | --- |
 | `minimax-h3-turbo-fl2va-4-v10` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 权重全 SHA；真实 312 对 rank128、无逐对 alpha，使用其 metadata 128；独立双时钟 6/3、4 次前向。 | 910A 真实 adapter 激活、全 pipeline 4 NFE，先出有声 480p 5 s；组合权重不默认为与动态 LoRA 等价。 |
-| `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 动态 LoRA 正式候选已接私有 Omni，完整 QKV 和 AdaLN 真实 projection 在真 910A 生效并能停用还原；未用不等价的离线合并。 | 8 卡全部模块的实际绑定、数值审计、实际 8 NFE 和首条有声样片。 |
+| `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | 真 910A 动态 LoRA 八卡全部绑齐、独立服务就绪；480p 5 s 首请求只观察到 1/8，600 s RPC 超时，无片。 | 已知形状预编译、独立测每步、跑完实际 8 NFE，再验有声输出与精度；不用离线权重合并替代。 |
 | `hyperflow-h3-flash-fl2va-6` [#23](https://github.com/lvyufeng/h3-910a/issues/23) | 真实完整 checkpoint 已单卡执行全部 DiT 与音画双头；128 合成行数值复测**不一致**。 | 先定位并解决 `context_embedder` 起始差异、与发布版双时间数值对照，再上实际 TP/npu attention 和全六步/VAE。首条后再验 4 卡／双副本。 |
 | `pika-h3-flex-fl2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 完整 LoRA 已到 910A；真实张量 RNG 和 6/10 调用 smoke（合成模型），pinned FL2VA packing 已接成实际 callable。 | 把相同布局接入真实 encoder/adapter/DiT/双 VAE，保持 FP32 latent、算术与模态，实际跑六步。 |
-| `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | Ref2VA adapter 已在下载机完整核 SHA，参考协议独立，未代用 FL2VA。 | 对应 `transformer_ref` 和 FP32 条件行，单图端到端，再测多参考；拒绝以 FL2VA loader 回落。 |
-| FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 已锁 checkpoint 材料与 8 NFE、10/3、VSA 0.8/tile64；block-sparse 参考不等于上游学习 gate。 | 补齐精确 upstream scorer/gate 与 round policy，编译真实 910A VSA 后做数值对照。不用 Omni PDD-8 或稠密 FA 冒充。 |
-| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 服务器已完整验证未量化 66.28 GB 制品、535 张量／13 FP32；BF16→FP16 准备器。 | 真实 Ref2VA 分片转换与独立音画验证；原始分区组件须补齐。 |
+| `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 原始 adapter 和官方 Ref2VA 81 对象在指定下载机已完整校验，未代用 FL2VA。 | 直传对应 `transformer_ref`，接入 FP32 条件行与真实六步；先测单图，再测多参考。 |
+| FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 固定 8 NFE、10/3、VSA 0.8/tile64；上游完整 scorer/gate 数学经 CPU replay 验证。 | 编译真实 910A VSA，保留训练 gate 的全块残差并做数值对照；不用 Omni PDD-8 或稠密 FA 冒充。 |
+| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 下载机已完整验证 66.28 GB 发布版（535 张量／13 FP32）和独立 Ref2VA 官方基础树。 | 保持 13 个 FP32 岛的 native 全分片转换、往 910A 直传和独立音画验证。 |
 | `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 原作者推荐动态 activation-bypass 已用真实 QKV 完整权重在 910A 验证，344,064 个值与对应 FP16 算式逐字一致；独立 259 对，6 步、12/3。 | 证明全 259 个实际 hits、全部 TP ranks 和 resident HBM；实际 6 NFE 与音画。 |
 
 ## 什么算达到“可部署”

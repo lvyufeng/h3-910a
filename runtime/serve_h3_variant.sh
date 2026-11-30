@@ -5,11 +5,18 @@ if [[ ${1:-} == --help ]]; then
   printf '%s\n' 'serve_h3_variant.sh: low-level loopback backend, not the public gateway.' \
     'Required: VARIANT_ID MODEL PRIVATE_RUNTIME PRIVATE_PY RUN_ROOT EXPECT_HOST PORT.' \
     'Use only after an exact fleet lease and full checkpoint SHA verification.' \
-    'Use --dynamic with TURBO_ADAPTER and OVERLAY_ROOT, or the unapproved --experimental-composed path.'
+    'Use --dynamic with TURBO_ADAPTER and OVERLAY_ROOT, or the unapproved --experimental-composed path.' \
+    'Optional: VARIANT_RPC_TIMEOUT_S (600..5400; default 1800) and VARIANT_STEP_TRACE (0 or 1 for synchronized per-step diagnostic timing).'
   exit 0
 fi
 [[ $# == 1 ]] && [[ $1 == --dynamic || $1 == --experimental-composed ]] || { echo 'Use --dynamic or explicit --experimental-composed on a leased isolated host only.' >&2; exit 2; }
 mode=$1
+# The whole request RPC includes first-time TIK/CANN compilation. Keep this
+# budget distinct from the independent experiment cap, client wait, and HCCL.
+rpc=${VARIANT_RPC_TIMEOUT_S:-1800}
+trace=${VARIANT_STEP_TRACE:-0}
+[[ $rpc =~ ^[1-9][0-9]{2,3}$ ]] && (( rpc >= 600 && rpc <= 5400 )) || { echo 'Invalid VARIANT_RPC_TIMEOUT_S (600..5400).' >&2; exit 2; }
+[[ $trace == 0 || $trace == 1 ]] || { echo 'VARIANT_STEP_TRACE must be 0 or 1.' >&2; exit 2; }
 : "${VARIANT_ID:?}" "${MODEL:?}" "${PRIVATE_RUNTIME:?}" "${PRIVATE_PY:?}" "${RUN_ROOT:?}" "${EXPECT_HOST:?}" "${PORT:?}"
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == "$EXPECT_HOST" ]] || exit 2
 case "$EXPECT_HOST" in
@@ -100,6 +107,7 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn TBE_PARALLEL_COMPILER=2 OMP_NUM_THREAD
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS='ignore::SyntaxWarning,ignore::FutureWarning'
 export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1
 export GLOO_SOCKET_IFNAME=lo
+export VLLM_OMNI_DLO_DP_WAVE_TIMEOUT="$rpc" VLLM_OMNI_910A_PERF="$trace"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HCCL_CONNECT_TIMEOUT=120 HCCL_EXEC_TIMEOUT=900
 export VLLM_OMNI_910A_FLASH_ATTN=1 VLLM_OMNI_910A_FP16_SEQ=1 VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1
 export VLLM_OMNI_910A_NO_FUSED_ACT=1 VLLM_OMNI_910A_NO_FUSED_NORM=1
