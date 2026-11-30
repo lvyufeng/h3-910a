@@ -7,7 +7,8 @@ if [[ ${1:-} == --help ]]; then
     'Use only after an exact fleet lease and full checkpoint SHA verification.' \
     'Use --dynamic with TURBO_ADAPTER and OVERLAY_ROOT, or the unapproved --experimental-composed path.' \
     'Optional: VARIANT_RPC_TIMEOUT_S (600..5400; default 1800) and VARIANT_STEP_TRACE (0 or 1 for synchronized per-step diagnostic timing).' \
-    'Use VARIANT_SEED_R321_FA=1 to seed the one exact preceding ts-88 TIK artifact; this is not a cold-start run.'
+    'Use VARIANT_SEED_R321_FA=1 to seed the one exact preceding ts-88 TIK artifact; this is not a cold-start run.' \
+    'Use VARIANT_VAE_NAN_R126=1 only with the private scoped overlay and passing local bit-level canary.'
   exit 0
 fi
 [[ $# == 1 ]] && [[ $1 == --dynamic || $1 == --experimental-composed ]] || { echo 'Use --dynamic or explicit --experimental-composed on a leased isolated host only.' >&2; exit 2; }
@@ -17,6 +18,8 @@ mode=$1
 rpc=${VARIANT_RPC_TIMEOUT_S:-1800}
 trace=${VARIANT_STEP_TRACE:-0}
 seed=${VARIANT_SEED_R321_FA:-0}
+vae_nan=${VARIANT_VAE_NAN_R126:-0}
+[[ $vae_nan == 0 || $vae_nan == 1 ]] || { echo 'VARIANT_VAE_NAN_R126 must be 0 or 1.' >&2; exit 2; }
 [[ $seed == 0 || $seed == 1 ]] || { echo 'VARIANT_SEED_R321_FA must be 0 or 1.' >&2; exit 2; }
 [[ $rpc =~ ^[1-9][0-9]{2,3}$ ]] && (( rpc >= 600 && rpc <= 5400 )) || { echo 'Invalid VARIANT_RPC_TIMEOUT_S (600..5400).' >&2; exit 2; }
 [[ $trace == 0 || $trace == 1 ]] || { echo 'VARIANT_STEP_TRACE must be 0 or 1.' >&2; exit 2; }
@@ -104,8 +107,26 @@ set -u
 py_bin=$(dirname "$PRIVATE_PY")
 export PATH="$py_bin:$PATH"
 export PYTHONPATH="${OVERLAY_ROOT:+$OVERLAY_ROOT:}$PRIVATE_RUNTIME/omni:$PRIVATE_RUNTIME/site:$PRIVATE_RUNTIME/compiler:$PRIVATE_RUNTIME/fa${PYTHONPATH:+:$PYTHONPATH}"
-unset H3_VARIANT_ADAPTER
+unset H3_VARIANT_ADAPTER H3_VARIANT_VAE_NAN_COMPAT
 if [[ $mode == --dynamic ]]; then export H3_VARIANT_ADAPTER="$TURBO_ADAPTER"; fi
+if [[ $vae_nan == 1 ]]; then
+  [[ $mode == --dynamic ]] || { echo 'Scoped compatibility is only for a verified private dynamic runtime.' >&2; exit 2; }
+  "$PRIVATE_PY" -I -B - "$PRIVATE_RUNTIME" "$OVERLAY_ROOT" "$EXPECT_HOST" <<'PY'
+from pathlib import Path
+import hashlib,json,sys
+rt,o=map(Path,sys.argv[1:3]); host=sys.argv[3]
+r=json.loads((rt/'variant-vae-nan-overlay.json').read_bytes()); c=json.loads((o/'exact-nan-322.json').read_bytes())
+sha='425b31ed105dc490a2d9817a3769fa6a1c9f337bb21c63656cfc6c39eb0c4252'
+if (r.get('scope'),r.get('nan_compat_sha'),r.get('no_model_changes'))!=('isolated_stream_decode_r126_same_operator',sha,True):
+    raise SystemExit('bad VAE compatibility runtime receipt')
+if (c.get('host'),c.get('passed'),c.get('calls'),c.get('scope_restored'),c.get('source_sha256'))!=(host,True,24,True,sha):
+    raise SystemExit('no passing same-host R126 compatibility canary; not starting')
+for p,d in ((o/'runtime_overlay/nan_compat_r126.py',sha),(rt/'omni/vllm_omni'/r['module'],r['patched_pipe_sha'])):
+    if p.resolve()!=p or hashlib.sha256(p.read_bytes()).hexdigest()!=d:
+        raise SystemExit('reviewed video-VAE compatibility file does not match '+p.name)
+PY
+  export H3_VARIANT_VAE_NAN_COMPAT=1
+fi
 export VLLM_WORKER_MULTIPROC_METHOD=spawn TBE_PARALLEL_COMPILER=2 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS='ignore::SyntaxWarning,ignore::FutureWarning'
 export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1

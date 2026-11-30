@@ -156,7 +156,9 @@ class NativeContractTests(unittest.TestCase):
 
 class FailClosedTests(unittest.TestCase):
     def test_callback_refuses_without_torch(self):
-        with self.assertRaises(A.NativeAdapterError) as raised:
+        from unittest.mock import patch
+
+        with patch.dict(sys.modules, {'torch': None}), self.assertRaises(A.NativeAdapterError) as raised:
             A.NativeOmniPackedCallback(lambda **_: (None, None), layout=_layout(),
                                        prompt_embeds=_FakeEmbeddings(8))
         self.assertIn("torch", str(raised.exception).lower())

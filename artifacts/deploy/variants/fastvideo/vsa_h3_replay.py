@@ -30,16 +30,32 @@ What this module reproduces, exactly
    the exact row-order restoration after attention.
 2. Tile scores: per-block mean pooling (BSHD, FP32 accumulation upstream) of
    Q and K, then ``q_pool @ k_pool^T * softmax_scale`` per head.
-3. Block selection: for each region, ``count = max(1, min(ceil(rate * n), n))``
-   with ``rate = 1 - sparsity`` for the target region (``vsa_h3_ref_keep_rate``
-   is ``None`` for V2, so no separate reference rate); every query attends all
-   prefix key blocks, and every prefix query block attends all key blocks.
-4. Attention: for each query row, softmax over the selected blocks' valid rows
-   only (variable block sizes), non-causal, ``head_dim**-0.5`` scale.
-5. The learned compression gate: ``compressed[b] = softmax(scores[b], dim=-1)
-   @ v_pool`` is a per-query-block vector; every row in the block adds
-   ``gate[row] * compressed[block]``. That term is dense over *all* blocks,
-   including blocks the sparse attention did not select.
+3. Block selection, **per head**: for each (head, query block) and region,
+   ``count = max(1, min(ceil(rate * n), n))`` with ``rate = 1 - sparsity`` for
+   the target region (``vsa_h3_ref_keep_rate`` is ``None`` for V2, so no
+   separate reference rate); every query attends all prefix key blocks, and
+   every prefix query block attends all key blocks.  The selection is read from
+   that head's own tile scores: the pinned kernel indexes its key-block list as
+   ``[batch, head, query block]`` (``block_sparse_attn_triton.py``
+   ``meta_base = ((b * H + h) * q_tiles + q_blk)``;
+   ``triton_kernels/index.py::map_to_index`` stores per ``(b, h, q)``), so heads
+   may select different blocks for the same query block.
+4. Attention, **per head**: for each query row and head, softmax over that
+   head's selected blocks' valid rows only (variable block sizes), non-causal,
+   ``head_dim**-0.5`` scale.
+5. The learned compression gate, **per head**:
+   ``compressed[head][b] = softmax(scores[head][b], dim=-1) @ v_pool[:, head]``
+   is a per-(head, query-block) vector; every row in the block adds
+   ``gate[row][head] * compressed[head][block]``. That term is dense over *all*
+   blocks, including blocks the sparse attention did not select.
+
+Per-head routing history: an earlier revision of this replay took the key rows
+from head 0's block mask for every head.  The compression gate was already
+indexed per head (``scores[head][qb]``, ``v_pool[kb][head]``), so that defect did
+not cancel; any input whose heads select different blocks was replayed against
+head 0's selection.  Selection and attention now both index ``mask[head]``, and
+the tests pin multi-head output equal to the assembly of independent single-head
+replays.
 
 What this module does NOT reproduce
 -----------------------------------
@@ -417,7 +433,11 @@ def block_map(
     scores: Sequence[Sequence[Sequence[float]]],
     layout: H3VsaLayout,
 ) -> tuple[tuple[tuple[bool, ...], ...], ...]:
-    """Exact ``_build_h3_region_block_map`` (single batch, [heads, blocks, blocks])."""
+    """Exact ``_build_h3_region_block_map`` (single batch, [heads, blocks, blocks]).
+
+    The mask is per (head, query block): each head top-k's its own tile scores
+    and then gets the shared dense-prefix rule.  It is not reduced across heads.
+    """
     heads = len(scores)
     blocks = layout.logical_blocks
     for head_scores in scores:
@@ -475,7 +495,11 @@ def replay_attention(
     *,
     scale: float | None = None,
 ) -> tuple[tuple[tuple[float, ...], ...], ...]:
-    """Full pinned operator replay: block-sparse attention + gate residual."""
+    """Full pinned operator replay: per-head block-sparse attention + gate residual.
+
+    Selection, attention and the compression gate are all indexed per head; see
+    the module docstring's per-head routing note.
+    """
     heads, dim = _check_tensor(q, layout.rows, "q")
     _check_tensor(k, layout.rows, "k")
     _check_tensor(v, layout.rows, "v")
@@ -513,15 +537,21 @@ def replay_attention(
     padded_out = [[[0.0] * dim for _ in range(heads)]
                   for _ in range(layout.padded_rows)]
     for query_block in range(layout.logical_blocks):
-        selected = [kb for kb in range(layout.logical_blocks) if mask[0][query_block][kb]]
-        key_rows: list[int] = []
-        for kb in selected:
-            key_rows.extend(_valid_rows_of_block(layout, kb))
-        if not key_rows:
-            raise H3ReplayError(f"query block {query_block} selects no key rows")
-        for row_offset in range(layout.sizes[query_block]):
-            padded_row = query_block * layout.tile_size + row_offset
-            for head in range(heads):
+        # Key rows are selected per (head, query block): mask[head], never
+        # mask[0], because the pinned kernel keeps one key-block list per
+        # (batch, head, query block) and different heads may select different
+        # blocks.  The gate compression above already indexes scores[head].
+        for head in range(heads):
+            selected = [kb for kb in range(layout.logical_blocks)
+                        if mask[head][query_block][kb]]
+            key_rows: list[int] = []
+            for kb in selected:
+                key_rows.extend(_valid_rows_of_block(layout, kb))
+            if not key_rows:
+                raise H3ReplayError(
+                    f"query block {query_block} head {head} selects no key rows")
+            for row_offset in range(layout.sizes[query_block]):
+                padded_row = query_block * layout.tile_size + row_offset
                 query_vector = q_pad[padded_row][head]
                 logits = [
                     scale * math.fsum(a * b for a, b in zip(query_vector, k_pad[key][head]))
@@ -574,12 +604,13 @@ def dense_masked_reference(
     *,
     scale: float | None = None,
 ) -> tuple[tuple[tuple[float, ...], ...], ...]:
-    """Same operator from original-row order: full row mask + block-level gate term.
+    """Same operator from original-row order: per-head row mask + gradient gate term.
 
-    Deliberately does not reuse the padded scatter helpers: it derives the row
-    mask from ``layout.partition``/``layout.sizes``/``block_map`` and computes the
-    compression term from original-row block means, so agreement with
-    :func:`replay_attention` is a real cross-check of both.
+    Deliberately does not reuse the padded scatter helpers: it derives each
+    head's row mask from ``layout.partition``/``layout.sizes``/``block_map`` and
+    computes the compression term from original-row block means, so agreement
+    with :func:`replay_attention` is a real cross-check of both.  Like
+    :func:`replay_attention`, it indexes the block map by head (never head 0).
     """
     heads, dim = _check_tensor(q, layout.rows, "q")
     _check_tensor(k, layout.rows, "k")
@@ -620,11 +651,16 @@ def dense_masked_reference(
         [[0.0] * dim for _ in range(heads)] for _ in range(layout.rows)]
     for query_row in range(layout.rows):
         query_block = row_to_block[query_row]
-        key_rows: list[int] = []
-        for kb in range(layout.logical_blocks):
-            if mask[0][query_block][kb]:
-                key_rows.extend(block_rows[kb])
         for head in range(heads):
+            # Per-head key rows (mask[head]); the gate residual below already
+            # used scores[head][query_block] and block_pool[kb][head].
+            key_rows: list[int] = []
+            for kb in range(layout.logical_blocks):
+                if mask[head][query_block][kb]:
+                    key_rows.extend(block_rows[kb])
+            if not key_rows:
+                raise H3ReplayError(
+                    f"query row {query_row} head {head} selects no key rows")
             logits = [
                 scale * math.fsum(a * b for a, b in zip(q[query_row][head], k[key][head]))
                 for key in key_rows

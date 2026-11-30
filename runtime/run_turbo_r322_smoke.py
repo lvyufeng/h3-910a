@@ -39,6 +39,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--host', choices=PROFILES, required=True)
     p.add_argument('--adapter', type=Path, required=True)
+    p.add_argument('--vae-retry', action='store_true', help='use a new endpoint and run only after the prior job failed terminally')
     p.add_argument('--wait-id', help='Resume by GET only; no second submission')
     p.add_argument('--startup-timeout',type=int,default=1250)
     p.add_argument('--job-timeout',type=int,default=3700)
@@ -47,6 +48,13 @@ def main():
         p.error('use only the named authorized leased Linux host')
     root_s,port,steps,alias=PROFILES[a.host]; root=Path(root_s)
     control=root/'h3-variants-322-control'; run=root/f'h3-variants-322-turbo{steps}'
+    if a.vae_retry:
+        receipt=json.loads((run/'smoke-receipt.json').read_text())
+        if (receipt.get('model')!=alias or receipt.get('ended',{}).get('status')!='failed'
+                or 'NanToNum' not in receipt['ended']['error']['message']):
+            p.error('new VAE-fix run requires the exact terminal prior failure')
+        control=root/'h3-variants-322-vae-control'; run=root/f'h3-variants-322-vae-turbo{steps}'
+        port+=2
     logpath=control/f'turbo{steps}.log'; smoke=control/'runtime/smoke_h3_variant.py'
     if (not 10<=a.startup_timeout<=1800 or not 30<=a.job_timeout<=5100 or not smoke.is_file()
             or a.adapter.resolve()!=a.adapter or root not in a.adapter.parents):

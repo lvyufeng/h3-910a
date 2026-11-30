@@ -55,8 +55,8 @@
       "bytes": 3155
     },
     "make_manifest.py": {
-      "sha256": "619c99c02ff96618844ccbff48717c0f41b839afacd5ba71f0eb2115bf2404f7",
-      "bytes": 5191
+      "sha256": "189fa3c818daa6c8daec1bb6ab9b8a8cbb38d831920ec001114c51435828ed71",
+      "bytes": 5600
     },
     "upstream_contract.py": {
       "sha256": "18d57429d0a76af943782e7f3b3fae1a1a05fcac8d3c12b4b0c7a4e0e2a1f170",
@@ -71,8 +71,12 @@
       "bytes": 14418
     },
     "vsa_h3_replay.py": {
-      "sha256": "e76be6c4fa0f4ff3bada89079806185308e07e11ea5c9bab8e33da6e42424986",
-      "bytes": 31967
+      "sha256": "2afcf3647a3926090f6e8fadee3b2195fb815e4ed17825265b3f0289e63b724d",
+      "bytes": 34059
+    },
+    "vsa_910a_torch_candidate.py": {
+      "sha256": "c379e98349801820db33425ffac13802e7ba93def4b00ce3484bf601c430b056",
+      "bytes": 55528
     },
     "vsa_tiles.py": {
       "sha256": "90e8772f8f6e0666fd2c68056b3aa0d638634fd3d0f4cb0a6a2a9e559010cef9",
@@ -95,8 +99,12 @@
       "bytes": 11590
     },
     "tests/test_vsa_h3_replay.py": {
-      "sha256": "4a3dc4f0d449474b7624c846e26cc0d6923255ed779fd1042bea889ba6464688",
-      "bytes": 16455
+      "sha256": "2f1d348053b979dba900a00510244d795ab653299b58ddae095af5c192922704",
+      "bytes": 25658
+    },
+    "tests/test_vsa_910a_torch_candidate.py": {
+      "sha256": "a75cd04005e16fd6fbf9ff55396ebe17f2b633bc6ca5389ab3cd81d29757d323",
+      "bytes": 64943
     },
     "upstream_vllm_omni/PROVENANCE.json": {
       "sha256": "30d595ba64de6ed265802135a4ee7def2fed77fb4c9a20fc8ff72d57ca6e1411",
@@ -183,9 +191,15 @@
     "dense_substitution_permitted": false
   },
   "run_tests": "python3 -B -m unittest discover -s artifacts/deploy/variants/fastvideo/tests",
+  "diagnostic_candidate": {
+    "module": "vsa_910a_torch_candidate.py",
+    "is_registered_model_backend": false,
+    "uses_selected_valid_keys_and_all_block_gate": true,
+    "models_padded_and_semantic_pairs_separately": true
+  },
   "non_claims": [
-    "no weight tensor was read, downloaded or converted",
-    "no host, NPU, CANN or torch execution was performed",
+    "no FastH3 V2 full weight tensor was loaded or converted",
+    "the deterministic manifest does not attest to execution; see the separately scoped test receipts",
     "no latency, quality or throughput number is claimed",
     "not wired into the production MiniMax-H3 / FastH3 Omni service",
     "the public fastvideo_inference.json is not vendored; the V2 metadata contract is transcribed from the pinned upstream parser",

@@ -29,12 +29,14 @@ FILES: tuple[str, ...] = (
     "v2_contract.py",
     "v2_launcher.py",
     "vsa_h3_replay.py",
+    "vsa_910a_torch_candidate.py",
     "vsa_tiles.py",
     "vsa_reference.py",
     "tests/test_v2_lane.py",
     "tests/test_vsa_tiles.py",
     "tests/test_vsa_reference.py",
     "tests/test_vsa_h3_replay.py",
+    "tests/test_vsa_910a_torch_candidate.py",
 )
 
 #: Vendored upstream trees: the PROVENANCE file plus every file it lists.
@@ -111,9 +113,15 @@ def build_manifest() -> dict[str, object]:
         "run_tests": (
             "python3 -B -m unittest discover -s "
             "artifacts/deploy/variants/fastvideo/tests"),
+        "diagnostic_candidate": {
+            "module": "vsa_910a_torch_candidate.py",
+            "is_registered_model_backend": False,
+            "uses_selected_valid_keys_and_all_block_gate": True,
+            "models_padded_and_semantic_pairs_separately": True,
+        },
         "non_claims": [
-            "no weight tensor was read, downloaded or converted",
-            "no host, NPU, CANN or torch execution was performed",
+            "no FastH3 V2 full weight tensor was loaded or converted",
+            "the deterministic manifest does not attest to execution; see the separately scoped test receipts",
             "no latency, quality or throughput number is claimed",
             "not wired into the production MiniMax-H3 / FastH3 Omni service",
             "the public fastvideo_inference.json is not vendored; the V2 metadata "

@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE_DIR))
@@ -247,7 +248,7 @@ class BackendContractTests(unittest.TestCase):
         self.assertIn("torch", message)
 
     def test_torch_backend_unavailable_is_explicit(self):
-        with self.assertRaises(runtime.RuntimeUnavailable) as raised:
+        with patch.dict(sys.modules, {'torch': None}), self.assertRaises(runtime.RuntimeUnavailable) as raised:
             runtime.TorchBackend()
         self.assertIn("torch", str(raised.exception))
 
@@ -284,7 +285,8 @@ class PartitionBoundaryTests(unittest.TestCase):
         self.assertEqual(schedule.video_shift, manifest["sampling"]["video_shift"])
 
     def test_availability_report_lists_missing_parts(self):
-        report = runtime.availability_report()
+        with patch.dict(sys.modules, {'torch': None}):
+            report = runtime.availability_report()
         self.assertIn("missing", report)
         joined = " ".join(report["missing"]).lower()
         for expected in ("lora", "text encoder", "vae", "packing"):

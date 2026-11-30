@@ -270,6 +270,188 @@ class DenseEquivalenceTests(unittest.TestCase):
                         msg=f"max_abs={comparison['max_abs_error']}")
 
 
+class PerHeadRoutingTests(unittest.TestCase):
+    """Regression for the head-0 collapse in key-row selection.
+
+    The pinned kernel keeps one q2k key-block list per (batch, head, query
+    block) (``block_sparse_attn_triton.py`` ``meta_base = ((b * H + h) * q_tiles
+    + q_blk)``; ``triton_kernels/index.py::map_to_index`` stores per (b, h, q)),
+    while the compression gate was always indexed per head
+    (``scores[head][qb]``, ``v_pool[kb][head]``).  Until this round the replay
+    took the key rows from ``mask[0]`` for every head, which is only correct for
+    one head or when all heads select the same blocks.  These tests require the
+    multi-head output to be exactly the assembly of independent single-head
+    replays, and they are written so that a reintroduced head-0 collapse fails.
+    """
+
+    HEADS = 4
+    DIM = 6
+
+    def _layout(self) -> replay.H3VsaLayout:
+        # 1 prefix block + 4 3-D video cubes (sizes 48/12/12/3): partial tiles
+        # and independently chosen per-head top-1 selections are both possible.
+        return replay.build_h3_vsa_layout((8,), (3, 5, 5), 0.8)
+
+    @staticmethod
+    def _single_head(tensors, head):
+        return {name: tuple((row[head],) for row in tensor)
+                for name, tensor in tensors.items()}
+
+    @staticmethod
+    def _block_rows(layout: replay.H3VsaLayout, block: int) -> list[int]:
+        cursor = sum(layout.sizes[:block])
+        return [layout.partition[cursor + offset]
+                for offset in range(layout.sizes[block])]
+
+    @staticmethod
+    def _max_abs(left, right) -> float:
+        return max(abs(a - b)
+                   for left_row, right_row in zip(left, right)
+                   for left_head, right_head in zip(left_row, right_row)
+                   for a, b in zip(left_head, right_head))
+
+    def _masks(self, layout, tensors):
+        scores = replay.tile_scores(tensors["q"], tensors["k"], layout)
+        return replay.block_map(scores, layout)
+
+    def test_fixture_heads_select_different_blocks(self) -> None:
+        layout = self._layout()
+        tensors = replay.synth_tensors(layout.rows, self.HEADS, self.DIM)
+        masks = self._masks(layout, tensors)
+        distinct = {tuple(tuple(row) for row in head_mask) for head_mask in masks}
+        self.assertGreater(len(distinct), 1,
+                           "the regression fixture must make heads choose differently")
+
+    def test_multihead_replay_equals_per_head_single_replay_assembly(self) -> None:
+        layout = self._layout()
+        tensors = replay.synth_tensors(layout.rows, self.HEADS, self.DIM)
+        multi = replay.replay_attention(
+            tensors["q"], tensors["k"], tensors["v"], tensors["gate"], layout)
+        per_head = []
+        for head in range(self.HEADS):
+            single = self._single_head(tensors, head)
+            per_head.append(replay.replay_attention(
+                single["q"], single["k"], single["v"], single["gate"], layout))
+        for row in range(layout.rows):
+            for head in range(self.HEADS):
+                self.assertAlmostEqual(multi[row][head], per_head[head][row][0],
+                                       places=12)
+        # Sensitivity control: the *old* behaviour (head 0's mask for every head)
+        # must disagree, otherwise this regression could not catch it.
+        original_map = replay.block_map
+        try:
+            replay.block_map = lambda scores, lay: tuple(
+                tuple(original_map(scores, lay)[0]) for _ in range(len(scores)))
+            collapsed = replay.replay_attention(
+                tensors["q"], tensors["k"], tensors["v"], tensors["gate"], layout)
+        finally:
+            replay.block_map = original_map
+        self.assertGreater(self._max_abs(multi, collapsed), 1e-6)
+
+    def test_dense_masked_reference_also_routes_per_head(self) -> None:
+        layout = self._layout()
+        tensors = replay.synth_tensors(layout.rows, self.HEADS, self.DIM)
+        multi = replay.dense_masked_reference(
+            tensors["q"], tensors["k"], tensors["v"], tensors["gate"], layout)
+        per_head = []
+        for head in range(self.HEADS):
+            single = self._single_head(tensors, head)
+            per_head.append(replay.dense_masked_reference(
+                single["q"], single["k"], single["v"], single["gate"], layout))
+        for row in range(layout.rows):
+            for head in range(self.HEADS):
+                self.assertAlmostEqual(multi[row][head], per_head[head][row][0],
+                                       places=12)
+        # And the two independent implementations must still agree with each other.
+        gated = replay.replay_attention(
+            tensors["q"], tensors["k"], tensors["v"], tensors["gate"], layout)
+        comparison = replay.compare_nested(gated, multi)
+        self.assertTrue(comparison["within_tolerance"],
+                        msg=f"max_abs={comparison['max_abs_error']}")
+
+    def test_block_selected_by_one_head_moves_only_that_heads_core(self) -> None:
+        layout = self._layout()
+        tensors = replay.synth_tensors(layout.rows, self.HEADS, self.DIM)
+        masks = self._masks(layout, tensors)
+        found = None
+        for query_block in range(layout.logical_blocks):
+            for key_block in range(*layout.span):
+                for head in range(1, self.HEADS):
+                    if masks[head][query_block][key_block] and not masks[0][query_block][key_block]:
+                        found = (query_block, key_block, head)
+                        break
+                if found is not None:
+                    break
+            if found is not None:
+                break
+        self.assertIsNotNone(found, "fixture needs a block selected by head != 0 only")
+        query_block, key_block, selecting_head = found
+        perturbed_v = list(tensors["v"])
+        for original in self._block_rows(layout, key_block):
+            perturbed_v[original] = tuple(
+                tuple(value + 10.0 for value in head_vector)
+                for head_vector in perturbed_v[original])
+        core = replay.replay_attention_core(
+            tensors["q"], tensors["k"], tensors["v"], layout)
+        perturbed = replay.replay_attention_core(
+            tensors["q"], tensors["k"], tuple(perturbed_v), layout)
+        rows = self._block_rows(layout, query_block)
+        # Head 0 does not select the perturbed block: both its core and its
+        # dense gate term are unaffected because the gate is switched off here.
+        for row in rows:
+            self.assertEqual(core[row][0], perturbed[row][0])
+        # The selecting head must move; under the old head-0 collapse it would
+        # not, because the perturbed block was not in head 0's key rows.
+        self.assertTrue(any(core[row][selecting_head] != perturbed[row][selecting_head]
+                            for row in rows))
+
+    def test_gate_compression_was_already_per_head(self) -> None:
+        # The fix changes only key-row selection: the compression residual already
+        # used scores[head][query_block] and block means per head, and must keep
+        # doing so.  Check both heads independently against a hand computation.
+        layout = self._layout()
+        heads = 2
+        tensors = replay.synth_tensors(layout.rows, heads, self.DIM)
+        core = replay.replay_attention_core(
+            tensors["q"], tensors["k"], tensors["v"], layout)
+        ones = tuple(tuple(tuple(1.0 for _ in head_vector) for head_vector in row)
+                     for row in tensors["gate"])
+        gated = replay.replay_attention(
+            tensors["q"], tensors["k"], tensors["v"], ones, layout)
+        query_block = layout.prefix_blocks
+        scores = replay.tile_scores(tensors["q"], tensors["k"], layout)
+        block_means = []
+        for block in range(layout.logical_blocks):
+            rows = self._block_rows(layout, block)
+            block_means.append([
+                [math.fsum(tensors["v"][row][head][index] for row in rows) / len(rows)
+                 for index in range(self.DIM)]
+                for head in range(heads)])
+        expected = []
+        for head in range(heads):
+            weights = _local_softmax(scores[head][query_block])
+            expected.append([
+                math.fsum(weights[block] * block_means[block][head][index]
+                          for block in range(layout.logical_blocks))
+                for index in range(self.DIM)])
+        self.assertNotEqual(expected[0], expected[1],
+                            "two heads with identical residuals cannot prove per-head routing")
+        for row in self._block_rows(layout, query_block):
+            for head in range(heads):
+                for index in range(self.DIM):
+                    self.assertAlmostEqual(
+                        gated[row][head][index] - core[row][head][index],
+                        expected[head][index], places=12)
+
+
+def _local_softmax(values):
+    """Independent softmax for the per-head gate test (no replay helper reuse)."""
+    peak = max(values)
+    exponentials = [math.exp(value - peak) for value in values]
+    total = math.fsum(exponentials)
+    return [value / total for value in exponentials]
+
+
 class GoldenCaseTests(unittest.TestCase):
     def test_golden_case_reproducible_and_json_serialisable(self) -> None:
         first = replay.golden_case()
