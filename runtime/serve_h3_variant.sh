@@ -6,7 +6,8 @@ if [[ ${1:-} == --help ]]; then
     'Required: VARIANT_ID MODEL PRIVATE_RUNTIME PRIVATE_PY RUN_ROOT EXPECT_HOST PORT.' \
     'Use only after an exact fleet lease and full checkpoint SHA verification.' \
     'Use --dynamic with TURBO_ADAPTER and OVERLAY_ROOT, or the unapproved --experimental-composed path.' \
-    'Optional: VARIANT_RPC_TIMEOUT_S (600..5400; default 1800) and VARIANT_STEP_TRACE (0 or 1 for synchronized per-step diagnostic timing).'
+    'Optional: VARIANT_RPC_TIMEOUT_S (600..5400; default 1800) and VARIANT_STEP_TRACE (0 or 1 for synchronized per-step diagnostic timing).' \
+    'Use VARIANT_SEED_R321_FA=1 to seed the one exact preceding ts-88 TIK artifact; this is not a cold-start run.'
   exit 0
 fi
 [[ $# == 1 ]] && [[ $1 == --dynamic || $1 == --experimental-composed ]] || { echo 'Use --dynamic or explicit --experimental-composed on a leased isolated host only.' >&2; exit 2; }
@@ -15,6 +16,8 @@ mode=$1
 # budget distinct from the independent experiment cap, client wait, and HCCL.
 rpc=${VARIANT_RPC_TIMEOUT_S:-1800}
 trace=${VARIANT_STEP_TRACE:-0}
+seed=${VARIANT_SEED_R321_FA:-0}
+[[ $seed == 0 || $seed == 1 ]] || { echo 'VARIANT_SEED_R321_FA must be 0 or 1.' >&2; exit 2; }
 [[ $rpc =~ ^[1-9][0-9]{2,3}$ ]] && (( rpc >= 600 && rpc <= 5400 )) || { echo 'Invalid VARIANT_RPC_TIMEOUT_S (600..5400).' >&2; exit 2; }
 [[ $trace == 0 || $trace == 1 ]] || { echo 'VARIANT_STEP_TRACE must be 0 or 1.' >&2; exit 2; }
 : "${VARIANT_ID:?}" "${MODEL:?}" "${PRIVATE_RUNTIME:?}" "${PRIVATE_PY:?}" "${RUN_ROOT:?}" "${EXPECT_HOST:?}" "${PORT:?}"
@@ -127,6 +130,33 @@ s=pathlib.Path(sys.argv[1]).read_text()
 if not all(k in s for k in ('H3_FA215_LIB','H3_FA215_KERNEL_DIR','H3_FA215_PKG')):
     raise SystemExit('install the private FA path overlay before launch')
 PY
+if [[ $seed == 1 ]]; then
+  [[ $mode == --dynamic && $EXPECT_HOST == ascend88 && $steps == 8 ]] || { echo 'R321 kernel seed is only the exact ts-88 v1.2 case.' >&2; exit 2; }
+  "$PRIVATE_PY" -I -B - "$fa" "$H3_FA215_LIB" "$H3_FA215_KERNEL_DIR" <<'PY'
+import hashlib, json, shutil, sys
+from pathlib import Path
+fa, lib, dest = map(Path, sys.argv[1:])
+shape='b1_h7_n15488_d128_br128_bc352_c32_k15448_v3'
+old = Path('/data2/h3-variants-321-turbo8-localgloo/fa-kernels') / shape
+pins = {fa:'f4252782f5e0b7c059e8466495d4f85986b8e8df6d87ba4efa6d8ccfffc3fbb1',
+        lib:'bd50d7005bf48e9a9a853c01750eaea4eefbb3e0f69abb2e7153aa7139e8b043',
+        old/(shape+'.o'):'ef3d83e7a5faec6129d3382b69dcb1b37c3130662cf10a4ecbacd560f3e43084',
+        old/(shape+'.json'):'358f8444df58f5f621f11314350039b8ab7218e0f093a723911cadc7d59c09b3'}
+for p,sha in pins.items():
+    if p.resolve()!=p or not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest()!=sha:
+        raise SystemExit('bad R321 same-host kernel or backend pin: '+p.name)
+meta=json.loads((old/(shape+'.json')).read_text())
+if (meta.get('blockDim'),meta.get('fa910a_key_seq_limit'),meta.get('fa910a_kernel_version'))!=(32,15448,3):
+    raise SystemExit('bad R321 FA metadata')
+target=dest/shape; target.mkdir(mode=0o700)
+for ext in ('.json','.o'):
+    with (old/(shape+ext)).open('rb') as i, (target/(shape+ext)).open('xb') as o:
+        shutil.copyfileobj(i,o)
+with (dest.parent/'fa-cache-seed.json').open('x') as f:
+    json.dump({'scope':'same_host_r321_opt_in_not_cold', 'name':shape, 'verified_files':{str(k):v for k,v in pins.items()}},f)
+print('Seeded exact R321 TIK shape:',shape,flush=True)
+PY
+fi
 # One exact model and no offload/HSDP/quant flags. Topology is an experiment
 # (TP8, USP1, encoder TP8) until measured on all ranks.
 # The generic engine discovers model_index at its argument root. The native
