@@ -23,6 +23,9 @@ from pika_tensor_runtime import make_initial_noise
 
 ALIAS='pika-h3-flex-fl2va-6'
 ARTIFACT=Path('/home/h3-variants-436-peer/pika-fl2va-adapter.safetensors')
+SNAPSHOT='/home/h3-variants-437-copied-runtime'
+MANAGER_PIN='14d41a6e58edd7fbafdcbf835b19e9b90acb087fc533ec506ab8b3fe43192328'
+NAN_PIN='425b31ed105dc490a2d9817a3769fa6a1c9f337bb21c63656cfc6c39eb0c4252'
 SCOPE='private_pika_t2va_fp16_candidate_fp32_latents_not_ref2va'
 
 
@@ -108,6 +111,8 @@ def activate_worker(worker, cls, backend):
         raise R.PrivateRuntimeError('use the explicit independent runtime with no static CLI lora')
     if not torch.distributed.is_initialized() or torch.distributed.get_world_size()!=8 or torch.npu.get_device_name(worker.device)!='Ascend910A':
         raise R.PrivateRuntimeError('must bind real 910A TP8 isolated worker')
+    source_manager=Path(inspect.getsourcefile(cls)).resolve()
+    if R.sha256_file(source_manager)!=MANAGER_PIN:raise R.PrivateRuntimeError('physical LoRA manager source differs from audited pin')
     manager=cls(pipeline=pipe,device=worker.device,dtype=worker.od_config.dtype,max_cached_adapters=1,lora_path=None,lora_scale=1.0)
     restore=attach(pipe,manager,source=Path(inspect.getsourcefile(type(pipe))).resolve())
     static_request=LoRARequest(lora_name=ALIAS,lora_int_id=C.LORA_ID,lora_path=str(ARTIFACT))
@@ -148,6 +153,86 @@ def patch_worker(data):
     out=src.replace(WORKER_ANCHOR,WORKER_INSERT,1); compile(out,'diffusion_worker.py','exec');return out.encode()
 
 
+WORKER_PATH='diffusion/worker/diffusion_worker.py'
+PIPE_PATH='diffusion/models/minimax_h3/pipeline_minimax_h3.py'
+ROUTE_PATH='entrypoints/openai/video/generation/helpers.py'
+ROUTE_PIN='d5bc5cb997b83a7295231b72977ce1e0db45e1874df154b7f4b3264091958829'
+ROUTE_ANCHOR='    input_references = input_references or []\n    input_reference_bytes: bytes | None = None\n'
+ROUTE_INSERT='''    if _variant_os.environ.get("H3_PIKA_PRIVATE_PROFILE"):
+        _pika_extra = _parse_form_json(extra_params, expected_type=dict) or {}
+        if (_variant_os.environ.get("H3_PIKA_PRIVATE_PROFILE") != "pika-h3-flex-fl2va-6"
+                or _variant_id or model != "pika-h3-flex-fl2va-6" or num_inference_steps != 6
+                or flow_shift != 12 or guidance_scale != 1 or generate_sound is not True
+                or _pika_extra != {"task": "t2va", "audio_flow_shift": 3}
+                or num_outputs_per_prompt != 1 or fps != 24 or num_frames != 124
+                or size != "864x480" or str(seconds) != "5" or quality != "lossless"
+                or input_references or input_reference is not None
+                or any(x is not None for x in (control_reference, control_type, image_reference,
+                    video_reference, audio_reference, source_video, source_audio, video_noise_mask,
+                    audio_noise_mask, lora, negative_prompt, guidance_scale_2, true_cfg_scale,
+                    boundary_ratio, width, height, short_edge, start_time_seconds, sound_duration,
+                    frame_interpolation_exp, frame_interpolation_scale, frame_interpolation_model_path))
+                or enable_frame_interpolation not in (None, False)):
+            raise HTTPException(status_code=422, detail=("Independent Pika T2VA-only candidate: "
+                "864x480/124f, 6/12/3, generated sound, fixed resident adapter, no references or extras."))
+'''
+
+
+def patch_route(data):
+    if hashlib.sha256(data).hexdigest()!=ROUTE_PIN:raise R.PrivateRuntimeError('form source is not the exact audited revision')
+    src=data.decode()
+    if src.count(ROUTE_ANCHOR)!=1:raise R.PrivateRuntimeError('unexpected Pika form request anchor')
+    out=src.replace(ROUTE_ANCHOR,ROUTE_INSERT+ROUTE_ANCHOR,1); compile(out,ROUTE_PATH,'exec');return out.encode()
+
+
+def prepare_private(target, *, source=Path(SNAPSHOT)):
+    """Create the independent private runtime; it does not start a service."""
+    import shutil
+
+    target=Path(target)
+    if socket.gethostname()!='ascend58' or source!=Path(SNAPSHOT) or target!=Path('/home/h3-variants-324-pika-runtime'):
+        raise R.PrivateRuntimeError('exact approved host and independent runtime root only')
+    if source.resolve()!=source or source.stat().st_mode&0o077 or source.stat().st_uid!=os.getuid() or target.exists() or target.is_symlink():
+        raise R.PrivateRuntimeError('use a fresh private root, never edit a shared runtime')
+    pkg=Path(__file__).resolve().parent
+    guard=Path('/home/h3-variants-322-vae-control'); shim=guard/'runtime_overlay/nan_compat_r126.py'
+    proof=json.loads((guard/'exact-nan-322.json').read_bytes())
+    if R.sha256_file(shim)!=NAN_PIN or (proof.get('host'),proof.get('passed'),proof.get('calls'),proof.get('scope_restored'),proof.get('source_sha256'))!=('ascend58',True,24,True,NAN_PIN):
+        raise R.PrivateRuntimeError('exact same-host streamer compatibility proof required')
+    C.require_exact_artifact(ARTIFACT,P.FL2VA_ADAPTER_SHA256)
+    before=source/'omni/vllm_omni'; R.verify_pinned_pipeline(before/PIPE_PATH)
+    changes={WORKER_PATH:patch_worker((before/WORKER_PATH).read_bytes()),ROUTE_PATH:patch_route((before/ROUTE_PATH).read_bytes())}
+    s={'profile':ALIAS,'scope':SCOPE,'exact_weights_sha256':P.FL2VA_ADAPTER_SHA256,
+       'pipeline_sha256':R.PINNED_PIPELINE_SHA256,'nan_shim_sha256':NAN_PIN,'nan_proof_sha256':R.sha256_file(guard/'exact-nan-322.json'),
+       'modified_runtime_sources':{n:hashlib.sha256(v).hexdigest() for n,v in changes.items()},
+       'source_runtime_modified':False,'served':False}
+    local_nan=pkg/'pika_private_nan.py'
+    if local_nan.exists() or local_nan.is_symlink():raise R.PrivateRuntimeError('choose a fresh private copied source bundle')
+    with local_nan.open('xb') as f:f.write(shim.read_bytes())
+    shutil.copytree(source,target,symlinks=True,copy_function=os.link)
+    for n,value in changes.items():
+        dst=target/'omni/vllm_omni'/n
+        if dst.resolve()!=dst:raise R.PrivateRuntimeError('refuse redirected private destination')
+        pending=dst.with_suffix('.pika-pending')
+        with pending.open('xb') as f:f.write(value)
+        os.replace(pending,dst)
+    with (target/'pika-private-runtime.json').open('x') as f:json.dump(s,f,indent=2,sort_keys=True)
+    return s
+
+
+def scoped_stream_decode(pipeline):
+    """Guard exactly this pipeline instance's native decoder, not checkpoint files."""
+    from pika_private_nan import half_nan_scope
+
+    original=pipeline.decode_to_mp4
+    def decode(*args,**kwargs):
+        with half_nan_scope() as stats:
+            result=original(*args,**kwargs)
+        print('H3_PIKA_VAE_NAN '+json.dumps({'calls':stats['calls'],'model':ALIAS},sort_keys=True),flush=True)
+        return result
+    return decode
+
+
 def attach(pipeline, manager, *, source):
     """Use exact native object identities; caller owns lifecycle/served alias.
 
@@ -161,7 +246,7 @@ def attach(pipeline, manager, *, source):
     if source!=Path(inspect.getsourcefile(type(pipeline))).resolve():raise R.PrivateRuntimeError('wrong bound pipeline source')
     R.verify_pinned_pipeline(source)
     if hasattr(pipeline,'_pika_model'):raise R.PrivateRuntimeError('separate new private pipeline instance required')
-    old_loader,old_validate,old_diffuse=[getattr(pipeline,x) for x in ('_load_diffusion_lora_adapter','_validate_diffusion_lora_binding','diffuse')]
+    old_loader,old_validate,old_diffuse,old_decode=[getattr(pipeline,x) for x in ('_load_diffusion_lora_adapter','_validate_diffusion_lora_binding','diffuse','decode_to_mp4')]
     before=R.classifier_snapshot(pipeline)
     def loader(**kw):
         model,helper=bind_adapter(pipeline,**kw)
@@ -177,9 +262,9 @@ def attach(pipeline, manager, *, source):
         if not hasattr(pipeline,'_pika_model'):raise R.PrivateRuntimeError('Pika was not activated')
         R.assert_classifiers_untouched(pipeline,before,adapter_id=pipeline._pika_model.id)
         return runtime_request(pipeline,manager,pipeline._pika_model.loras,kw,torch=torch)
-    slots=('_load_diffusion_lora_adapter','_validate_diffusion_lora_binding','diffuse')
-    for n,fn in zip(slots,(loader,validate,request)):object.__setattr__(pipeline,n,fn)
+    slots=('_load_diffusion_lora_adapter','_validate_diffusion_lora_binding','diffuse','decode_to_mp4')
+    for n,fn in zip(slots,(loader,validate,request,scoped_stream_decode(pipeline))):object.__setattr__(pipeline,n,fn)
     def restore():
-        for n,fn in zip(slots,(old_loader,old_validate,old_diffuse)):object.__setattr__(pipeline,n,fn)
+        for n,fn in zip(slots,(old_loader,old_validate,old_diffuse,old_decode)):object.__setattr__(pipeline,n,fn)
         if hasattr(pipeline,'_pika_model'):object.__delattr__(pipeline,'_pika_model')
     return restore
