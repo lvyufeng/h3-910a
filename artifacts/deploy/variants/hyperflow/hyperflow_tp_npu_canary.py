@@ -18,7 +18,7 @@ a transformer and it authorizes **no tolerance**: it reports, separately and exp
   ``total_error``  = TP2 - TP0
 
 Guards (fail closed, structured JSON, exit codes 2 args/env, 3 torch, 4 collectives, 5 budget,
-6 weights/pins, 8 arithmetic):
+6 weights/pins, 8 arithmetic, 9 deferred gating):
 
 * exactly two ranks, one NPU each (``LOCAL_RANK``), HCCL backend only unless ``--self-check``;
 * the eight release files are SHA-verified through ``verified-pins.json`` (only the files this
@@ -30,6 +30,10 @@ Guards (fail closed, structured JSON, exit codes 2 args/env, 3 torch, 4 collecti
 * bounded memory: measured free NPU memory vs estimated canary bytes, no CPU runtime offload
   (weights go straight to the NPU; no CPU copies retained after the reference is computed);
 * clocks and actual collective hits are recorded (counts + bytes + wall time per path).
+
+Arithmetic guards (replica cross-rank identity and shard reconstruction) **do not abort**: every
+path runs to completion first, then ``gating`` reports any failure with its full evidence and the
+process exits 9 with ``ok=false``. No tolerance is inferred from a mismatch.
 
 Run (lead, when the device pair is free):
 
@@ -74,6 +78,7 @@ EXIT_COLLECTIVES = 4
 EXIT_BUDGET = 5
 EXIT_WEIGHTS = 6
 EXIT_ARITHMETIC = 8
+EXIT_GATE = 9
 
 
 class CanaryError(RuntimeError):
@@ -422,6 +427,26 @@ class NumpyOps:
     def synchronize(self) -> None:
         return None
 
+    def to_numpy(self, array):
+        return np.asarray(array, dtype=np.float64)
+
+    def equal(self, left, right) -> bool:
+        return bool(np.array_equal(left, right))
+
+    def zeros_like(self, array):
+        return np.zeros_like(array)
+
+    def narrow(self, array, axis: int, start: int, end: int | None = None):
+        if end is None:
+            end = array.shape[axis]
+        index = [slice(None)] * array.ndim
+        index[axis] = slice(start, end)
+        return array[tuple(index)]
+
+    def broadcast(self, array, src: int = 0):
+        self._count("broadcast", array.size * array.dtype.itemsize)
+        return array
+
     def stats(self) -> dict[str, Any]:
         return {"backend": self.name, "calls": dict(self.calls),
                 "bytes": dict(self.bytes)}
@@ -478,14 +503,14 @@ class TorchOps:
         """Rank r contributes only its own ``partials[r]``; the rest are simulated locally."""
         own = partials[self.dist.get_rank()]
         self._count("all_reduce", own.numel() * own.element_size())
-        total = own.clone()
+        total = own.contiguous().clone()
         self.dist.all_reduce(total, op=self.dist.ReduceOp.SUM)
         return total
 
     def all_gather(self, locals_: Sequence, axis: int):
         """Rank r contributes only its own ``locals_[rank]``; result is the full tile."""
         torch = self.torch
-        own = locals_[self.dist.get_rank()]
+        own = locals_[self.dist.get_rank()].contiguous()
         self._count("all_gather", own.numel() * own.element_size())
         gathered = [torch.empty_like(own) for _ in range(self.dist.get_world_size())]
         self.dist.all_gather(gathered, own)
@@ -493,6 +518,7 @@ class TorchOps:
 
     def replicate_parallel(self, array):
         torch = self.torch
+        array = array.contiguous()
         self._count("all_gather", array.numel() * array.element_size())
         gathered = [torch.empty_like(array) for _ in range(self.dist.get_world_size())]
         self.dist.all_gather(gathered, array)
@@ -509,6 +535,25 @@ class TorchOps:
     def synchronize(self) -> None:
         if hasattr(self.torch, "npu"):
             self.torch.npu.synchronize()
+
+    def to_numpy(self, array):
+        return array.float().cpu().numpy().astype(np.float64)
+
+    def equal(self, left, right) -> bool:
+        return bool(left.shape == right.shape and self.torch.equal(left, right))
+
+    def zeros_like(self, array):
+        return self.torch.zeros_like(array)
+
+    def narrow(self, array, axis: int, start: int, end: int | None = None):
+        index = [slice(None)] * array.ndim
+        index[axis] = slice(start, end)
+        return array[tuple(index)]
+
+    def broadcast(self, array, src: int = 0):
+        self._count("broadcast", array.numel() * array.element_size())
+        self.dist.broadcast(array, src=src)
+        return array
 
     def stats(self) -> dict[str, Any]:
         return {"backend": self.name, "calls": dict(self.calls),
@@ -613,6 +658,222 @@ def expected_call_report(actual: Mapping[str, int], expected: Mapping[str, int]
 
 
 # ---------------------------------------------------------------------------
+# Shared wiring: operands, references, path execution, guards, gating
+# ---------------------------------------------------------------------------
+def build_operands(selection: Mapping[str, Any], tokens: int, make) -> dict[str, Any]:
+    """One input per projection, sized from *that projection's* weight in_features.
+
+    This is the fix for the first device run: the replica input is (tokens, 5120), the AdaLN
+    split-input is (tokens, 16) and the Q low-rank input is (tokens, 5376). Slicing one shared
+    (tokens, 5120) tensor fed 2560 features into a weight expecting 8 and is exactly the CANN
+    failure this builder prevents.
+    """
+    operands: dict[str, Any] = {}
+    for key, tensors in selection["projections"].items():
+        weight = next(tensor for tensor in tensors if not tensor["name"].endswith(".bias"))
+        in_features = int(weight["global_shape"][1])
+        operands[key] = make((int(tokens), in_features))
+    return operands
+
+
+def operand_shape_guard(selection: Mapping[str, Any], operands: Mapping[str, Any]
+                        ) -> dict[str, Any]:
+    """Each operand's last dimension must equal its projection's weight in_features."""
+    guard: dict[str, Any] = {}
+    for key, tensors in selection["projections"].items():
+        weight = next(tensor for tensor in tensors
+                      if not tensor["name"].endswith(".bias"))
+        expected = int(weight["global_shape"][1])
+        actual = int(operands[key].shape[-1])
+        guard[key] = {"weight": weight["name"], "in_features": expected,
+                      "operand_shape": list(operands[key].shape),
+                      "ok": actual == expected}
+    return guard
+
+
+def reference_arrays(selection: Mapping[str, Any], stored: Mapping[str, np.ndarray],
+                     operands: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Independent NumPy FP64 reference for every path, from stored values and *its own* input."""
+    references: dict[str, np.ndarray] = {}
+    replica = selection["projections"]["replica_control"]
+    references["replica_control"] = _numpy_ref_linear(
+        operands["replica_control"], stored[replica[0]["name"]],
+        stored[replica[1]["name"]] if len(replica) > 1 else None,
+    )
+    split = selection["projections"]["split_input"]
+    references["split_input"] = _numpy_ref_linear(
+        operands["split_input"], stored[split[0]["name"]],
+        stored[split[1]["name"]] if len(split) > 1 else None,
+    )
+    lowrank = selection["projections"]["lowrank_q"]
+    references["lowrank_q"] = _numpy_ref_linear(
+        _numpy_ref_linear(operands["lowrank_q"], stored[lowrank[0]["name"]]),
+        stored[lowrank[1]["name"]],
+    )
+    return references
+
+
+def _weights_by_name(selection: Mapping[str, Any], weights: Mapping[str, Any]) -> dict[str, Any]:
+    found = {}
+    for tensors in selection["projections"].values():
+        for tensor in tensors:
+            if tensor["name"] not in weights:
+                raise CanaryError(EXIT_WEIGHTS, "execute",
+                                  f"missing weight {tensor['name']} for execution")
+            found[tensor["name"]] = weights[tensor["name"]]
+    return found
+
+
+def execute_paths(ops, selection: Mapping[str, Any], operands: Mapping[str, Any],
+                  weights: Mapping[str, Any]) -> dict[str, Any]:
+    """Run all three paths on any operand, sharing one implementation with the self-check."""
+    resolved = _weights_by_name(selection, weights)
+    outputs: dict[str, Any] = {}
+    tp1: dict[str, Any] = {}
+    collectives: dict[str, Any] = {}
+    timings: dict[str, float] = {}
+
+    # replica control: dense on both ranks, plus a gather for the cross-rank identity check
+    replica = selection["projections"]["replica_control"]
+    replica_bias = resolved[replica[1]["name"]] if len(replica) > 1 else None
+    before = _snapshot(ops)
+    started = time.perf_counter()
+    y_rep, calls = run_replica(ops, operands["replica_control"],
+                               resolved[replica[0]["name"]], replica_bias)
+    y_tp1_rep = (ops.add_bias(ops.linear(operands["replica_control"],
+                                         resolved[replica[0]["name"]]), replica_bias)
+                 if replica_bias is not None
+                 else ops.linear(operands["replica_control"], resolved[replica[0]["name"]]))
+    replica_gathered = ops.replicate_parallel(y_rep)
+    ops.synchronize()
+    timings["replica_control"] = round(time.perf_counter() - started, 3)
+    outputs["replica_control"] = y_rep
+    tp1["replica_control"] = y_tp1_rep
+    collectives["replica_control"] = expected_call_report(
+        _delta(ops.calls, before), {"all_reduce": 0, "all_gather": 1})
+
+    # explicit split-input projection (rowwise_split_input)
+    split = selection["projections"]["split_input"]
+    split_bias = resolved[split[1]["name"]] if len(split) > 1 else None
+    before = _snapshot(ops)
+    started = time.perf_counter()
+    y_split, calls = run_split_input(ops, operands["split_input"],
+                                     resolved[split[0]["name"]], split_bias)
+    y_tp1_split = (ops.add_bias(ops.linear(operands["split_input"],
+                                           resolved[split[0]["name"]]), split_bias)
+                   if split_bias is not None
+                   else ops.linear(operands["split_input"], resolved[split[0]["name"]]))
+    ops.synchronize()
+    timings["split_input"] = round(time.perf_counter() - started, 3)
+    outputs["split_input"] = y_split
+    tp1["split_input"] = y_tp1_split
+    collectives["split_input"] = expected_call_report(
+        _delta(ops.calls, before), calls["expected_calls"])
+
+    # Q low-rank: down=row over features, up=column over rows, rank-64 zero padding
+    lowrank = selection["projections"]["lowrank_q"]
+    padded_rank = selection["padded_rank"]
+    before = _snapshot(ops)
+    started = time.perf_counter()
+    y_lowrank, down_padded, up_padded, calls = run_lowrank(
+        ops, operands["lowrank_q"], resolved[lowrank[0]["name"]],
+        resolved[lowrank[1]["name"]], padded_rank)
+    y_tp1_lowrank = run_dense(ops, operands["lowrank_q"],
+                              resolved[lowrank[0]["name"]], resolved[lowrank[1]["name"]])
+    y_dense_padded = run_dense(ops, operands["lowrank_q"], down_padded, up_padded)
+    ops.synchronize()
+    timings["lowrank_q"] = round(time.perf_counter() - started, 3)
+    outputs["lowrank_q"] = y_lowrank
+    tp1["lowrank_q"] = y_tp1_lowrank
+    collectives["lowrank_q"] = expected_call_report(
+        _delta(ops.calls, before), calls["expected_calls"])
+
+    return {
+        "outputs": outputs,
+        "tp1": tp1,
+        "dense_padded": y_dense_padded,
+        "padded": {"down": down_padded, "up": up_padded},
+        "replica_gathered": replica_gathered,
+        "collectives": collectives,
+        "timings": timings,
+    }
+
+
+def cross_rank_checks(ops, execution: Mapping[str, Any], tokens: int) -> dict[str, Any]:
+    """Replica control must be identical on both ranks (reported, not tolerated)."""
+    gathered = execution["replica_gathered"]
+    left = ops.narrow(gathered, 0, 0, tokens)
+    right = ops.narrow(gathered, 0, tokens, 2 * tokens)
+    comparison = compare(ops.to_numpy(left), ops.to_numpy(right))
+    return {"guard": "replica_cross_rank_identical", "identical": ops.equal(left, right),
+            "comparison": comparison,
+            "note": "a mismatch is reported as a guard failure after all arithmetic runs"}
+
+
+def reconstruction_checks(ops, selection: Mapping[str, Any], execution: Mapping[str, Any]
+                          ) -> dict[str, Any]:
+    """Gather the two local shards and require bit-exact equality with the padded tensors."""
+    padded = execution["padded"]
+    checkpoint_rank = selection["checkpoint_rank"]
+    down_gathered = ops.all_gather(ops.split(padded["down"], WORLD_SIZE, axis=1), axis=1)
+    up_gathered = ops.all_gather(ops.split(padded["up"], WORLD_SIZE, axis=0), axis=0)
+    down_pad = ops.narrow(padded["down"], 0, checkpoint_rank)
+    up_pad = ops.narrow(padded["up"], 1, checkpoint_rank)
+    checks = {
+        "padded_rank": selection["padded_rank"],
+        "checkpoint_rank": checkpoint_rank,
+        "padding_rows": selection["padding_rows"],
+        "down_reconstructed_exact": ops.equal(down_gathered, padded["down"]),
+        "up_reconstructed_exact": ops.equal(up_gathered, padded["up"]),
+        "down_zero_padding_exact": ops.equal(down_pad, ops.zeros_like(down_pad)),
+        "up_zero_padding_exact": ops.equal(up_pad, ops.zeros_like(up_pad)),
+    }
+    return checks
+
+
+def path_metrics(selection: Mapping[str, Any], execution: Mapping[str, Any],
+                 references: Mapping[str, np.ndarray], ops) -> dict[str, Any]:
+    """Compute the per-path metric decomposition from the shared execution output."""
+    metrics: dict[str, Any] = {}
+    for key in ("replica_control", "split_input", "lowrank_q"):
+        metrics[key] = metrics_for_path(
+            reference_fp64=references[key],
+            tp1_dense_fp16=ops.to_numpy(execution["tp1"][key]),
+            tp2_sharded_fp16=ops.to_numpy(execution["outputs"][key]),
+            dense_padded_fp16=(ops.to_numpy(execution["dense_padded"])
+                               if key == "lowrank_q" else None),
+        )
+        metrics[key]["collectives"] = execution["collectives"][key]
+    metrics["lowrank_q"]["algebra"] = (
+        "down: x[:, in/2] @ down[pad, in/2].T -> all_reduce sum -> rank vector; "
+        "up: rank_vector @ up[out/2, pad].T -> all_gather along output -> full output; "
+        "both factors zero-padded to the rank-64 geometry before sharding."
+    )
+    return metrics
+
+
+def evaluate_gates(*, paths: Mapping[str, Any], cross_rank: Mapping[str, Any],
+                   reconstruction: Mapping[str, Any],
+                   extra_failures: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """Gate only after every path has run; report failures, never apply a tolerance."""
+    failures: list[dict[str, Any]] = [dict(item) for item in extra_failures]
+    if not cross_rank.get("identical"):
+        failures.append({"guard": cross_rank.get("guard", "replica_cross_rank_identical"),
+                         "detail": cross_rank.get("comparison")})
+    for name, value in reconstruction.items():
+        if name.endswith("_exact") and value is not True:
+            failures.append({"guard": f"reconstruction.{name}", "detail": value})
+    return {
+        "passed": not failures,
+        "failures": failures,
+        "paths_evaluated": sorted(paths),
+        "note": "all arithmetic finished before gating; failures are reported, "
+                "no tolerance is inferred from these numbers",
+        "tolerance_authorized": False,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Self check: the full algorithm on synthetic weights with real TP2 shapes (no device)
 # ---------------------------------------------------------------------------
 def _snapshot(ops) -> dict[str, int]:
@@ -631,109 +892,53 @@ def _numpy_ref_linear(x: np.ndarray, weight: np.ndarray, bias: np.ndarray | None
 
 
 def run_self_check(args) -> dict[str, Any]:
+    """Synthetic-weight run through the *same* operand builder, execution and gating code."""
     plan = build_plan(WORLD_SIZE)
     selection = select_projection(plan)
     estimate = estimate_canary_bytes(selection)
     rng = np.random.default_rng(args.seed)
     ops = NumpyOps()
+    stored: dict[str, np.ndarray] = {}
+    for tensors in selection["projections"].values():
+        for tensor in tensors:
+            shape = tuple(tensor["global_shape"])
+            if tensor["name"].endswith(".bias"):
+                stored[tensor["name"]] = rng.normal(0.0, 0.02, size=shape)
+            else:
+                stored[tensor["name"]] = rng.normal(0.0, 0.02, size=shape)
+    operands = build_operands(selection, args.tokens,
+                              lambda shape: rng.normal(0.0, 0.1, size=shape))
+    execution = execute_paths(ops, selection, operands, stored)
+    references = reference_arrays(
+        selection, stored, {key: value for key, value in operands.items()})
+    cross_rank = cross_rank_checks(ops, execution, args.tokens)
+    reconstruction = reconstruction_checks(ops, selection, execution)
+    metrics = path_metrics(selection, execution, references, ops)
+    gates = evaluate_gates(paths=metrics, cross_rank=cross_rank,
+                           reconstruction=reconstruction)
     report: dict[str, Any] = {
         "mode": "self-check (synthetic weights, real TP2 shapes, numpy; no device)",
-        "ok": True,
+        "ok": gates["passed"],
         "selection": selection,
         "estimate": estimate,
-        "collectives": {},
-        "timing": {},
-        "paths": {},
-        "guards": {"pins": "not checked in self-check", "headers": "not checked",
-                   "weight_reconstruction": {}, "cpu_weight_offload": False},
+        "operands": {key: list(value.shape) for key, value in operands.items()},
+        "paths": metrics,
+        "collectives": ops.stats(),
+        "timing": execution["timings"],
+        "guards": {
+            "pins": "not checked in self-check",
+            "headers": "not checked",
+            "replica_cross_rank": cross_rank,
+            "weight_reconstruction": reconstruction,
+            "cpu_weight_offload": False,
+        },
+        "gating": gates,
         "statement": (
             "mathematically equivalent arithmetic with dtype, padding and reduction/tiling "
-            "differences reported separately; self-check validates the algorithm and CLI only "
-            "and authorizes no tolerance."
+            "differences reported separately; self-check validates the same operand/execution/"
+            "gating wiring as the device path and authorizes no tolerance."
         ),
     }
-
-    # --- replica control -----------------------------------------------------
-    replica = [t for t in selection["projections"]["replica_control"]
-               if t["name"].endswith(".weight")][0]
-    bias_name = replica["bias_name"] if "bias_name" in replica else None
-    bias_tensor = None
-    for tensor in selection["projections"]["replica_control"]:
-        if tensor["name"].endswith(".bias"):
-            bias_tensor = tensor
-    x_rep = rng.normal(0.0, 0.1, size=(args.tokens, replica["global_shape"][1]))
-    w_rep = rng.normal(0.0, 0.02, size=tuple(replica["global_shape"]))
-    b_rep = (rng.normal(0.0, 0.02, size=(replica["global_shape"][0],))
-             if bias_tensor is not None else None)
-    before = _snapshot(ops)
-    started = time.perf_counter()
-    y_rep, calls = run_replica(ops, x_rep, w_rep, b_rep)
-    report["timing"]["replica_control"] = round(time.perf_counter() - started, 5)
-    replica_calls = _delta(ops.calls, before)
-    ref_rep = _numpy_ref_linear(x_rep, w_rep, b_rep)
-    twin = ops.replicate_parallel(y_rep)
-    cross = compare(twin[: len(y_rep)], twin[len(y_rep):])
-    report["paths"]["replica_control"] = metrics_for_path(
-        reference_fp64=ref_rep, tp1_dense_fp16=y_rep, tp2_sharded_fp16=y_rep)
-    report["paths"]["replica_control"]["cross_rank"] = cross
-    report["paths"]["replica_control"]["collectives"] = expected_call_report(
-        replica_calls, calls["expected_calls"])
-
-    # --- split input ---------------------------------------------------------
-    split = [t for t in selection["projections"]["split_input"]
-             if t["name"].endswith(".weight")][0]
-    x_split = rng.normal(0.0, 0.1, size=(args.tokens, split["global_shape"][1]))
-    w_split = rng.normal(0.0, 0.02, size=tuple(split["global_shape"]))
-    split_bias = None
-    for tensor in selection["projections"]["split_input"]:
-        if tensor["name"].endswith(".bias"):
-            split_bias = rng.normal(0.0, 0.02, size=(split["global_shape"][0],))
-    before = _snapshot(ops)
-    started = time.perf_counter()
-    y_split, calls = run_split_input(ops, x_split, w_split, split_bias)
-    report["timing"]["split_input"] = round(time.perf_counter() - started, 5)
-    split_calls = _delta(ops.calls, before)
-    dense_split = _numpy_ref_linear(x_split, w_split, split_bias)
-    report["paths"]["split_input"] = metrics_for_path(
-        reference_fp64=dense_split, tp1_dense_fp16=dense_split, tp2_sharded_fp16=y_split)
-    report["paths"]["split_input"]["collectives"] = expected_call_report(
-        split_calls, calls["expected_calls"])
-
-    # --- low-rank Q: down=row, up=column, rank-64 padding --------------------
-    lowrank = selection["projections"]["lowrank_q"]
-    down_shape = tuple(lowrank[0]["global_shape"])
-    up_shape = tuple(lowrank[1]["global_shape"])
-    x_lr = rng.normal(0.0, 0.1, size=(args.tokens, down_shape[1]))
-    down = rng.normal(0.0, 0.02, size=down_shape)
-    up = rng.normal(0.0, 0.02, size=up_shape)
-    padded_rank = selection["padded_rank"]
-    before = _snapshot(ops)
-    started = time.perf_counter()
-    y_lr, down_padded, up_padded, calls = run_lowrank(ops, x_lr, down, up, padded_rank)
-    y_dense = run_dense(ops, x_lr, down, up)
-    y_dense_padded = run_dense(ops, x_lr, down_padded, up_padded)
-    report["timing"]["lowrank_q"] = round(time.perf_counter() - started, 5)
-    lowrank_calls = _delta(ops.calls, before)
-    ref_lr = _numpy_ref_linear(
-        _numpy_ref_linear(x_lr, down), up)
-    zero_ok = bool(np.all(down_padded[selection["checkpoint_rank"]:] == 0)
-                   and np.all(up_padded[:, selection["checkpoint_rank"]:] == 0))
-    report["guards"]["weight_reconstruction"]["lowrank_q"] = {
-        "padded_rank": padded_rank, "checkpoint_rank": selection["checkpoint_rank"],
-        "padding_rows": selection["padding_rows"], "zero_padding_exact": zero_ok,
-        "down_padded": list(down_padded.shape), "up_padded": list(up_padded.shape),
-    }
-    report["paths"]["lowrank_q"] = metrics_for_path(
-        reference_fp64=ref_lr, tp1_dense_fp16=y_dense, tp2_sharded_fp16=y_lr,
-        dense_padded_fp16=y_dense_padded)
-    report["paths"]["lowrank_q"]["collectives"] = expected_call_report(
-        lowrank_calls, calls["expected_calls"])
-    report["paths"]["lowrank_q"]["algebra"] = (
-        "down: x[:, in/2] @ down[pad, in/2].T -> all_reduce sum -> rank vector; "
-        "up: rank_vector @ up[out/2, pad].T -> all_gather along output -> full output; "
-        "both factors zero-padded to the rank-64 geometry before sharding."
-    )
-    report["collectives"] = ops.stats()
     return report
 
 
@@ -884,141 +1089,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
 
         ops = TorchOps(torch, dist, f"npu:{local_rank}")
-        generator = torch.Generator(device="cpu").manual_seed(args.seed)
-        in_features = selection["projections"]["replica_control"][0]["global_shape"][1]
-        x = torch.randn(args.tokens, in_features, generator=generator,
-                        dtype=torch.float32).to(compute_dtype).to(device)
-        dist.broadcast(x, src=0)
-        report["x"] = {"shape": list(x.shape), "dtype": str(x.dtype), "broadcast_from": 0}
-        x_np = x.float().cpu().numpy().astype(np.float64)
 
         stage = "arithmetic"
-        report["paths"] = {}
-        report["timing"] = {}
-        report["guards"] = {"weight_reconstruction": {}, "collective_calls": {}}
+        operands: dict[str, Any] = {}
+        generator_base = args.seed
+        for index, (key, _tensors) in enumerate(selection["projections"].items()):
+            generator = torch.Generator(device="cpu").manual_seed(generator_base + index)
+            weight = next(t for t in selection["projections"][key]
+                          if not t["name"].endswith(".bias"))
+            shape = (args.tokens, int(weight["global_shape"][1]))
+            operand = torch.randn(*shape, generator=generator, dtype=torch.float32)
+            operand = operand.to(compute_dtype).to(device)
+            operands[key] = ops.broadcast(operand, src=0)
+        report["operands"] = {key: {"shape": list(value.shape), "dtype": str(value.dtype),
+                                    "broadcast_from": 0}
+                              for key, value in operands.items()}
+        report["operand_guard"] = operand_shape_guard(selection, operands)
+        if not all(item["ok"] for item in report["operand_guard"].values()):
+            raise CanaryError(EXIT_ARGS, "operands",
+                              "operand in_features do not match their projection weights",
+                              operand_guard=report["operand_guard"])
 
-        # replica control (dense on both ranks; no sharding)
-        replica = selection["projections"]["replica_control"]
-        w_rep = loaded[replica[0]["name"]]
-        b_rep = loaded[replica[1]["name"]] if len(replica) > 1 else None
-        before = _snapshot(ops)
-        started = time.perf_counter()
-        y_rep, calls = run_replica(ops, x, w_rep, b_rep)
-        y_tp1_rep = (ops.add_bias(ops.linear(x, w_rep), b_rep) if b_rep is not None
-                     else ops.linear(x, w_rep))
-        ops.synchronize()
-        report["timing"]["replica_control"] = round(time.perf_counter() - started, 3)
-        replica_calls = _delta(ops.calls, before)
-        gathered_rep = ops.replicate_parallel(y_rep)
-        tokens = y_rep.shape[0]
-        report["paths"]["replica_control"] = metrics_for_path(
-            reference_fp64=_numpy_ref_linear(
-                x_np, numpy_refs[replica[0]["name"]],
-                numpy_refs[replica[1]["name"]] if len(replica) > 1 else None),
-            tp1_dense_fp16=y_tp1_rep.float().cpu().numpy(),
-            tp2_sharded_fp16=y_rep.float().cpu().numpy(),
+        execution = execute_paths(ops, selection, operands, loaded)
+        references = reference_arrays(
+            selection, numpy_refs,
+            {key: ops.to_numpy(value) for key, value in operands.items()},
         )
-        report["paths"]["replica_control"]["cross_rank"] = compare(
-            gathered_rep[:tokens].float().cpu().numpy(),
-            gathered_rep[tokens:].float().cpu().numpy(),
-        )
-        report["paths"]["replica_control"]["collectives"] = expected_call_report(
-            replica_calls, calls["expected_calls"])
-
-        # split-input projection
-        split = selection["projections"]["split_input"]
-        w_split = loaded[split[0]["name"]]
-        b_split = loaded[split[1]["name"]] if len(split) > 1 else None
-        before = _snapshot(ops)
-        started = time.perf_counter()
-        y_split, calls = run_split_input(ops, x, w_split, b_split)
-        y_tp1_split = (ops.add_bias(ops.linear(x, w_split), b_split) if b_split is not None
-                       else ops.linear(x, w_split))
-        ops.synchronize()
-        report["timing"]["split_input"] = round(time.perf_counter() - started, 3)
-        split_calls = _delta(ops.calls, before)
-        report["paths"]["split_input"] = metrics_for_path(
-            reference_fp64=_numpy_ref_linear(
-                x_np, numpy_refs[split[0]["name"]],
-                numpy_refs[split[1]["name"]] if len(split) > 1 else None),
-            tp1_dense_fp16=y_tp1_split.float().cpu().numpy(),
-            tp2_sharded_fp16=y_split.float().cpu().numpy(),
-        )
-        report["paths"]["split_input"]["collectives"] = expected_call_report(
-            split_calls, calls["expected_calls"])
-
-        # low-rank Q: down=row, up=column, rank-64 zero padding
-        lowrank = selection["projections"]["lowrank_q"]
-        down = loaded[lowrank[0]["name"]]
-        up = loaded[lowrank[1]["name"]]
-        padded_rank = selection["padded_rank"]
-        before = _snapshot(ops)
-        started = time.perf_counter()
-        y_tp2, down_padded, up_padded, calls = run_lowrank(ops, x, down, up, padded_rank)
-        y_tp1 = run_dense(ops, x, down, up)
-        y_dense_padded = run_dense(ops, x, down_padded, up_padded)
-        ops.synchronize()
-        report["timing"]["lowrank_q"] = round(time.perf_counter() - started, 3)
-        lowrank_calls = _delta(ops.calls, before)
-        ref_lowrank = _numpy_ref_linear(
-            _numpy_ref_linear(x_np, numpy_refs[lowrank[0]["name"]]),
-            numpy_refs[lowrank[1]["name"]],
-        )
-        report["paths"]["lowrank_q"] = metrics_for_path(
-            reference_fp64=ref_lowrank,
-            tp1_dense_fp16=y_tp1.float().cpu().numpy(),
-            tp2_sharded_fp16=y_tp2.float().cpu().numpy(),
-            dense_padded_fp16=y_dense_padded.float().cpu().numpy(),
-        )
-        report["paths"]["lowrank_q"]["collectives"] = expected_call_report(
-            lowrank_calls, calls["expected_calls"])
-
-        # weight reconstruction / zero-padding guards
-        down_gathered = ops.all_gather(ops.split(down_padded, WORLD_SIZE, axis=1), axis=1)
-        up_gathered = ops.all_gather(ops.split(up_padded, WORLD_SIZE, axis=0), axis=0)
-        down_pad_ok = bool(torch.equal(
-            down_padded[selection["checkpoint_rank"]:],
-            torch.zeros_like(down_padded[selection["checkpoint_rank"]:])))
-        up_pad_ok = bool(torch.equal(
-            up_padded[:, selection["checkpoint_rank"]:],
-            torch.zeros_like(up_padded[:, selection["checkpoint_rank"]:])))
-        reconstruction = {
-            "padded_rank": padded_rank,
-            "checkpoint_rank": selection["checkpoint_rank"],
-            "padding_rows": selection["padding_rows"],
-            "down_reconstructed_exact": bool(
-                down_gathered.shape == down_padded.shape
-                and torch.equal(down_gathered, down_padded)),
-            "up_reconstructed_exact": bool(
-                up_gathered.shape == up_padded.shape
-                and torch.equal(up_gathered, up_padded)),
-            "down_zero_padding_exact": down_pad_ok,
-            "up_zero_padding_exact": up_pad_ok,
+        paths = path_metrics(selection, execution, references, ops)
+        cross_rank = cross_rank_checks(ops, execution, args.tokens)
+        reconstruction = reconstruction_checks(ops, selection, execution)
+        gates = evaluate_gates(paths=paths, cross_rank=cross_rank,
+                               reconstruction=reconstruction)
+        report["paths"] = paths
+        report["timing"] = execution["timings"]
+        report["guards"] = {
+            "operand_shapes": report["operand_guard"],
+            "replica_cross_rank": cross_rank,
+            "weight_reconstruction": reconstruction,
+            "cpu_weight_offload": False,
         }
-        report["guards"]["weight_reconstruction"]["lowrank_q"] = reconstruction
-        replica_identical = bool(
-            torch.equal(gathered_rep[:tokens], gathered_rep[tokens:])
-        )
-        report["guards"]["weight_reconstruction"]["replica_cross_rank_identical"] = (
-            replica_identical
-        )
-        if not all((reconstruction["down_reconstructed_exact"],
-                    reconstruction["up_reconstructed_exact"], down_pad_ok, up_pad_ok)):
-            raise CanaryError(EXIT_WEIGHTS, "guards",
-                              "weight reconstruction / zero-padding guard failed",
-                              reconstruction=reconstruction)
-
-        numpy_refs.clear()
+        report["gating"] = gates
         report["collectives"] = ops.stats()
-        report["ok"] = True
-        report["stage"] = "done"
-        report["statement"] = (
-            "two-rank 910A projection canary on real pinned weights: mathematically "
-            "equivalent arithmetic with dtype, padding and reduction/tiling errors reported "
-            "separately. Not a transformer; no tolerance is authorized by this report."
-        )
-        report["peer"] = {"rank": rank, "world_size": dist.get_world_size(),
-                          "replica_cross_rank_identical": replica_identical}
         rank_out = None if args.out is None else f"{args.out}.rank{rank}.json"
         _emit(report, rank_out)
         dist.barrier()
@@ -1040,7 +1151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             _emit(aggregate, args.out)
         dist.destroy_process_group()
-        return 0
+        return 0 if gates["passed"] else EXIT_GATE
     except CanaryError as failure:
         report.update({"ok": False, "stage": failure.stage,
                        "error": {"code": failure.code, "stage": failure.stage,

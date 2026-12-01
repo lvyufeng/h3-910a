@@ -23,7 +23,24 @@ from video_job import NoRedirect, fetch_video, json_request, multipart, wait_for
 ALIAS = "minimax-h3-singularity-v2-ref2va"
 BASE = "http://127.0.0.1:28476/v1"
 OUT = Path("/data2/h3-variants-323-singularity-run")
+TP8_OUT=Path('/data2/h3-variants-323-singularity-tp8-run')
+REFPAD_OUT=Path('/data2/h3-variants-323-singularity-refpad-live-run')
+FAILED_JOB='video_gen_7fc2fea3f5924dddb3130537874d2556'
 FRAMES = {5: 124, 10: 243}
+
+
+def select_endpoint(after_tp2_oom=False, after_reflection_failure=False):
+    if after_reflection_failure:
+        failure=json.loads((TP8_OUT/'singularity-smoke-receipt.json').read_bytes())
+        if (failure.get('job_id')!=FAILED_JOB or failure.get('ended',{}).get('status')!='failed'
+            or 'reflection_pad3d' not in (failure['ended'].get('error') or {}).get('message','')):
+            raise ValueError('expected the previously reconciled terminal packed reflection failure')
+        return REFPAD_OUT,'http://127.0.0.1:28479/v1'
+    if after_tp2_oom:
+        if not OUT.is_dir() or (OUT/'singularity-submission-attempted.json').exists():
+            raise ValueError('no reconciled pre-submission TP2 failure')
+        return TP8_OUT,'http://127.0.0.1:28478/v1'
+    return OUT,BASE
 
 
 def fields(prompt, seconds=5, size="832x480", seed=323):
@@ -92,18 +109,27 @@ def main():
     p.add_argument("--seed", type=int, default=323)
     p.add_argument("--timeout", type=int, default=5400)
     p.add_argument("--wait-id")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--after-tp2-oom", action="store_true", help="select the separately reconciled resident TP8 endpoint")
+    modes.add_argument("--after-reflection-failure", action="store_true", help="select the bit-checked image-padding recovery")
     a = p.parse_args()
-    if sys.platform != "linux" or socket.gethostname() != "ascend88" or OUT.resolve() != OUT or not OUT.is_dir() or OUT.stat().st_uid != os.getuid() or OUT.stat().st_mode & 0o077 or not 60 <= a.timeout <= 7200:
+    if sys.platform != "linux" or socket.gethostname() != "ascend88":
+        p.error("Only exact private R323 run on authorized ascend88")
+    try:
+        out, base = select_endpoint(a.after_tp2_oom, a.after_reflection_failure)
+    except (OSError, ValueError) as exc:
+        p.error(str(exc))
+    if out.resolve() != out or not out.is_dir() or out.stat().st_uid != os.getuid() or out.stat().st_mode & 0o077 or not 60 <= a.timeout <= 7200:
         p.error("Only exact private R323 run on authorized ascend88")
     os.umask(0o077)
-    media, receipt = OUT / "singularity-smoke.mp4", OUT / "singularity-smoke-receipt.json"
+    media, receipt = out / "singularity-smoke.mp4", out / "singularity-smoke-receipt.json"
     if media.exists() or receipt.exists(): p.error("Use a new run; existing smoke outputs are never overwritten")
     client = request.build_opener(request.ProxyHandler({}), NoRedirect())
-    models = json_request(client, BASE + "/models", timeout=10)
+    models = json_request(client, base + "/models", timeout=10)
     if [m["id"] for m in models["data"]] != [ALIAS]:
         p.error("Live served-model identity differs; no POST submitted")
     form, body, kind, ref = submission(a.prompt, a.image, seconds=a.seconds, size=a.size, seed=a.seed)
-    submitted_file = OUT / "singularity-submitted.json"
+    submitted_file = out / "singularity-submitted.json"
     started = time.monotonic()
     if a.wait_id:
         job = a.wait_id
@@ -112,13 +138,13 @@ def main():
     else:
         # Persist request hash before the single POST. Do not catch and retry an
         # uncertain submission. Operators reconcile saved original server jobs.
-        with (OUT / "singularity-submission-attempted.json").open("x") as handle:
+        with (out / "singularity-submission-attempted.json").open("x") as handle:
             json.dump({"model": ALIAS, "fields": form, "reference": ref, "request_sha256": hashlib.sha256(body).hexdigest()}, handle)
-        submit = json_request(client, BASE + "/videos", timeout=60, data=body, content_type=kind)
+        submit = json_request(client, base + "/videos", timeout=60, data=body, content_type=kind)
         with submitted_file.open("x") as handle: json.dump(submit, handle)
         job = submit["id"]
     print(json.dumps({"job_id": job, "model": ALIAS, "task": "ref2va"}), flush=True)
-    url = BASE + "/videos/" + parse.quote(job, safe="")
+    url = base + "/videos/" + parse.quote(job, safe="")
     final = wait_for_job(client, url, a.timeout, 5)
     result = {"scope": "normal_multipart_ref2va_av_smoke_not_quality_approval", "model": ALIAS, "task": "ref2va",
         "job_id": job, "reference": ref, "fields": form, "client_wall_s": time.monotonic() - started,

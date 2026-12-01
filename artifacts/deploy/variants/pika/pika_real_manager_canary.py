@@ -507,12 +507,17 @@ def _compare_manager(args, report, block, retained, manager, request, device, dt
     wrappers=manager._lora_modules
     report['registered_projection_wrappers']=sorted(wrappers)
     if QKV_PREFIX not in wrappers:raise RuntimeError('real manager did not wrap the grouped QKV projection')
-    bound=block.attn.qkv_proj(x)[0]; wrapper=wrappers[QKV_PREFIX]
+    bound=block.attn.qkv_proj(x)[0]
+    repeat=block.attn.qkv_proj(x)[0]
+    torch.npu.synchronize()
+    wrapper=wrappers[QKV_PREFIX]
     if any(t.device!=device for t in (*wrapper.lora_a_stacked,*wrapper.lora_b_stacked)):
         raise RuntimeError('LoRA factors are not device resident')
     if not all(wrapper._diffusion_lora_active_slices):raise RuntimeError('a Q/K/V projection slice is inactive')
-    fused_all=base.clone(); f32_all=base.float(); per_slice=[]
+    in_place=base.clone()
+    f32_all=base.float(); per_slice=[]
     def diff(y, reference):
+        torch.npu.synchronize()
         return {'differing_half_words':int(y.contiguous().view(torch.int16).ne(reference.contiguous().view(torch.int16)).sum()),
                 'max_abs':float((y.float()-reference.float()).abs().max())}
     with safe_open(str(args.adapter),framework='pt',device='cpu') as src:
@@ -525,26 +530,35 @@ def _compare_manager(args, report, block, retained, manager, request, device, dt
                 raise RuntimeError(f'{module} uploaded factor differs')
             lo,hi=i*7168,(i+1)*7168
             base_i=base[:,lo:hi]; out_i=bound[:,lo:hi]; buffer=x@A.T
-            f=torch.addmm(base_i,buffer,B.T)
-            separate=(base_i + (x@A[:rank].T)@B[:,:rank].T)
-            fused_all[:,lo:hi]=f
+            dest=in_place[:,lo:hi]
+            torch.addmm(dest,buffer,B.T,out=dest)
+            contiguous=base_i.contiguous().clone()
+            torch.addmm(contiguous,buffer,B.T,out=contiguous)
+            allocated=torch.addmm(base_i.contiguous(),buffer,B.T)
+            separate=(base_i.contiguous() + (x@A[:rank].T)@B[:,:rank].T)
             raw=[src.get_tensor(f'transformer_blocks.0.attn.{leaf}.lora_{side}.default.weight') for side in ('A','B')]
             if any(t.dtype!=torch.float32 for t in raw):raise RuntimeError('expected original F32 oracle factors')
             orig_a,orig_b=[t.to(device) for t in raw]
             f32_all[:,lo:hi]=torch.addmm(base_i.float(),x.float()@orig_a.T,orig_b.T)
             per_slice.append({'slice':leaf,'rank':rank,'active_changes':diff(out_i,base_i)['differing_half_words'],
-                              'versus_same_order_fused':diff(out_i,f),'versus_unfused_half':diff(out_i,separate)})
+                              'versus_identical_strided_inplace':diff(out_i,dest),
+                              'versus_zero_offset_inplace':diff(out_i,contiguous),
+                              'versus_allocating_contiguous':diff(out_i,allocated),
+                              'versus_unfused_half':diff(out_i,separate),
+                              'dest_strides':list(dest.stride()),'dest_storage_offset':dest.storage_offset()})
     if not torch.isfinite(bound.float()).all().item() or not all(row['active_changes'] for row in per_slice):
         raise RuntimeError('nonfinite or inactive true QKV')
     report['qkv_slices']=per_slice; report['qkv_words_total']=bound.numel()
-    report['dtype_delta']=declared_dtype_delta(fused_all,f32_all.to(dtype),torch_module=torch)
-    report['dtype_delta']['basis']='fixed Half base and input; true original F32 factors/F32 compute vs FP16 fused; output rounded to Half'
+    report['same_inputs_repeated_manager']=diff(bound,repeat)
+    report['dtype_delta']=declared_dtype_delta(bound,f32_all.to(dtype),torch_module=torch)
+    report['dtype_delta']['basis']='fixed Half base and input; true original F32 factors/F32 compute vs FP16 manager; output rounded to Half'
     manager.set_active_adapter(None)
     restored=diff(block.attn.qkv_proj(x)[0],base)
     report['restore_matches_base']=restored['differing_half_words']==0
     report['restore_diff']=restored
     report['note_fc1']='Only full adapter packing structure (52); no fc1 numeric claim is made'
-    report['passed']=report['restore_matches_base'] and all(not row['versus_same_order_fused']['differing_half_words'] for row in per_slice)
+    report['passed']=(report['restore_matches_base'] and not report['same_inputs_repeated_manager']['differing_half_words']
+                      and all(not row['versus_identical_strided_inplace']['differing_half_words'] for row in per_slice))
     return report
 
 

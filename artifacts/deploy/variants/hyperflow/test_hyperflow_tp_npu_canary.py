@@ -30,6 +30,7 @@ from unittest import mock
 import numpy as np
 
 import hyperflow_tp_npu_canary as canary
+import numpy as _np
 from hyperflow_tp import COLWISE, REPLICATE, ROWWISE, ROWWISE_SPLIT_INPUT, build_plan
 from run_real_forward import sha256_file
 
@@ -86,6 +87,144 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(canary.CanaryError) as ctx:
             canary.select_projection(fake_plan)
         self.assertEqual(ctx.exception.code, canary.EXIT_WEIGHTS)
+
+
+class WiringRegressionTests(unittest.TestCase):
+    """Regression for the first device CANN failure: one x for three different projections."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.selection = canary.select_projection(build_plan(2))
+
+    def test_operands_match_each_projection_in_features(self):
+        operands = canary.build_operands(
+            self.selection, 8, lambda shape: np.zeros(shape, dtype=np.float32))
+        self.assertEqual(operands["replica_control"].shape, (8, 5120))
+        self.assertEqual(operands["split_input"].shape, (8, 16))
+        self.assertEqual(operands["lowrank_q"].shape, (8, 5376))
+        guard = canary.operand_shape_guard(self.selection, operands)
+        self.assertTrue(all(item["ok"] for item in guard.values()), guard)
+        self.assertEqual(guard["split_input"]["in_features"], 16)
+        self.assertEqual(guard["lowrank_q"]["in_features"], 5376)
+        self.assertEqual(guard["replica_control"]["in_features"], 5120)
+
+    def test_the_old_shared_operand_would_fail_the_guard(self):
+        # exactly the device bug: a (tokens, 5120) replica tensor reused everywhere
+        shared = np.zeros((8, 5120), dtype=np.float32)
+        broken = {"replica_control": shared, "split_input": shared, "lowrank_q": shared}
+        guard = canary.operand_shape_guard(self.selection, broken)
+        self.assertTrue(guard["replica_control"]["ok"])
+        self.assertFalse(guard["split_input"]["ok"])
+        self.assertFalse(guard["lowrank_q"]["ok"])
+
+    def test_reference_arrays_use_their_own_operand(self):
+        selection = self.selection
+        operands = canary.build_operands(
+            selection, 3, lambda shape: np.ones(shape, dtype=np.float64))
+        stored = {}
+        for tensors in selection["projections"].values():
+            for tensor in tensors:
+                stored[tensor["name"]] = np.ones(tuple(tensor["global_shape"]),
+                                                 dtype=np.float64)
+        references = canary.reference_arrays(selection, stored, operands)
+        self.assertEqual(set(references), {"replica_control", "split_input", "lowrank_q"})
+        self.assertEqual(references["replica_control"].shape, (3, 5376))
+        self.assertEqual(references["split_input"].shape, (3, 96768))
+        self.assertEqual(references["lowrank_q"].shape, (3, 7168))
+
+    def test_execute_paths_runs_all_three_and_counts_collectives(self):
+        # small identically-shaped projections so the wiring (not the size) is under test
+        selection = {
+            "projections": {
+                "replica_control": [
+                    {"name": "r.weight", "global_shape": [10, 8]},
+                    {"name": "r.bias", "global_shape": [10]}],
+                "split_input": [
+                    {"name": "s.weight", "global_shape": [10, 8]},
+                    {"name": "s.bias", "global_shape": [10]}],
+                "lowrank_q": [
+                    {"name": "d.weight", "global_shape": [6, 8]},
+                    {"name": "u.weight", "global_shape": [10, 6]}],
+            },
+            "padded_rank": 64, "checkpoint_rank": 6, "padding_rows": 58,
+        }
+        rng = np.random.default_rng(5)
+        weights = {
+            "r.weight": rng.normal(size=(10, 8)), "r.bias": rng.normal(size=(10,)),
+            "s.weight": rng.normal(size=(10, 8)), "s.bias": rng.normal(size=(10,)),
+            "d.weight": rng.normal(size=(6, 8)), "u.weight": rng.normal(size=(10, 6)),
+        }
+        operands = canary.build_operands(
+            selection, 2, lambda shape: rng.normal(size=shape))
+        ops = canary.NumpyOps()
+        execution = canary.execute_paths(ops, selection, operands, weights)
+        self.assertEqual(set(execution["outputs"]),
+                         {"replica_control", "split_input", "lowrank_q"})
+        self.assertEqual(execution["collectives"]["replica_control"]["actual"],
+                         {"all_gather": 1})
+        nonzero_split = {key: value for key, value in
+                         execution["collectives"]["split_input"]["actual"].items() if value}
+        nonzero_lowrank = {key: value for key, value in
+                           execution["collectives"]["lowrank_q"]["actual"].items() if value}
+        self.assertEqual(nonzero_split, {"all_reduce": 1})
+        self.assertEqual(nonzero_lowrank, {"all_reduce": 1, "all_gather": 1})
+        for path in execution["outputs"]:
+            self.assertTrue(execution["collectives"][path]["ok"])
+
+    def test_gating_runs_after_all_paths_and_reports_failure(self):
+        paths = {"replica_control": {}, "split_input": {}, "lowrank_q": {}}
+        cross_rank = {
+            "guard": "replica_cross_rank_identical", "identical": False,
+            "comparison": {"differing_elements": 1, "numel": 43008,
+                           "first_index": 1234, "max_abs": 0.001953125,
+                           "max_rel": 0.001, "all_finite": True, "identical": False},
+        }
+        reconstruction = {"down_reconstructed_exact": True, "up_reconstructed_exact": True,
+                          "down_zero_padding_exact": True, "up_zero_padding_exact": True}
+        gates = canary.evaluate_gates(paths=paths, cross_rank=cross_rank,
+                                      reconstruction=reconstruction)
+        self.assertFalse(gates["passed"])
+        self.assertFalse(gates["tolerance_authorized"])
+        self.assertEqual(gates["paths_evaluated"],
+                         ["lowrank_q", "replica_control", "split_input"])
+        failure = gates["failures"][0]
+        self.assertEqual(failure["guard"], "replica_cross_rank_identical")
+        self.assertEqual(failure["detail"]["max_abs"], 0.001953125)
+
+    def test_reconstruction_failure_is_a_gate_not_an_early_abort(self):
+        reconstruction = {"down_reconstructed_exact": False, "up_reconstructed_exact": True,
+                          "down_zero_padding_exact": True, "up_zero_padding_exact": True}
+        gates = canary.evaluate_gates(
+            paths={"replica_control": {}, "split_input": {}, "lowrank_q": {}},
+            cross_rank={"identical": True},
+            reconstruction=reconstruction)
+        self.assertFalse(gates["passed"])
+        self.assertEqual(len(gates["failures"]), 1)
+        self.assertEqual(gates["failures"][0]["guard"],
+                         "reconstruction.down_reconstructed_exact")
+
+    def test_self_check_uses_the_shared_wiring(self):
+        real_operands = canary.build_operands
+        real_execute = canary.execute_paths
+        real_reference = canary.reference_arrays
+        real_gates = canary.evaluate_gates
+        calls = {"operands": 0, "execute": 0, "reference": 0, "gates": 0}
+
+        def spy(name, function):
+            def wrapped(*args, **kwargs):
+                calls[name] += 1
+                return function(*args, **kwargs)
+            return wrapped
+
+        with mock.patch.object(canary, "build_operands", spy("operands", real_operands)), \
+                mock.patch.object(canary, "execute_paths", spy("execute", real_execute)), \
+                mock.patch.object(canary, "reference_arrays", spy("reference", real_reference)), \
+                mock.patch.object(canary, "evaluate_gates", spy("gates", real_gates)):
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = canary.main(["--self-check", "--tokens", "2"])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, {"operands": 1, "execute": 1, "reference": 1, "gates": 1})
 
 
 class EnvironmentTests(unittest.TestCase):
@@ -314,8 +453,12 @@ class SelfCheckTests(unittest.TestCase):
         for path in report["paths"].values():
             self.assertTrue(path["collectives"]["ok"])
         self.assertIn("no tolerance", report["statement"].lower())
-        self.assertEqual(report["paths"]["replica_control"]["cross_rank"]["identical"],
-                         True)
+        self.assertTrue(report["gating"]["passed"])
+        self.assertFalse(report["gating"]["tolerance_authorized"])
+        self.assertEqual(report["operands"]["replica_control"], [2, 5120])
+        self.assertEqual(report["operands"]["split_input"], [2, 16])
+        self.assertEqual(report["operands"]["lowrank_q"], [2, 5376])
+        self.assertTrue(report["guards"]["replica_cross_rank"]["identical"])
 
     def test_self_check_is_deterministic(self):
         _, first = self._run(["--self-check", "--tokens", "2"])

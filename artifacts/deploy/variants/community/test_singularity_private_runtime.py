@@ -129,7 +129,8 @@ class WireAndShellTests(unittest.TestCase):
 
     def test_submit_once_and_get_only_resume(self):
         source = (ROOT / "runtime/smoke_singularity_variant.py").read_text()
-        self.assertEqual(source.count('BASE + "/videos", timeout=60, data=body'), 1)
+        self.assertEqual(source.count('base + "/videos", timeout=60, data=body'), 1)
+        self.assertIn('--after-reflection-failure', source)
         self.assertIn('singularity-submission-attempted.json', source)
         self.assertIn('if a.wait_id:', source)
         self.assertIn('"get_only_resume" if a.wait_id', source)
