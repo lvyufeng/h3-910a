@@ -29,6 +29,7 @@ FILES: tuple[str, ...] = (
     "v2_contract.py",
     "v2_launcher.py",
     "v2_stage_contract.py",
+    "v2_local_vae_handoff.py",
     "v2_native_vsa_adapter.py",
     "vsa_h3_replay.py",
     "vsa_910a_torch_candidate.py",
