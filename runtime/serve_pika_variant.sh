@@ -13,15 +13,33 @@ b=/home
 rt="$b/h3-variants-324-pika-runtime"
 pkg="$b/h3-variants-324-pika-control/pika"
 run="$b/h3-variants-324-pika-run"
+port=28480
+retry=${PIKA_AFTER_WORKER_ENUM_FAILURE:-0}
+case "$retry" in
+  0) ;;
+  1) pkg="$b/h3-variants-324-pika-enum-control/pika"
+     run="$b/h3-variants-324-pika-enum-run"
+     port=28482 ;;
+  *) exit 2 ;;
+esac
 model="$b/h3-variants-437-fl2va-source"
 p="$b/h3-variants-21-cpython-20261130/venv/bin/python"
 [[ -x $p && $(realpath -- "$p") == "$b"/h3-variants-21-cpython-20261130/* && ! -e $run && ! -L $run ]] || exit 2
 cap=${PIKA_RPC_TIMEOUT_S:-2300}
 [[ $cap =~ ^[0-9]{3,4}$ ]] && (( cap >= 600 && cap <= 4400 )) || exit 2
-"$p" -I -S -B - "$rt" "$pkg" "$model" <<'PY'
+"$p" -I -S -B - "$rt" "$pkg" "$model" "$port" "$retry" <<'PY'
 from pathlib import Path
 import hashlib,json,os,socket,sys
-rt,pkg,model=map(Path,sys.argv[1:])
+rt,pkg,model=map(Path,sys.argv[1:4]); port, retry=map(int,sys.argv[4:]);
+if retry:
+    prior=Path('/home/h3-variants-324-pika-run'); log=prior.with_name('h3-variants-324-pika-control')/'serve.log'
+    buf=log.read_text(errors='replace')
+    if not prior.is_dir() or (prior/'submission-attempted.json').exists() or 'POST /v1/videos' in buf or buf.count("'str' object has no attribute 'value'")<8:
+        raise ValueError('need the terminal eight-rank backend enum failure before any request')
+    for f in Path('/proc').glob('[0-9]*/cwd'):
+        try: wd=Path(os.readlink(f))
+        except OSError: continue
+        if wd==prior or prior in wd.parents:raise ValueError('prior isolated workers did not exit')
 for p in (rt,pkg,model):
     if p.resolve()!=p or not p.is_dir() or p.stat().st_uid!=os.getuid() or p.stat().st_mode&0o077:
         raise ValueError('canonical private owner-controlled runtime and weights required')
@@ -42,7 +60,7 @@ pins={**{native/n:d for n,d in files.items()},
 for path,digest in pins.items():
     if path.resolve()!=path or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
         raise ValueError('runtime or proof drift: '+path.name)
-with socket.socket() as s:s.bind(('127.0.0.1',28480))
+with socket.socket() as s:s.bind(('127.0.0.1',port))
 PY
 umask 077
 mkdir -m 700 -- "$run"
@@ -72,7 +90,7 @@ export H3_FORCE_STREAM_DECODE=1 H3_FREE_COND_BEFORE_DECODE=1
 libgomp=("$rt"/site/sentencepiece.libs/libgomp-*.so.1.0.0)
 if [[ ${#libgomp[@]} == 1 && -r ${libgomp[0]} ]]; then export LD_PRELOAD=${libgomp[0]}; fi
 exec "$p" -s -B -m vllm_omni.entrypoints.cli.main serve "$model/FL2VA" --omni \
-  --host 127.0.0.1 --port 28480 --served-model-name pika-h3-flex-fl2va-6 \
+  --host 127.0.0.1 --port "$port" --served-model-name pika-h3-flex-fl2va-6 \
   --model-class-name MiniMaxH3Pipeline --task-type fl2va --num-gpus 8 \
   --tensor-parallel-size 8 --ulysses-degree 1 --ring 1 --text-encoder-tp-size 8 \
   --diffusion-attention-backend TORCH_SDPA --lora-backend peft \

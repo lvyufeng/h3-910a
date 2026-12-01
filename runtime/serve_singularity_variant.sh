@@ -7,7 +7,8 @@ if [[ ${1:-} == --help ]]; then
     'Prepare first: python singularity_private_runtime.py prepare --expect-host ascend88.' \
     'No runtime CPU offload, no LoRA/Turbo, native50 12/3, DiT TP2+USP4 encoderTP8.' \
     'SINGULARITY_AFTER_TP2_OOM=1 creates a new TP8/USP1 run at 28478 after the measured no-request OOM.' \
-    'SINGULARITY_AFTER_REFLECTION_FAILURE=1 uses the separately prepared, bit-checked image-encode runtime at 28479.'
+    'SINGULARITY_AFTER_REFLECTION_FAILURE=1 uses the separately prepared, bit-checked image-encode runtime at 28479.' \
+    'SINGULARITY_R324_FA_SEED=1 uses the same runtime in a fresh 28481 instance and seeds two verified FA objects only.'
   exit 0
 fi
 [[ $# == 0 && $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == ascend88 ]] || exit 2
@@ -21,12 +22,16 @@ tp=2
 usp=4
 retry=${SINGULARITY_AFTER_TP2_OOM:-0}
 refpad=${SINGULARITY_AFTER_REFLECTION_FAILURE:-0}
-case "$retry:$refpad" in
-  0:0) ;;
-  1:0) port=28478; tp=8; usp=1; run=/data2/h3-variants-323-singularity-tp8-run ;;
-  0:1) port=28479; tp=8; usp=1
-       rt=/data2/h3-variants-323-singularity-refpad-live-runtime
-       run=/data2/h3-variants-323-singularity-refpad-live-run ;;
+seed_fa=${SINGULARITY_R324_FA_SEED:-0}
+case "$retry:$refpad:$seed_fa" in
+  0:0:0) ;;
+  1:0:0) port=28478; tp=8; usp=1; run=/data2/h3-variants-323-singularity-tp8-run ;;
+  0:1:0) port=28479; tp=8; usp=1
+         rt=/data2/h3-variants-323-singularity-refpad-live-runtime
+         run=/data2/h3-variants-323-singularity-refpad-live-run ;;
+  0:0:1) port=28481; tp=8; usp=1; refpad=1
+         rt=/data2/h3-variants-323-singularity-refpad-live-runtime
+         run=/data2/h3-variants-324-singularity-cache-run ;;
   *) echo 'Select at most one of the exact, bounded recovery modes.' >&2; exit 2 ;;
 esac
 for p in "$rt" "$model" "$SETUP_PY"; do
@@ -56,10 +61,10 @@ fi
 # model role/schedule/topology and full prepared trunk byte digests. No launch.
 "$PRIVATE_PY" -B "$SETUP_PY" check --expect-host ascend88
 if [[ $refpad == 1 ]]; then
-  "$PRIVATE_PY" -I -S -B - "$rt" <<'PY'
+  "$PRIVATE_PY" -I -S -B - "$rt" "$port" <<'PY'
 from pathlib import Path
 import hashlib, json, os, socket, sys
-rt=Path(sys.argv[1]); b=rt.parent; prior=b/'h3-variants-323-singularity-tp8-run'
+rt=Path(sys.argv[1]); port=int(sys.argv[2]); b=rt.parent; prior=b/'h3-variants-323-singularity-tp8-run'
 receipt=prior/'singularity-smoke-receipt.json'; compat=rt/'singularity-reflection-overlay.json'
 def read(p, expected=None):
     if p.resolve()!=p or not p.is_file() or not 0<p.stat().st_size<=2**20:
@@ -90,13 +95,21 @@ for p in Path('/proc').glob('[0-9]*/cwd'):
     try: wd=Path(os.readlink(p))
     except OSError: continue
     if wd==prior or prior in wd.parents: raise ValueError('prior experiment still has workers')
-with socket.socket() as s: s.bind(('127.0.0.1',28479))
+with socket.socket() as s: s.bind(('127.0.0.1',port))
 PY
 fi
+# Select independent RPC/transport budgets rather than reusing the expired
+# 3400 s experiment. The external operator still controls the lease cap.
+rpc=${SINGULARITY_RPC_TIMEOUT_S:-5400}
+[[ $rpc =~ ^[0-9]{3,4}$ ]] && (( rpc >= 900 && rpc <= 6200 )) || exit 2
+launcher_dir=$(dirname "$(realpath -- "$0")")
 umask 077
 mkdir -m 700 -- "$run"
 cd "$run"
 mkdir -m 700 -- home tmp cann log fa-kernels
+if [[ $seed_fa == 1 ]]; then
+  "$PRIVATE_PY" -I -S -B "$launcher_dir/seed_singularity_r324.py" --run-root "$run"
+fi
 export HOME="$run/home" TMPDIR="$run/tmp" XDG_CACHE_HOME="$run/home/cache"
 export ASCEND_PROCESS_LOG_PATH="$run/log" ASCEND_WORK_PATH="$run/cann"
 # Critical: old private runtime has a distinct Turbo-only guard. Do not set or
@@ -120,7 +133,7 @@ export VLLM_WORKER_MULTIPROC_METHOD=spawn TBE_PARALLEL_COMPILER=2 OMP_NUM_THREAD
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS='ignore::SyntaxWarning,ignore::FutureWarning'
 export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1
 export GLOO_SOCKET_IFNAME=lo HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-export VLLM_OMNI_DLO_DP_WAVE_TIMEOUT=5400 HCCL_CONNECT_TIMEOUT=120 HCCL_EXEC_TIMEOUT=1800
+export VLLM_OMNI_DLO_DP_WAVE_TIMEOUT="$rpc" HCCL_CONNECT_TIMEOUT=120 HCCL_EXEC_TIMEOUT=1800
 # Same private 910A backend switch as the accepted native FA path. The CLI's
 # TORCH_SDPA alone does not prove a 910A kernel is active.
 export VLLM_OMNI_910A_FLASH_ATTN=1 VLLM_OMNI_910A_FP16_SEQ=1 VLLM_OMNI_910A_TE_DTYPE=fp16

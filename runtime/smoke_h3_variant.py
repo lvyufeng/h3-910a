@@ -93,7 +93,7 @@ def main():
     a = p.parse_args()
     if socket.gethostname() != a.expect_host or sys.platform != 'linux' or not 28440 <= a.port <= 28549:
         p.error('only a loopback candidate on the named leased 910A test host')
-    if a.model=='pika-h3-flex-fl2va-6' and (a.expect_host,a.port,a.size,a.seconds,a.adapter)!=('ascend58',28480,'864x480',5,None):
+    if a.model=='pika-h3-flex-fl2va-6' and ((a.expect_host,a.size,a.seconds,a.adapter)!=('ascend58','864x480',5,None) or a.port not in (28480,28482)):
         p.error('Pika first candidate requires its exact private loopback endpoint, 864x480/5s, and its fixed resident adapter')
     prefix = Path('/data2' if a.expect_host=='ascend88' else '/home')
     out = a.out_root

@@ -99,12 +99,19 @@ def bind_adapter(pipeline, *, lora_request, lora_path, dtype):
     return model,C._peft_helper(lora,spec)
 
 
+def require_peft_backend(backend):
+    """The pinned CLI serializes this string-valued enum across workers."""
+    if getattr(backend,'value',backend)!='peft':
+        raise R.PrivateRuntimeError('only the exact PEFT manager backend is admitted')
+
+
 def activate_worker(worker, cls, backend):
     """Called only by the new private DiffusionWorker after its real model load."""
     import torch
     from vllm_omni.lora.request import LoRARequest
 
-    if os.environ.get('H3_PIKA_PRIVATE_PROFILE')!=ALIAS or socket.gethostname()!='ascend58' or str(backend.value).lower()!='peft':
+    require_peft_backend(backend)
+    if os.environ.get('H3_PIKA_PRIVATE_PROFILE')!=ALIAS or socket.gethostname()!='ascend58':
         raise R.PrivateRuntimeError('isolated Pika PEFT worker only')
     pipe=worker.model_runner.pipeline
     if pipe is None or pipe.partition!='fl2va' or worker.od_config.lora_path is not None:

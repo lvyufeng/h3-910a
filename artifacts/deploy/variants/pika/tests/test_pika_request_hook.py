@@ -1,4 +1,5 @@
 """Tests for the fail-closed private Pika original T2VA request boundary."""
+from enum import Enum
 from pathlib import Path
 import sys
 import unittest
@@ -23,6 +24,14 @@ class RequestPreparationTest(unittest.TestCase):
                     ('locked_audio_rows',object()),('video_edit_clean_rows',0)]:
             with self.subTest(key=k,value=v), self.assertRaises(r.PrivateRuntimeError):
                 h.require_geometry({**self.valid(),k:v})
+
+    def test_real_cli_string_and_enum_are_admitted_only_for_peft(self):
+        class Backend(str, Enum):
+            PEFT='peft'
+            DISTILL='distill'
+        for b in ('peft',Backend.PEFT): h.require_peft_backend(b)
+        for b in ('PEFT','native',None,Backend.DISTILL):
+            with self.assertRaisesRegex(r.PrivateRuntimeError,'exact PEFT'):h.require_peft_backend(b)
 
     def test_exact_worker_start_hook_does_not_replace_shared_worker(self):
         p=Path('/private/tmp/h3-overlay-321-source.8CR79RRC/diffusion_worker_diffusion_worker.py')

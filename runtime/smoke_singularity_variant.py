@@ -25,11 +25,20 @@ BASE = "http://127.0.0.1:28476/v1"
 OUT = Path("/data2/h3-variants-323-singularity-run")
 TP8_OUT=Path('/data2/h3-variants-323-singularity-tp8-run')
 REFPAD_OUT=Path('/data2/h3-variants-323-singularity-refpad-live-run')
+SEEDED_OUT=Path('/data2/h3-variants-324-singularity-cache-run')
 FAILED_JOB='video_gen_7fc2fea3f5924dddb3130537874d2556'
 FRAMES = {5: 124, 10: 243}
 
 
-def select_endpoint(after_tp2_oom=False, after_reflection_failure=False):
+def select_endpoint(after_tp2_oom=False, after_reflection_failure=False, r324_fa_seeded=False):
+    if r324_fa_seeded:
+        from seed_singularity_r324 import prior_closed
+
+        prior_closed()
+        proof=json.loads((SEEDED_OUT/'fa-seed-r324.json').read_bytes())
+        if (proof.get('host'),proof.get('scope'),proof.get('cann_cache_copied'),proof.get('model_inputs_unchanged'))!=('ascend88','same_host_two_fa_objects_only_not_warm_e2e',False,True):
+            raise ValueError('wrong fresh R324 exact FA seed scope')
+        return SEEDED_OUT,'http://127.0.0.1:28481/v1'
     if after_reflection_failure:
         failure=json.loads((TP8_OUT/'singularity-smoke-receipt.json').read_bytes())
         if (failure.get('job_id')!=FAILED_JOB or failure.get('ended',{}).get('status')!='failed'
@@ -112,11 +121,12 @@ def main():
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--after-tp2-oom", action="store_true", help="select the separately reconciled resident TP8 endpoint")
     modes.add_argument("--after-reflection-failure", action="store_true", help="select the bit-checked image-padding recovery")
+    modes.add_argument("--r324-fa-seeded", action="store_true", help="select the independently bound same-host two-FA-object recovery")
     a = p.parse_args()
     if sys.platform != "linux" or socket.gethostname() != "ascend88":
         p.error("Only exact private R323 run on authorized ascend88")
     try:
-        out, base = select_endpoint(a.after_tp2_oom, a.after_reflection_failure)
+        out, base = select_endpoint(a.after_tp2_oom, a.after_reflection_failure, a.r324_fa_seeded)
     except (OSError, ValueError) as exc:
         p.error(str(exc))
     if out.resolve() != out or not out.is_dir() or out.stat().st_uid != os.getuid() or out.stat().st_mode & 0o077 or not 60 <= a.timeout <= 7200:
