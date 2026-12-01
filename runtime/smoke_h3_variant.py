@@ -25,6 +25,7 @@ PROFILES = {
     'minimax-h3-turbo-fl2va-4-v10': (4, 6),
     'minimax-h3-turbo-fl2va-8-v12': (8, 12),
     'pika-h3-flex-fl2va-6': (6, 12),
+    'minimax-h3-larry-v4-600-ema-fl2va': (6, 12),
 }
 FPS = 24
 # MiniMax H3 aligns the video VAE to 17n+5. Send the resolved frame count
@@ -95,6 +96,8 @@ def main():
         p.error('only a loopback candidate on the named leased 910A test host')
     if a.model=='pika-h3-flex-fl2va-6' and ((a.expect_host,a.size,a.seconds,a.adapter)!=('ascend58','864x480',5,None) or a.port not in (28480,28482,28483)):
         p.error('Pika first candidate requires its exact private loopback endpoint, 864x480/5s, and its fixed resident adapter')
+    if a.model=='minimax-h3-larry-v4-600-ema-fl2va' and (a.expect_host,a.port,a.size,a.seconds,a.adapter)!=('ascend58',28490,'864x480',5,None):
+        p.error('Larry first candidate requires its dedicated loopback endpoint, 864x480/5s, and the exact startup bypass')
     prefix = Path('/data2' if a.expect_host=='ascend88' else '/home')
     out = a.out_root
     if (out.parent != prefix or not out.name.startswith('h3-variants-') or out.resolve() != out
