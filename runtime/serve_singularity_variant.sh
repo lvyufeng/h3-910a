@@ -6,7 +6,8 @@ if [[ ${1:-} == --help ]]; then
     'Requires PRIVATE_PY and SETUP_PY (authorized private executable paths), H3_SINGULARITY_ACK_FP16=1.' \
     'Prepare first: python singularity_private_runtime.py prepare --expect-host ascend88.' \
     'No runtime CPU offload, no LoRA/Turbo, native50 12/3, DiT TP2+USP4 encoderTP8.' \
-    'SINGULARITY_AFTER_TP2_OOM=1 admits the measured no-request OOM case only; creates a new TP8/USP1 run at 28478.'
+    'SINGULARITY_AFTER_TP2_OOM=1 creates a new TP8/USP1 run at 28478 after the measured no-request OOM.' \
+    'SINGULARITY_AFTER_REFLECTION_FAILURE=1 uses the separately prepared, bit-checked image-encode runtime at 28479.'
   exit 0
 fi
 [[ $# == 0 && $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == ascend88 ]] || exit 2
@@ -19,10 +20,14 @@ port=28476
 tp=2
 usp=4
 retry=${SINGULARITY_AFTER_TP2_OOM:-0}
-case "$retry" in
-  0) ;;
-  1) port=28478; tp=8; usp=1; run=/data2/h3-variants-323-singularity-tp8-run ;;
-  *) echo 'SINGULARITY_AFTER_TP2_OOM must be 0 or 1.' >&2; exit 2 ;;
+refpad=${SINGULARITY_AFTER_REFLECTION_FAILURE:-0}
+case "$retry:$refpad" in
+  0:0) ;;
+  1:0) port=28478; tp=8; usp=1; run=/data2/h3-variants-323-singularity-tp8-run ;;
+  0:1) port=28479; tp=8; usp=1
+       rt=/data2/h3-variants-323-singularity-refpad-live-runtime
+       run=/data2/h3-variants-323-singularity-refpad-live-run ;;
+  *) echo 'Select at most one of the exact, bounded recovery modes.' >&2; exit 2 ;;
 esac
 for p in "$rt" "$model" "$SETUP_PY"; do
   [[ $p == /data2/h3-variants-* && $(realpath -- "$p") == "$p" ]] || { echo "Noncanonical private path: $p" >&2; exit 2; }
@@ -50,6 +55,44 @@ fi
 # Preflight checks exact private runtime source hashes, compatibility canary,
 # model role/schedule/topology and full prepared trunk byte digests. No launch.
 "$PRIVATE_PY" -B "$SETUP_PY" check --expect-host ascend88
+if [[ $refpad == 1 ]]; then
+  "$PRIVATE_PY" -I -S -B - "$rt" <<'PY'
+from pathlib import Path
+import hashlib, json, os, socket, sys
+rt=Path(sys.argv[1]); b=rt.parent; prior=b/'h3-variants-323-singularity-tp8-run'
+receipt=prior/'singularity-smoke-receipt.json'; compat=rt/'singularity-reflection-overlay.json'
+def read(p, expected=None):
+    if p.resolve()!=p or not p.is_file() or not 0<p.stat().st_size<=2**20:
+        raise ValueError('expected canonical bounded compatibility source/receipt')
+    data=p.read_bytes()
+    if expected and hashlib.sha256(data).hexdigest()!=expected:
+        raise ValueError('measured bytes differ: '+p.name)
+    return data
+f=json.loads(read(receipt,'3be1dc7ceccfdf2c2bf268e31c0771af69acc03e01f7d491e74241b63bb1cd19'))
+if (f.get('job_id'), f.get('ended',{}).get('status')) != ('video_gen_7fc2fea3f5924dddb3130537874d2556','failed') or 'reflection_pad3d' not in f['ended']['error']['message']:
+    raise ValueError('expected the original measured terminal reference-padding failure')
+r=json.loads(read(compat))
+expected={'scope':'private_singularity_image_reflection_only_not_quality','path':'diffusion/models/minimax_h3/vae.py',
+          'patched_vae_sha':'17db6448a5d34ddba8e0e0c15ef91f1b6d858c114a5fda540af3237e850f546d',
+          'helper_sha':'a54fa6ad0249e82fb5e6b9d498881cfa64df26d0fd0078b135023d818132c10e',
+          'unchanged_pipeline_sha':'42e14909a369297cc07f9e0e16792d1d6169003750ccd5a454284f60e4ffd0d1',
+          'same_host_canary_sha':'dc99d57784b77887d6209952acd16f3d0150d194f680f85b6656c2a0335bd203',
+          'cpu_runtime_weight_offload':False,'logical_operator_unchanged':True,'source_untouched':True}
+if any(r.get(k)!=v for k,v in expected.items()):raise ValueError('wrong pinned image-padding overlay')
+read(rt/'omni/vllm_omni'/r['path'],r['patched_vae_sha'])
+read(rt/'omni/vllm_omni/diffusion/models/minimax_h3/pipeline_minimax_h3.py',r['unchanged_pipeline_sha'])
+read(rt/'singularity_compat/singularity_reflect_pad.py',r['helper_sha'])
+proof=b/'h3-variants-323-singularity-refpad-control/bit-exact.json'
+c=json.loads(read(proof,r['same_host_canary_sha']))
+if (c.get('host'),c.get('passed'),c.get('cases'),c.get('word_differences'),c.get('scope_restored'))!=('ascend88',True,6,0,True):
+    raise ValueError('the same-host bit-exact pad canary must pass')
+for p in Path('/proc').glob('[0-9]*/cwd'):
+    try: wd=Path(os.readlink(p))
+    except OSError: continue
+    if wd==prior or prior in wd.parents: raise ValueError('prior experiment still has workers')
+with socket.socket() as s: s.bind(('127.0.0.1',28479))
+PY
+fi
 umask 077
 mkdir -m 700 -- "$run"
 cd "$run"
