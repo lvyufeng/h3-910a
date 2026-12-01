@@ -12,7 +12,7 @@
 | `pika-h3-flex-fl2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 真 910A 原生 manager 首个 QKV 三独立 factors，匹配算子和 restore **344,064/344,064**；原 F32→Half 不等同。 | 原版 re-noise 接入真正 encoder/完整 312 manager slots/DiT/双 VAE，保持 FP32 latent，实跑六次。 |
 | `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 官方 Ref2VA 81/81 到 910A；独立 adapter 全 SHA、624 F32；角色、掩码和位置有独立 oracle。 | 绑定独立 `transformer_ref`，验证参考生产者排序及实际 FP32 条件，先单图真实六次，再多参考。 |
 | FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 14 官方 shards 已全验，50 真 gate；D128 真实 910A 小形状选中/流式 sparse+gate 两路径。 | 真实大形状、绑定原版 VSA 与官方组件/50 层、8 NFE；不换 Omni PDD-8 或稠密 fallback。 |
-| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 535 tensors 逐字审计，13 片直达真 910A；TP2 resident OOM、TP8/USP1 独立八 rank 就绪，首个 Ref2VA 原图接线的 layout 已同机修复。 | 真实 50 次前向/完整参考有声 480p、视觉对齐与质量；将 50 视为 native 候选而非作者要求。 |
+| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 535 tensors 已审计，13 片直达 910A；TP8/USP1 单图 Ref2VA **实际 50 次前向**，但视频 VAE 阶段超时、未出片。 | 留用同机已核编译产物，分开设置客户端/执行器预算，验证完整双 VAE/有声输出及参考质量；50 不是作者要求。 |
 | `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 真实 QKV activation bypass 单层逐字 exact；真卡小形状两路 seed RNG 重复；私有 branch/sampler ABI 守卫。 | 真 259 个活 hooks、各 TP ranks/HBM 与精确六次 NFE/双 VAE 音画。 |
 
 已取得 **2/8 首条 480p 有声样片**。两个 Turbo 同输入、同进程暖机重复的像素与 PCM 仍不同，不能认定精度/质量或量产门通过。
