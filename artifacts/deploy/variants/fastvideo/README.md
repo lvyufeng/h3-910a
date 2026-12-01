@@ -1,6 +1,6 @@
 # FastH3 V2 八步 T2VA · VSA 算子离线复现线
 
-**状态：源码语义复现及 CPU Torch 小形状验证，尚无生产 910A VSA provider。** 本目录不含权重，也不启动服务。它服务 [变体路线图](../../../../docs/h3-910a-variant-roadmap.md) 第二波 D：先验训练对应的 VSA tile/gate、分头路由与参考数值，再做 NPU 大形状实现和整片验收。
+**状态：已核验 V2 的 14 个实际 BF16 trunk shards；已在真 910A 跑过小形状 VSA+gate 算子诊断。** 本目录不含权重，也不启动服务。新增 [组件 preflight](v2_stage_contract.py) 比对 65 个不可变 encoder/processor/tokenizer/VAE 对象，并保留公开 VAE resolver 的原始行为；它不冒充生产 provider。新增 [显式临时内存预算的 Torch 实现](vsa_910a_stream_candidate.py) 保留稀疏主项与全块 gate，尚不等于生产 910A VSA provider、全模型推理或延迟验收。它服务 [变体路线图](../../../../docs/h3-910a-variant-roadmap.md) 第二波 D：先验训练对应的 VSA tile/gate、分头路由与参考数值，再做 NPU 大形状实现和整片验收。
 
 本线服务的是 **`FastVideo/FastVideo-FastH3-8-Step-V2` @
 `3da2ddfe1954d9cda4c05b643dc0f26007a655c5`**（纯文生 8 步 DMD2，T2VA，video/audio shift
