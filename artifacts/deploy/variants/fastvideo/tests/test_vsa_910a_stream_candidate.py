@@ -392,6 +392,45 @@ class PlanningTests(unittest.TestCase):
                 expected = ("prefix" if block < layout.prefix_blocks else "video")
                 self.assertEqual(chunk.selected_class, expected)
 
+    def test_every_head_and_query_block_group_is_covered_once(self) -> None:
+        # Regression coverage for head x query-block-group combinations across
+        # several chunkings: every (head, query block) unit appears exactly once,
+        # each chunk is contiguous and class-pure, and the chunk width matches its
+        # class (dense prefix rows vs bounded video rows).
+        layout = medium_layout()
+        chunkings = (
+            dict(temp_budget_bytes=MEDIUM_BUDGET),
+            dict(temp_budget_bytes=MEDIUM_BUDGET, gather_max_cells=1 << 12),
+            dict(temp_budget_bytes=4 << 20, query_chunk=3),
+            dict(temp_budget_bytes=4 << 20, query_chunk=3, gather_max_cells=1 << 12),
+        )
+        for heads in (1, 2, 3):
+            for kwargs in chunkings:
+                plan = stream.plan_stream(layout, heads, MEDIUM_HEAD_DIM, **kwargs)
+                covered = []
+                for chunk in plan.chunks:
+                    self.assertGreaterEqual(chunk.query_blocks, 1)
+                    self.assertLessEqual(chunk.query_blocks, kwargs.get("query_chunk", 32))
+                    self.assertLessEqual(chunk.temporary_bytes, kwargs["temp_budget_bytes"])
+                    for block in range(chunk.query_block_start, chunk.query_block_stop):
+                        expected_class = ("prefix" if block < layout.prefix_blocks
+                                          else "video")
+                        self.assertEqual(chunk.selected_class, expected_class)
+                        covered.append((chunk.head, block))
+                        if expected_class == "prefix":
+                            self.assertEqual(chunk.query_rows_max, 64)
+                self.assertEqual(len(covered), len(set(covered)))
+                self.assertEqual(set(covered),
+                                 {(head, block) for head in range(heads)
+                                  for block in range(layout.logical_blocks)})
+                for chunk in plan.chunks:
+                    if chunk.selected_class == "prefix":
+                        self.assertEqual(chunk.selected_rows_max, layout.rows)
+                    else:
+                        self.assertEqual(chunk.selected_rows_max,
+                                         layout.video_selected_rows_bound)
+                        self.assertLess(chunk.selected_rows_max, layout.rows)
+
     def test_prefix_chunks_keep_full_density_video_chunks_are_bounded(self) -> None:
         layout = stream.build_tile64_layout((8, 8, 8), (128,))
         plan = stream.plan_stream(layout, 2, 64, temp_budget_bytes=8 << 20)
@@ -511,6 +550,16 @@ class SourceContractTests(unittest.TestCase):
         # only the bounded-gather and streaming-softmax paths form logits
         self.assertEqual(source.count("torch.matmul(query_rows"), 2)
 
+    def test_selection_helper_slices_the_key_block_axis(self) -> None:
+        # Regression for the real CPU-Torch failure: the selection helper must
+        # slice the LAST dimension (key blocks), not the leading query-block
+        # axis.  Slicing the leading axis returned block-score indices that went
+        # out of range and crashed `layout.sizes[block]` in both execution paths.
+        source = self.MODULE.read_text(encoding="utf-8")
+        self.assertIn("scores[..., video_start:video_stop]", source)
+        self.assertNotIn("scores[video_start:video_stop]", source)
+        self.assertIn("scores.shape[-1] != layout.logical_blocks", source)
+
     def test_torch_import_is_guarded(self) -> None:
         self.assertIsInstance(stream.TORCH_AVAILABLE, bool)
         if stream.TORCH_AVAILABLE:
@@ -597,6 +646,30 @@ class NumpyMirrorTests(unittest.TestCase):
         self.assertGreater(len(plan.chunks), 2)
         self.assertLessEqual(plan.max_chunk_bytes, budget)
         self.assertLessEqual(max_abs(mirrored, reference), ORACLE_TOL)
+
+    def test_selection_window_is_valid_for_every_head_and_query_block(self) -> None:
+        # Independent check of the semantic the torch helper must implement: the
+        # key-block window is the last axis, every selected index is a video block,
+        # and each row selects exactly topk distinct video blocks.
+        layout = medium_layout()
+        heads = 3
+        q, k, _v, _gate = synthetic_case(layout, heads, MEDIUM_HEAD_DIM, seed=7)
+        rows_of = block_row_lists(layout)
+        q_pool = np.stack([q[rows].mean(axis=0) for rows in rows_of])
+        k_pool = np.stack([k[rows].mean(axis=0) for rows in rows_of])
+        scores = np.einsum("bhd,ghd->hbg", q_pool, k_pool) * (MEDIUM_HEAD_DIM ** -0.5)
+        video_start, video_stop = layout.span
+        for head in range(heads):
+            for query_block in range(layout.logical_blocks):
+                selected = _selection(scores[head, query_block], layout)
+                self.assertEqual(len(selected), layout.topk)
+                self.assertEqual(len(set(selected)), layout.topk)
+                for block in selected:
+                    self.assertTrue(video_start <= block < video_stop)
+                    self.assertGreaterEqual(layout.sizes[block], 1)
+                expected = (np.argsort(-scores[head, query_block, video_start:video_stop],
+                                       kind="stable")[:layout.topk] + video_start).tolist()
+                self.assertEqual(selected, expected)
 
     def test_prefix_queries_are_dense_in_the_reference(self) -> None:
         # A prefix query block must attend every pool; changing a randomly chosen
@@ -708,9 +781,63 @@ class TorchStreamTests(unittest.TestCase):
         self.assertEqual(sum(action["semantic_pairs_executed"] for action in actions),
                          cells["semantic_selected_pairs"])
         self.assertEqual(cells["chunk_strategy_counts"],
-                         {chunk.strategy: sum(1 for c in plan.chunks
-                                              if c.strategy == chunk.strategy)
-                          for chunk in plan.chunks})
+                         {strategy: sum(c.strategy == strategy for c in plan.chunks)
+                          for strategy in ("gather", "stream")})
+
+    def test_selection_indices_are_valid_for_every_head_and_query_group(self) -> None:
+        # Regression for the staged CPU-Torch failure (`layout.sizes[block]`
+        # IndexError): the helper must return in-range video block indices for a
+        # 2-D score matrix whose leading axis is the query-block group.
+        torch = stream._require_torch()
+        layout = medium_layout()
+        heads = 3
+        generator = torch.Generator().manual_seed(20261201)
+        scores = torch.randn((heads, layout.logical_blocks),
+                             generator=generator, dtype=torch.float32)
+        selected = stream._selected_video_blocks(scores, layout)
+        video_start, video_stop = layout.span
+        self.assertEqual(tuple(selected.shape), (heads, layout.topk))
+        for head in range(heads):
+            row = selected[head].tolist()
+            self.assertEqual(len(row), layout.topk)
+            self.assertEqual(len(set(row)), layout.topk)
+            for block in row:
+                self.assertTrue(video_start <= block < video_stop,
+                                f"block {block} outside video window")
+                # the exact expression that crashed on staging
+                self.assertGreaterEqual(layout.sizes[block], 1)
+            expected = torch.argsort(scores[head, video_start:video_stop],
+                                     descending=True, stable=True)[:layout.topk]
+            self.assertEqual(row, (expected + video_start).tolist())
+        single = stream._selected_video_blocks(scores[0], layout)
+        self.assertEqual(tuple(single.shape), (layout.topk,))
+        self.assertEqual(single.tolist(), selected[0].tolist())
+        with self.assertRaises(stream.VsaStreamError):
+            stream._selected_video_blocks(scores[:, :-1], layout)
+
+    @requires_torch_oracle
+    def test_forward_covers_every_head_and_query_block_group(self) -> None:
+        torch = stream._require_torch()
+        layout = medium_layout()
+        heads = 3
+        tensors = self._tensors(layout, heads, MEDIUM_HEAD_DIM)
+        plan = stream.plan_stream(layout, heads, MEDIUM_HEAD_DIM,
+                                  temp_budget_bytes=MEDIUM_BUDGET)
+        result = stream.stream_vsa_forward(*tensors, layout, plan)
+        actions = result.receipt["structure"]["actions"]
+        covered = []
+        for action in actions:
+            start, stop = action["query_blocks"]
+            for block in range(start, stop):
+                covered.append((action["head"], block))
+        self.assertEqual(sorted(covered),
+                         [(head, block) for head in range(heads)
+                          for block in range(layout.logical_blocks)])
+        self.assertTrue(bool(torch.isfinite(result.output).all().item()))
+        arrays = tuple(tensor.to(torch.float64).numpy()[0] for tensor in tensors)
+        reference = numpy_reference(*arrays, layout, heads, MEDIUM_HEAD_DIM)
+        self.assertLessEqual(max_abs(result.output.to(torch.float64).numpy()[0],
+                                     reference), FP16_OUTPUT_GUARD)
 
     def test_refusals(self) -> None:
         torch = stream._require_torch()

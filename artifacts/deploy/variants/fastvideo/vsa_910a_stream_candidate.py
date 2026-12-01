@@ -1074,13 +1074,39 @@ def _block_pool(tensor, head: int, block_of_row, sizes_f32, blocks: int, device)
     return sums / sizes_f32.view(blocks, 1)
 
 
-def _selected_video_blocks(scores_row, layout: Tile64Layout):
-    """Per query block selection: prefix queries keep every block, others top-k."""
+def _selected_video_blocks(scores, layout: Tile64Layout):
+    """Top-k video key blocks for each query block row of ``scores``.
+
+    ``scores`` is ``[n_query_blocks, logical_blocks]`` (or 1-D for one query
+    block): the query-block axis is the leading axis and the **key-block axis is
+    the last dimension**, so the video window must be sliced with
+    ``scores[..., video_start:video_stop]``.  Returns
+    ``[n_query_blocks, topk]`` indices in ``[video_start, video_stop)``.
+    """
     torch = _require_torch()
+    if scores.ndim not in (1, 2):
+        raise VsaStreamError(
+            f"scores must be 1-D or [query_blocks, blocks], got {tuple(scores.shape)}")
     video_start, video_stop = layout.span
-    order = torch.argsort(scores_row[video_start:video_stop], dim=-1,
-                          descending=True, stable=True)[:, :layout.topk]
-    return order + video_start
+    if scores.shape[-1] != layout.logical_blocks:
+        raise VsaStreamError(
+            f"scores last dim must be {layout.logical_blocks} key blocks, "
+            f"got {tuple(scores.shape)}")
+    order = torch.argsort(scores[..., video_start:video_stop], dim=-1,
+                          descending=True, stable=True)[..., :layout.topk]
+    selected = order + video_start
+    # Defence in depth: the caller indexes ``layout.sizes[block]`` and builds
+    # selected-KV row tables from these indices, so an out-of-window value must
+    # fail loudly here rather than as an IndexError deep in the executor.
+    if selected.numel():
+        low = int(selected.min().item())
+        high = int(selected.max().item())
+        if low < video_start or high >= video_stop:
+            raise VsaStreamError(
+                f"selection produced block indices in [{low}, {high}] outside the "
+                f"video window [{video_start}, {video_stop}); a key-block axis was "
+                "probably sliced on the wrong dimension")
+    return selected
 
 
 def _attend_gather(query_rows, key_rows_index, key_rows_valid, key, value, head, scale):
