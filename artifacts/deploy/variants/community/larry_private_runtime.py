@@ -211,22 +211,43 @@ RESPONSE = ResponsePin()
 
 # ------------------------------------------------------------------ noise source
 class SeededTorchOps(ND.TorchOps):
-    """TorchOps plus the two RNG primitives the seeded stream needs."""
+    """TorchOps plus the two RNG primitives the seeded stream needs.
 
-    def generator(self, seed: int):
+    Verified on the 910A host: ``torch.Generator`` accepts ``0``,
+    ``torch.device("npu:0")`` and ``"npu"`` as the same logical device 0 and
+    produces identical FP16 words, so the caller's explicit ``rng_device`` is
+    passed through unchanged rather than normalised behind its back.
+    """
+
+    def generator(self, seed: int, device=None):
         # One generator per role, created from the request seed, never continued
         # across roles: the audio stream is seed+1, not the video stream's tail.
-        generator = self.torch.Generator(device=self.ops_device())
+        kwargs = {} if device is None else {"device": device}
+        generator = self.torch.Generator(**kwargs)
         return generator.manual_seed(int(seed))
-
-    def ops_device(self):
-        device = getattr(self.torch, "npu", None)
-        if device is not None and getattr(device, "is_available", lambda: False)():
-            return device.current_device()
-        return "cpu"
 
     def randn(self, shape, generator, *, dtype, device):
         return self.torch.randn(tuple(int(v) for v in shape), generator=generator, dtype=dtype, device=device)
+
+
+def device_label(rng_device) -> str:
+    """A non-empty receipt label for an explicitly chosen RNG device.
+
+    ``0`` is logical device 0 and is valid for ``torch.Generator``, but it is
+    falsy, and the pinned receipt validator treats an empty label as "no
+    provenance". The generator keeps the caller's exact value; only the recorded
+    label is normalised so device 0 is not mistaken for "unspecified".
+    """
+    if rng_device is None or rng_device == "":
+        raise LarryRuntimeError(
+            "the RNG device must be named explicitly (0 is logical device 0, not 'unspecified')"
+        )
+    if isinstance(rng_device, bool):
+        raise LarryRuntimeError("a boolean is not an RNG device")
+    if isinstance(rng_device, int):
+        return f"logical-device:{rng_device}"
+    text = str(rng_device)
+    return text if text else f"logical-device:{rng_device!r}"
 
 
 def seeded_noise(
@@ -252,10 +273,14 @@ def seeded_noise(
         raise LarryRuntimeError(f"precision lane {request.precision!r} has no declared state dtype")
     if not provenance:
         raise LarryRuntimeError("an explicit noise provenance string is required")
-    if not rng_device:
-        raise LarryRuntimeError("the RNG device must be named explicitly")
-    video_generator = ops.generator(request.seed)
-    audio_generator = ops.generator(request.seed + 1)
+    if rng_device is None or rng_device == "":
+        raise LarryRuntimeError(
+            "the RNG device must be named explicitly (0 is logical device 0, not 'unspecified')"
+        )
+    # Both generators are created explicitly on the requested RNG device; on
+    # 910A ``0``/``torch.device("npu:0")``/``"npu"`` are the same logical device 0.
+    video_generator = ops.generator(request.seed, rng_device)
+    audio_generator = ops.generator(request.seed + 1, rng_device)
     if video_generator is audio_generator:
         raise LarryRuntimeError("video and audio must not share one generator instance")
     dtype = {"float16": ops.torch.float16, "bfloat16": ops.torch.bfloat16}[state_dtype]
@@ -267,7 +292,7 @@ def seeded_noise(
         request=request,
         provenance=provenance,
         mode=mode,
-        rng_device=rng_device,
+        rng_device=device_label(rng_device),
         ops=ops,
     )
     if receipt.video_seed != request.seed or receipt.audio_seed != request.seed + 1:
@@ -276,6 +301,73 @@ def seeded_noise(
 
 
 # ------------------------------------------------------------- private runtime
+#: Attributes the pinned ``MiniMaxH3DenoiseBranch`` must expose for this runtime.
+#: Verified against denoise_loop_old.py: host-side ``img_pos``/``audio_pos``/
+#: ``update_mask``/``audio_update_mask`` plus ``token_tags_dev`` and the two
+#: extents. A name drift here is a hard failure, not a silent fallback.
+PINNED_BRANCH_ATTRIBUTES = (
+    "seq_len",
+    "used_len",
+    "img_pos",
+    "audio_pos",
+    "update_mask",
+    "audio_update_mask",
+    "token_tags_dev",
+)
+
+
+def assert_branch_surface(branch) -> None:
+    """Fail closed unless the object really is the pinned branch surface."""
+    missing = [name for name in PINNED_BRANCH_ATTRIBUTES if not hasattr(branch, name)]
+    if missing:
+        raise LarryRuntimeError(
+            f"native branch is missing {missing}; the pinned MiniMaxH3DenoiseBranch exposes "
+            f"{list(PINNED_BRANCH_ATTRIBUTES)}"
+        )
+
+
+def assert_pinned_native_sources(model_class=None, branch_class=None, *, require_classes=False) -> dict:
+    """Check the actual audited source files against the tracked pins.
+
+    Mirrors ``larry_native_denoise.bind_native_branch``'s own pin check so a
+    caller can prove the pin *before* building a model. ``require_classes=False``
+    returns the pins without a file check when the classes are not importable
+    (e.g. on a host with no vLLM tree).
+    """
+    import hashlib
+    import inspect
+    from pathlib import Path as _Path
+
+    if branch_class is None or model_class is None:
+        if require_classes:
+            raise LarryRuntimeError("both the model and branch classes are required for a source pin")
+        return {"checked": False, "reason": "classes not supplied", "pins": dict(ND.NATIVE_PINS)}
+    # Only the real vLLM tree can be pinned; a stand-in class must say so rather
+    # than pass a check it never underwent.
+    for name, klass in (("transformer", model_class), ("branch", branch_class)):
+        if not str(getattr(klass, "__module__", "")).startswith("vllm_omni"):
+            return {
+                "checked": False,
+                "reason": f"{name} class {klass!r} is not from the pinned vllm_omni tree",
+                "pins": dict(ND.NATIVE_PINS),
+            }
+    observed = {}
+    for name, klass in (("transformer", model_class), ("branch", branch_class)):
+        try:
+            path = inspect.getsourcefile(klass)
+        except TypeError as error:  # class reports itself as builtin: no auditable file
+            raise LarryRuntimeError(f"cannot locate the audited source file for {name}: {error}") from error
+        if path is None:
+            raise LarryRuntimeError(f"cannot locate the audited source file for {name}")
+        digest = hashlib.sha256(_Path(path).read_bytes()).hexdigest()
+        if digest != ND.NATIVE_PINS[name]:
+            raise LarryRuntimeError(
+                f"native {name} source {path} differs from the audited pin; re-audit instead of fallback"
+            )
+        observed[name] = digest
+    return {"checked": True, "pins": observed}
+
+
 @dataclass(frozen=True)
 class BranchFingerprint:
     """Identity of the one native branch this runtime is allowed to denoise."""
@@ -288,11 +380,20 @@ class BranchFingerprint:
 
     @classmethod
     def of(cls, branch, ops) -> "BranchFingerprint":
+        """Fingerprint the REAL ``MiniMaxH3DenoiseBranch`` surface.
+
+        Positions/masks are read from the branch's host-side tensors
+        (``img_pos``/``audio_pos``/``update_mask``/``audio_update_mask``), which
+        the pinned class keeps deliberately off-device so a request never pays a
+        device sync for them. ``token_tags`` exists only in its device form
+        (``token_tags_dev``), matching what ``bind_native_branch`` already reads.
+        """
+        assert_branch_surface(branch)
         return cls(
             seq_len=int(branch.seq_len),
             used_len=int(branch.used_len),
-            video_positions=ops.sequence(branch.img_pos_dev),
-            audio_positions=ops.sequence(branch.audio_pos_dev),
+            video_positions=ops.sequence(branch.img_pos),
+            audio_positions=ops.sequence(branch.audio_pos),
             token_tags=ops.sequence(branch.token_tags_dev),
         )
 
@@ -308,7 +409,7 @@ class BranchFingerprint:
 class PrivateRuntime:
     """One released Larry request bound to one verified native branch."""
 
-    def __init__(self, *, request, model, branch, installation, call, layout, ops, fingerprint):
+    def __init__(self, *, request, model, branch, installation, call, layout, ops, fingerprint, source_pin=None):
         self.request = request
         self.model = model
         self.branch = branch
@@ -317,6 +418,7 @@ class PrivateRuntime:
         self.layout = layout
         self.ops = ops
         self.fingerprint = fingerprint
+        self.source_pin = source_pin or {"checked": False, "reason": "runtime built without bind()"}
         self.restored = False
         self._noise: tuple | None = None
         self._result: tuple | None = None
@@ -343,7 +445,14 @@ class PrivateRuntime:
                 f"expected exactly {PINNED_PROJECTIONS} bound projections, "
                 f"got {len(getattr(installation, 'bindings', ()))}"
             )
-        ops = ND.TorchOps() if ops is None else ops
+        ops = SeededTorchOps() if ops is None else ops
+        if not hasattr(ops, "generator"):
+            raise LarryRuntimeError(
+                "the runtime needs an RNG-capable ops (SeededTorchOps); ND.TorchOps has no generator "
+                "and would make prepare_noise fail later instead of here"
+            )
+        assert_branch_surface(branch)
+        source_pin = assert_pinned_native_sources(type(model), type(branch))
         call, layout = ND.bind_native_branch(model, branch, request=request, installation=installation, ops=ops)
         fingerprint = BranchFingerprint.of(branch, ops)
         return cls(
@@ -355,6 +464,7 @@ class PrivateRuntime:
             layout=layout,
             ops=ops,
             fingerprint=fingerprint,
+            source_pin=source_pin,
         )
 
     # -- same-request guard ---------------------------------------------
@@ -461,6 +571,7 @@ class PrivateRuntime:
             "precision_claimed": False,
             "rng_parity_claimed": False,
             "canary_layers_verified": 0,
+            "native_source_pin": dict(self.source_pin),
             "scope": "request-scoped native denoise wiring only",
         }
 
@@ -564,9 +675,13 @@ __all__ = [
     "ReleasePin",
     "ResponsePin",
     "RngParityNotClaimed",
+    "PINNED_BRANCH_ATTRIBUTES",
     "STATE_DTYPE_BY_PRECISION",
+    "assert_branch_surface",
+    "assert_pinned_native_sources",
     "SeededTorchOps",
     "canary_single_layer",
+    "device_label",
     "installer_plan",
     "seeded_noise",
     "syntax_proof",

@@ -163,8 +163,9 @@ class FakeOps:
         self.rng_calls = []
 
     # -- RNG -----------------------------------------------------------
-    def generator(self, seed):
+    def generator(self, seed, device=None):
         generator = FakeGenerator(seed)
+        generator.device = device
         self.generators.append(generator)
         return generator
 
@@ -229,10 +230,14 @@ class FakeOps:
 
 @dataclass
 class FakeBranch:
+    """Mirrors the pinned MiniMaxH3DenoiseBranch attribute surface."""
+
     seq_len: int
     used_len: int
-    img_pos_dev: object
-    audio_pos_dev: object
+    img_pos: object
+    audio_pos: object
+    update_mask: object
+    audio_update_mask: object
     token_tags_dev: object
 
 
@@ -240,8 +245,10 @@ def fake_branch(layout, ops):
     return FakeBranch(
         seq_len=layout.seq_len,
         used_len=layout.used_len,
-        img_pos_dev=FakeTensor((len(layout.video_positions),), layout.video_positions, "int64"),
-        audio_pos_dev=FakeTensor((len(layout.audio_positions),), layout.audio_positions, "int64"),
+        img_pos=FakeTensor((len(layout.video_positions),), layout.video_positions, "int64"),
+        audio_pos=FakeTensor((len(layout.audio_positions),), layout.audio_positions, "int64"),
+        update_mask=FakeTensor((len(layout.update_mask if hasattr(layout, "update_mask") else layout.video_update),), layout.video_update, "bool"),
+        audio_update_mask=FakeTensor((len(layout.audio_update),), layout.audio_update, "bool"),
         token_tags_dev=FakeTensor((len(layout.token_tags),), layout.token_tags, "int64"),
     )
 
@@ -545,6 +552,105 @@ class SeededNoiseTests(unittest.TestCase):
         self.assertNotIn("rng_parity_claimed\": True", source)
 
 
+class BranchSurfaceTests(unittest.TestCase):
+    """The fingerprint must use the REAL branch attribute names."""
+
+    def test_pinned_attribute_list_matches_the_audited_class(self):
+        self.assertEqual(
+            set(L.PINNED_BRANCH_ATTRIBUTES),
+            {"seq_len", "used_len", "img_pos", "audio_pos", "update_mask", "audio_update_mask", "token_tags_dev"},
+        )
+
+    def test_surface_accepts_a_real_shaped_branch(self):
+        layout = make_layout(FakeOps())
+        L.assert_branch_surface(fake_branch(layout, FakeOps()))
+
+    def test_surface_refuses_device_only_names(self):
+        class DeviceOnly:
+            seq_len = 1
+            used_len = 1
+            img_pos_dev = audio_pos_dev = update_mask_dev = audio_update_mask_dev = token_tags_dev = None
+
+        with self.assertRaises(L.LarryRuntimeError):
+            L.assert_branch_surface(DeviceOnly())
+
+    def test_surface_refuses_a_plain_object(self):
+        with self.assertRaises(L.LarryRuntimeError):
+            L.assert_branch_surface(object())
+
+    def test_fingerprint_reads_host_side_positions(self):
+        layout = make_layout(FakeOps())
+        ops = FakeOps()
+        fingerprint = L.BranchFingerprint.of(fake_branch(layout, ops), ops)
+        self.assertEqual(fingerprint.video_positions, layout.video_positions)
+        self.assertEqual(fingerprint.audio_positions, layout.audio_positions)
+        self.assertEqual(fingerprint.token_tags, layout.token_tags)
+
+    def test_source_pin_is_honest_about_non_vllm_classes(self):
+        layout = make_layout(FakeOps())
+        report = L.assert_pinned_native_sources(FakeModel, FakeBranch)
+        self.assertFalse(report["checked"])
+        self.assertIn("not from the pinned vllm_omni tree", report["reason"])
+
+    def test_source_pin_refuses_a_wrong_digest_in_the_vllm_tree(self):
+        class FakeNativeBranch:
+            pass
+
+        FakeNativeBranch.__module__ = "vllm_omni.fake"
+
+        class FakeNativeModel:
+            pass
+
+        FakeNativeModel.__module__ = "vllm_omni.fake"
+        with self.assertRaises(L.LarryRuntimeError):
+            L.assert_pinned_native_sources(FakeNativeModel, FakeNativeBranch)
+
+    def test_source_pin_requires_classes_when_asked(self):
+        with self.assertRaises(L.LarryRuntimeError):
+            L.assert_pinned_native_sources(require_classes=True)
+
+
+class GeneratorDeviceTests(unittest.TestCase):
+    """Generators are created on the requested rng_device, one per role."""
+
+    def setUp(self):
+        self.ops = FakeOps()
+        self.request = base_request()
+
+    def _draw(self, rng_device="npu:0"):
+        return L.seeded_noise(
+            self.request,
+            ops=self.ops,
+            video_latent_shape=(1, 24, 1, 4, 4),
+            audio_latent_shape=(1, 32, 2, 2),
+            provenance="unit-test",
+            rng_device=rng_device,
+        )
+
+    def test_generators_are_bound_to_the_requested_device(self):
+        self._draw("npu:0")
+        self.assertEqual([generator.device for generator in self.ops.generators], ["npu:0", "npu:0"])
+
+    def test_zero_npu_alias_and_device_object_are_passed_through(self):
+        for rng_device in (0, "npu"):
+            ops = FakeOps()
+            L.seeded_noise(
+                self.request,
+                ops=ops,
+                video_latent_shape=(1, 24, 1, 4, 4),
+                audio_latent_shape=(1, 32, 2, 2),
+                provenance="unit-test",
+                rng_device=rng_device,
+            )
+            self.assertEqual([generator.device for generator in ops.generators], [rng_device, rng_device])
+
+    def test_same_requested_device_for_both_roles_but_separate_streams(self):
+        self._draw("npu:0")
+        self.assertIsNot(self.ops.generators[0], self.ops.generators[1])
+        self.assertEqual([g.seed for g in self.ops.generators], [self.request.seed, self.request.seed + 1])
+        self.assertEqual([call[3] for call in self.ops.rng_calls], ["npu:0", "npu:0"])
+
+
 class PrivateRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.ops = FakeOps()
@@ -597,8 +703,8 @@ class PrivateRuntimeTests(unittest.TestCase):
 
     def test_layout_change_under_the_runtime_is_refused(self):
         runtime, _, _ = self._bind()
-        runtime.branch.img_pos_dev = FakeTensor((1,), (0,), "float32")
-        runtime.branch.token_tags_dev = FakeTensor((1,), (0,), "float32")
+        runtime.branch.img_pos = FakeTensor((1,), (0,), "int64")
+        runtime.branch.token_tags_dev = FakeTensor((1,), (0,), "int64")
         with self.assertRaises(L.LarryRuntimeError):
             runtime.require_same_branch(runtime.branch)
 
