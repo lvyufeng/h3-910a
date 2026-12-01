@@ -1,6 +1,7 @@
 """Tests for the fail-closed private Pika original T2VA request boundary."""
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import unittest
 
@@ -24,6 +25,21 @@ class RequestPreparationTest(unittest.TestCase):
                     ('locked_audio_rows',object()),('video_edit_clean_rows',0)]:
             with self.subTest(key=k,value=v), self.assertRaises(r.PrivateRuntimeError):
                 h.require_geometry({**self.valid(),k:v})
+
+    def test_singleton_native_converter_removes_only_batch_axis_in_both_modalities(self):
+        plan=SimpleNamespace(latent_grid=(37,30,54),audio_noise_shape=(1,207,64))
+        class Packed:
+            def __init__(self,shape):self.shape=shape
+            def __getitem__(self,k):
+                self.asserted=k
+                if k!=0:raise AssertionError('only the explicit singleton axis may be removed')
+                return self.shape[1:]
+        conv=h.native_singleton_converter(plan,base=lambda _,x:x)
+        for label,shape in [('video',(1,14985,96)),('audio',(1,414,32))]:
+            self.assertEqual(conv(label,Packed(shape)),shape[1:]);
+            for bad in ((2,*shape[1:]),shape[1:],(1,1,shape[2])):
+                with self.assertRaisesRegex(r.PrivateRuntimeError,'packed shape'):conv(label,Packed(bad))
+        with self.assertRaises(r.PrivateRuntimeError):conv('invalid',Packed((1,14985,96)))
 
     def test_real_cli_string_and_enum_are_admitted_only_for_peft(self):
         class Backend(str, Enum):

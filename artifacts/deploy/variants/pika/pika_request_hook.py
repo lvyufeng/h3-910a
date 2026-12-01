@@ -43,6 +43,20 @@ def require_geometry(context):
     return t,h,w,a
 
 
+def native_singleton_converter(plan, *, base=None):
+    """Convert all released B×N×D noise draws into the actual native N×D ABI."""
+    raw=D.native_noise_converter() if base is None else base
+    t,h,w=plan.latent_grid
+    expected={'video':(1,t*(h//2)*(w//2),96),'audio':(1,2*plan.audio_noise_shape[1],32)}
+    def convert(modality, tensor):
+        if modality not in expected:raise R.PrivateRuntimeError('unknown original noise role')
+        packed=raw(modality,tensor)
+        if tuple(packed.shape)!=expected[modality]:
+            raise R.PrivateRuntimeError(f'{modality}: released packed shape {tuple(packed.shape)} must equal {expected[modality]}')
+        return packed[0]
+    return convert
+
+
 def runtime_request(pipeline, manager, logical, context, *, torch, publish=None):
     t,h,w,a=require_geometry(context); seed=context['seed']; D.require_guard()
     physical=R.physical_wrapper_names(logical)
@@ -66,7 +80,7 @@ def runtime_request(pipeline, manager, logical, context, *, torch, publish=None)
     plan=D.build_plan(variant='fl2va', request_seed=seed,latent_grid=(t,h,w),
                       video_noise_shape=(1,t,24,h,w),audio_noise_shape=(1,a,64))
     backend=D.native_torch_backend(torch_module=torch,device=str(pipeline.device))
-    converter=D.native_noise_converter()
+    converter=native_singleton_converter(plan)
     vi,au=make_initial_noise(backend,video_shape=plan.video_noise_shape,audio_shape=plan.audio_noise_shape,seed=seed)
     v,aud=converter('video',vi),converter('audio',au)
     if v.dtype!=torch.float32 or aud.dtype!=torch.float32:raise R.PrivateRuntimeError('original FP32 latent state expected')

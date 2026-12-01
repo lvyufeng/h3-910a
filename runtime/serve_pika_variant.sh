@@ -20,6 +20,9 @@ case "$retry" in
   1) pkg="$b/h3-variants-324-pika-enum-control/pika"
      run="$b/h3-variants-324-pika-enum-run"
      port=28482 ;;
+  2) pkg="$b/h3-variants-324-pika-rows-control/pika"
+     run="$b/h3-variants-324-pika-rows-run"
+     port=28483 ;;
   *) exit 2 ;;
 esac
 model="$b/h3-variants-437-fl2va-source"
@@ -31,11 +34,18 @@ cap=${PIKA_RPC_TIMEOUT_S:-2300}
 from pathlib import Path
 import hashlib,json,os,socket,sys
 rt,pkg,model=map(Path,sys.argv[1:4]); port, retry=map(int,sys.argv[4:]);
-if retry:
-    prior=Path('/home/h3-variants-324-pika-run'); log=prior.with_name('h3-variants-324-pika-control')/'serve.log'
-    buf=log.read_text(errors='replace')
+if retry==1:
+    prior=Path('/home/h3-variants-324-pika-run'); ctl=prior.with_name('h3-variants-324-pika-control'); buf=(ctl/'serve.log').read_text(errors='replace')
     if not prior.is_dir() or (prior/'submission-attempted.json').exists() or 'POST /v1/videos' in buf or buf.count("'str' object has no attribute 'value'")<8:
         raise ValueError('need the terminal eight-rank backend enum failure before any request')
+elif retry==2:
+    prior=Path('/home/h3-variants-324-pika-enum-run'); ctl=prior.with_name('h3-variants-324-pika-enum-control'); buf=(ctl/'serve.log').read_text(errors='replace')
+    old=json.loads((prior/'smoke-receipt.json').read_bytes()); bound=json.loads((prior/'all-ranks-adapter-verified.json').read_bytes())
+    if (old.get('job_id'),old.get('ended',{}).get('status'))!=('video_gen_00ec48dde9a148bc9b17b754823b4c17','failed') \
+       or 'initial target video rows 1 != branch target rows 14985' not in old['ended']['error']['message'] \
+       or len(bound)!=8 or buf.count('POST /v1/videos')!=1:
+        raise ValueError('need exact terminal wrong-shape original, not an uncertain replay')
+if retry:
     for f in Path('/proc').glob('[0-9]*/cwd'):
         try: wd=Path(os.readlink(f))
         except OSError: continue
