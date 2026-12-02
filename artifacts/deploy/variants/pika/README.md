@@ -2,9 +2,10 @@
 
 **Status:** the isolated **T2VA request on the FL2VA base** has historical 910A
 A/V evidence in [R324](../../../../docs/h3-910a-variant-r324.md), not production
-approval or conditioned FL2VA validation. Ref2VA remains **unwired in native
-Omni**; this directory includes a CPU-only single-image boundary regression,
-not a weighted Ref2VA run. No new NPU work is implied by that regression.
+approval or conditioned FL2VA device validation. The first/last FL2VA and
+single-image Ref2VA boundaries have separate **CPU-only** synthetic regressions.
+Ref2VA remains **unwired in native Omni**. Neither probe runs a model or adds
+NPU evidence.
 
 Scope: `artifacts/deploy/variants/pika/` only.
 
@@ -16,7 +17,8 @@ Scope: `artifacts/deploy/variants/pika/` only.
 | [pika_bridge.py](<pika_bridge.py>) | **wrapper/bridge**: velocity→x0, conditioning timesteps, precision |
 | [pika_geometry.py](<pika_geometry.py>) | port of upstream `geometry.py` (all shape formulas) |
 | [pika_packing.py](<pika_packing.py>) | port of upstream `packing.py` **and** diffusers `build_packed_sequence` / `build_row_timesteps` |
-| [pika_model_runtime.py](<pika_model_runtime.py>) | FL2VA-family packed-row wrapper; caller supplies the transformer |
+| [pika_model_runtime.py](<pika_model_runtime.py>) | reusable FL2VA-family packed-row generator; legacy conditioning preparation is not a publisher oracle |
+| [pika_fl2va_cpu.py](<pika_fl2va_cpu.py>) | CPU-only first/last FL2VA BF16 pre-cast and FP32 blend; six synthetic callbacks |
 | [pika_ref2va_cpu.py](<pika_ref2va_cpu.py>) | CPU-only single-image Ref2VA conditioning and six-call synthetic regression |
 | [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
 | [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | original offline wiring receipt, not new deployment evidence |
@@ -72,7 +74,7 @@ map says exactly which half of G2 moved.
 ## 2. The scheduler, exactly
 
 Knots `[1000, 750, 500, 250, 100, 40, 0]` → **K = 6 evaluations**; terminal `0`
-is a re-noising target only and is **never fed to the model**.
+is a ladder boundary, **never evaluated or re-noised to**.
 
 `σ' = s·σ/(1+(s−1)σ)`, video `s=12`, audio `s=3`:
 
@@ -159,8 +161,8 @@ hand-written row order ever enters a run.
 
 | Path | Release | This stack | Status |
 |---|---|---|---|
-| FL2VA conditioning latents | BF16 | — | **deviation** unless run BF16 |
-| Ref2VA conditioning latents | FP32 | — | matches FP32 stream |
+| FL2VA conditioning latents | encoder FP32 → policy BF16 → FP32 blend/packed rows | first/last CPU fixture only | device precision and producer open |
+| Ref2VA conditioning latents | FP32 → FP32 blend/packed rows | single-image CPU fixture only | device producer open |
 | Sampler latents | FP32 | FP32 | matches (finding (a)) |
 | Transformer compute | BF16 master | FP16 matrices + FP32 residual/norm | **open gate G1** |
 | LoRA files | FP32, rank 128 | — | merge dtype undecided |
@@ -169,42 +171,29 @@ hand-written row order ever enters a run.
 `resolve_precision()` returns `matches_release` plus a human-readable
 `deviation`; with `strict=True` a mismatch is an error rather than a note.
 
-## 5. Deployable packed runtime (task-108)
+## 5. Packed-row generator and CPU probes
 
-`pika_model_runtime.py` is the entry point. It builds the authoritative packed
-document and drives the **real** transformer; there is no stand-in model or
-fabricated generator on this path.
+`pika_model_runtime.PikaPackedGenerator` is shared with the first/last CPU
+probe below. The historical `run_fl2va` helper accepts a caller-supplied
+transformer; it is **not** the publisher conditioning reference. Its legacy
+preparation uses one stream for anchors and initial AV, and narrows the mixed
+anchors back to the input dtype. The probe bypasses that preparation, and the
+private Omni runner is not changed.
 
-```python
-from pika_model_runtime import run_fl2va
-
-result = run_fl2va(
-    model,                             # real H3 DiT; forward returns (v_video_rows, v_audio_rows)
-    text_token_tags=tags,              # (L,) ints, tag 1 = text
-    prompt_embeds=prompt_embeds,       # [1, L, 5120] from Qwen3-VL layer 50
-    num_frames=124,                    # snapped up to 17n+5
-    seed=0,
-    height=768, width=1344,            # both or neither (multiples of 32)
-    keyframe_anchors=("first",),       # FL2VA; () for t2va
-    keyframe_latents=[latents],        # [B, 1, 24, Hl, Wl] or [24, 1, Hl, Wl]
-)
-result.video   # [1, 37, 24, 48, 84] external FP32 latents
-result.audio   # [1, 207, 64]        external FP32 latents
-result.summary()  # rows, geometry, calls, draws
-```
-
-**Model input contract** (exactly what the transformer receives each step):
+**Publisher callback input in the first/last CPU probe:**
 
 ```
-hidden_states          [1, rows, 96]        text + condition + audio + video rows
-audio_hidden_states    [1, 2T,  32]
-encoder_hidden_states  [1, L, 5120]
-timestep               [K]          unique clean times
-timestep_indices       [rows]       per-row index into timestep
-position_ids           [rows, 3]    float64 (t, h, w)
-token_tags             [rows]       video 0, text 1, audio 2
-video_indices          [rows_v]     condition rows first, then target video
-audio_indices          [rows_a]
+hidden_states          [1, C + V, 96]  FP32: keyframes then target video
+audio_hidden_states    [1, 2T, 32]     FP32: target stereo, channel-major
+encoder_hidden_states  [1, L, 5120]   BF16 prompt (including vision rows)
+timestep               [K]            sorted unique FP32 clean times
+timestep_indices       [rows]         int64 indices into timestep
+position_ids           [rows, 3]      float64 (t, h, w)
+token_tags             [rows]         video 0, text 1, audio 2
+video_indices          [C + V]        condition rows first, then target video
+audio_indices          [2T]
+text_indices           [L]
+return_dict            False
 ```
 
 Packed layout is `[text | keyframe condition | target audio | target video]`, with
@@ -227,6 +216,38 @@ latents, first/last anchors) — 0.0 max difference, not "within tolerance".
 historical combined loader used `transformers_ref`, whereas its dedicated
 Ref2VA load used `transformer`. Neither is evidence of what a current private
 worker actually loaded.
+
+### First/last FL2VA CPU boundary
+
+[`run_cpu_first_last_fl2va`](pika_fl2va_cpu.py) accepts exactly two ordered
+`{"anchor": "first"|"last", "latents": ...}` entries, each a finite, already
+encoded CPU FP32 `[1,1,24,H,W]` tensor on the target grid. The BF16 prompt is
+separate. This boundary starts **after** the publisher's normalized
+[image encoder output](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/conditioning.py#L335-L343);
+it does not fit images, encode media, or assert legal pixel/duration inputs.
+
+- The [conditioning policy](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/numerics.py#L45-L71)
+  rounds each latent to BF16 first. The [wrapper](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/wrapper.py#L80-L94)
+  widens it before `0.999*x + (1-0.999)*eps`, then patchifies the FP32 result
+  without a post-blend BF16 cast. First and last consume consecutive FP32 draws
+  on `seed+7919` in the external latent shape, not the packed row shape. Both
+  noised anchors are fixed across all six callbacks.
+- [Evaluation](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/evaluation.py#L112-L142)
+  has separate target streams: video then audio initialization on `seed`, and
+  ten fresh target draws (video then audio after each of the first five calls)
+  on `seed+1`. The callback returns velocity including both video anchor
+  predictions; those prefix rows are discarded before the FP32 `x0` update.
+- [CPU tests](<tests/test_pika_fl2va_cpu.py>) compare every packed input and both
+  terminal latents bit-for-bit for the selected fixture against independent
+  Torch/NumPy formulas, including FP64 positions, target-only masks and
+  vision-tagged prompt rows. A separate layout check at `(F,H,W)=(2,46,254)`
+  found 3,048/35,076 FP64 words differing from the old `area ** 0.5` expression
+  (max absolute difference `1.7763568394002505e-15`). The probe opts into
+  `math.sqrt`, which matches the pinned NumPy square root on this fixture;
+  existing packing callers retain their original path. The tests also rule
+  out malformed/reordered keys, cached rows, fake/non-CPU tensors and other
+  tasks. They do not establish native device RNG/TP parity, adapter binding,
+  encoded image correctness, decoding or A/V quality.
 
 ### Single-image Ref2VA CPU boundary
 

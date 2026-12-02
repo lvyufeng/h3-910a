@@ -1,8 +1,12 @@
 # HyperFlow H3 Flash FL2VA 14B — isolated 6-evaluation FP16 candidate (port skeleton)
 
 Prospective alias **`hyperflow-h3-flash-fl2va-6`** (not registered in any gateway).
-Source-only, GPU-free port skeleton + contract tests for the pinned HyperFlow release.
-No weights, no media, no service wiring, never run on an accelerator.
+The packed six-step trajectory now has a CPU-only source regression. The historical
+[910A one-card forward](../../../../docs/h3-910a-variant-r321.md#hyperflow-14b完整-dit单卡仅窄合成输入),
+[TP2 component comparison](../../../../docs/h3-910a-variant-r323.md), and
+[partial CPU run with release weights](../../../../docs/h3-910a-variant-r324.md#其他候选推进)
+are separate scopes. None is full, qualified A/V generation or an installed service.
+The release weights and media are not included here.
 
 ## What exists here
 
@@ -13,7 +17,9 @@ No weights, no media, no service wiring, never run on an accelerator.
 | [`hyperflow_exec.py`](hyperflow_exec.py) | **Executable dense forward**: dual-time conditioning, per-(pair, modality) AdaLN, factored/SwiGLU blocks, 3-axis RoPE, attention, packed layout, precision lanes, runtime hook, `--selfcheck`. Standard library only. |
 | [`test_hyperflow_exec.py`](test_hyperflow_exec.py) | 48 independent execution tests with hand-computed expectations. |
 | [`hyperflow_torch_model.py`](hyperflow_torch_model.py) | **Deployable Torch model**: real `nn.Module` graph whose names match the checkpoint keys, injectable attention, exact FF chunking, residency check. |
-| [`hyperflow_torch.py`](hyperflow_torch.py) | Torch façade: lazy import, checkpoint inventory audit, attention policy, base-revision policy, split-clock bridge, `--self-test` / `--audit` / `--plan`. |
+| [`hyperflow_torch.py`](hyperflow_torch.py) | Torch façade: checkpoint inventory audit, attention policy, base-revision policy, split-clock bridge, `--self-test` / `--audit` / `--plan`. |
+| [`hyperflow_cpu_trajectory.py`](hyperflow_cpu_trajectory.py) | CPU-only six-step η=0 integration with packed FP32 media, BF16 prompt and an explicit velocity fixture; never runs RNG, encoders, or VAEs. |
+| [`test_hyperflow_cpu_trajectory.py`](test_hyperflow_cpu_trajectory.py) | Executes pinned public sampler and scheduler definitions against the CPU trajectory; compares both streams and the packed inputs, bit for bit. |
 | [`numpy_oracle.py`](numpy_oracle.py) | Complementary vectorized NumPy mirror used to cross-check the executor here and Torch on the host. |
 | [`test_hyperflow_torch.py`](test_hyperflow_torch.py) | 46 tests: 29 run anywhere (numpy), 17 auto-skip until torch is present. |
 | [`run_real_forward.py`](run_real_forward.py) | Real-checkpoint 14B loader + one-forward probe with injected TIK FA, budget/SHA/pins guards, JSON evidence. |
@@ -37,10 +43,10 @@ $P hyperflow_torch.py --plan                     # 708-tensor inventory contract
 $P hyperflow_torch.py --audit inventory.json     # staging gate (--mini for the mini spec)
 ```
 
-Latest local run: **156 tests OK** (43 contract + 48 executor + 46 torch-layer + 15 runner, of
-which 17 are torch-gated skips) plus `--selfcheck` 8/8 and a 708-tensor full-size audit that passes
-(`ok=True`, both heads, 102 factored modules, 16 FP32 islands). NumPy-oracle vs pure-Python
-executor parity: video 2.24e-8, audio 9.45e-9.
+Original bring-up: **156 tests** (17 torch-gated skips) plus `--selfcheck` 8/8 and a
+708-tensor audit (`ok=True`, both heads, 102 factored modules, 16 FP32 islands).
+NumPy-oracle vs pure-Python executor parity: video 2.24e-8, audio 9.45e-9.
+The current CPU trajectory regression is described below.
 
 ## Pinned provenance
 
@@ -91,6 +97,35 @@ follow video; generated audio rows step `(audio_t, audio_r)`; keyframe / image /
 reference rows are held at `max(video_t, keyframe_noise_aug)` with `r == t`; reference
 audio rows are never noised (`t == r == 1.0`); pairs are uniqued **as pairs** (sorted), so
 step 0 keeps video and audio separate although both sit at `t = 0`.
+
+## CPU trajectory: exact six-step η=0 update
+
+[`run_cpu_packed_trajectory`](hyperflow_cpu_trajectory.py) covers the selected default six-step
+T2VA/FL2VA path **after** packing. It takes one unpadded document: FP32 video and audio states,
+BF16 prompt, FP64 positions, and already augmented keyframe rows, if present. The fixture gets
+one batched dual-time call per step. The two schedulers update only generated rows, discard
+condition velocity outputs, and never draw noise. Neither the caller's input tensors nor the
+condition prefix are modified. Ref2VA, padded/multi-document inputs and non-CPU tensors are
+out of scope. The contract's pure-Python `sample_dual_time` remains an algebra example, not
+an FP32 arithmetic oracle.
+
+The [publisher's blocks](https://github.com/Video-Rebirth/hyperflow-h3-flash/blob/dc67ea77de7795a570a41f98dc97e48f66a5828b/src/hyperflow_h3_flash/blocks.py)
+install already shifted sigmas and reuse the official update. In [Diffusers v0.40.0](https://github.com/huggingface/diffusers/tree/d035dcd7cc7c88e0a154609b62887d50bba9fdc2),
+`x0 = x + (1 - t) * velocity.float()` uses the FP32 scheduler timestep; the blend uses a
+separate ratio `stored_sigma_next / stored_sigma`. Substituting stored sigma for `1 - t` in
+`x0` changes FP32 words (e.g. final video coefficient `0x3e22df67` vs `0x3e22df68`).
+The test executes selected definitions from the [checked public source snapshots](upstream_sampler/PROVENANCE.json)
+with only the pipeline plumbing stubbed. It compares every tensor supplied to the fixture and
+both streams' intermediate and final states, with and without anchors. It also drives a randomly initialized
+miniature local graph for ABI coverage, not model parity. No Diffusers install is needed.
+
+```bash
+python -B -m unittest discover -s artifacts/deploy/variants/hyperflow -p 'test_*.py'
+```
+
+CPU Torch 2.10.0: 259 passed, 1 skipped (`safetensors` unavailable); 6 of those passes
+are the new trajectory/source tests. Device padding, scheduler handoff on 910A, FP16/HCCL
+comparisons, text and visual production, and both decoders remain unverified end to end.
 
 ## Contract facts enforced
 
@@ -338,17 +373,15 @@ Body tensors are BFloat16 in the release and are cast to **FP16** for the kernel
 kept); that is recorded as an attributable numeric change, not a quality claim. The run says
 nothing about longer sequences, TP or the pipeline.
 
-**Still unverified**: only the torch-free paths ran here (19 tests: estimates, receipt parsing,
-padded-rank geometry, FA signature, strict budget, alignment guards). The real load/forward
-needs ts-58.
+The [R321 receipt](../../../../docs/h3-910a-variant-r321.md) reports the all-47-block
+one-card forward on 128 synthetic rows, with repeat differences. This is not a full request.
 
 ## Staging gate usage
 
 Dump `{name: {"shape": [...], "dtype": "..."}}` from the staged shard **headers** and run
-`--verify-inventory`; it enforces everything above on the real files and prints a shape
-digest. Operator-supplied on purpose: I read the pinned config, transformer source, schedule
-and blocks, but **did not obtain the per-tensor dtype/shape inventory of the real shards** —
-HF returned HTTP 429 on every shard-header attempt, so no inventory claim is made here.
+`--verify-inventory`; it enforces the release contract and prints a shape digest. The CPU
+trajectory needs no staged shards. For the inventory actually loaded on 910A, see the separate
+[R321 receipt](../../../../docs/h3-910a-variant-r321.md); any new run must recheck its on-host file pins.
 
 ## Corrections after lead review (v1 → v2)
 
@@ -361,31 +394,22 @@ HF returned HTTP 429 on every shard-header attempt, so no inventory claim is mad
 | AdaLN TP split over output rows (colwise) | `rowwise_split_input` over `time_embed_dim` |
 | no per-row pinning | `build_row_time_pairs` pin rules + pair-wise uniqueness |
 
-## Remaining adaptation (honest gaps)
+## Remaining adoption gates
 
-1. **This is a reference executor, not a runtime.** Single process, single batch, plain
-   Python lists, no autograd, no `torch`/`numpy` on this machine. It cannot load or run the
-   13.7B checkpoint here; it runs small synthetic models, and only *shape-checks* the pinned
-   full-size plan.
-2. **No kernels.** Upstream runs sdpa/FA3 on CUDA and INT8 ConvRot/fp8 variants; none of that
-   is ported to Ascend. This executor is dense attention in Python, so no upstream latency or
-   quality number transfers.
-3. **No TP execution.** The contract's rank-local TP8 plan is still a *plan*; the executor is
-   single-process and makes **no TP4 fit claim**. Do not quote the 21.78 GiB floor as a
-   memory guarantee.
-4. **No text encoder / VAEs / pipeline loop.** Conditioning tensors are inputs here, exactly as
-   the transformer expects; the Qwen3-VL encoder, video/audio VAEs, reference conditioning and
-   the 4/6/8-step loop around the model are not implemented.
-5. **`t` bit-for-bit**: upstream reads the timestep back from the scheduler after installing the
-   shifted sigmas; a real port must keep that op order. The executor consumes the contract's
-   schedule values directly.
-6. **`keyframe_noise_aug`** is a runtime component value; the row-pair planner takes it as a
-   parameter and no number is pinned here.
-7. **Dependencies**: text encoder, VAEs and token refiner come from base
-   `MiniMaxAI/MiniMax-H3`; its revision still needs reconciling with the release's pin.
-8. **No NPU work.** No host, lease or job; no weights or media on this Mac. TP8/TP4/dual-4
-   hardware stages remain unstarted, and the real-weight staging gate stays operator-supplied
-   (HF returned 429 for the shard headers, so no inventory claim is made).
+1. **Actual requests:** the six-step CPU loop starts with already packed media and a
+   prompt. It does not encode the prompt or keyframes, run either VAE, accept Ref2VA,
+   emit media, or establish parity for four- or eight-step trajectories. Pin the base
+   components by revision before integrating them; the publisher does not pin one.
+2. **A device bridge:** reconstruct `t` from the live schedulers installed with
+   already shifted sigmas. Validate device padding, input producers, and target-only
+   writes; the CPU fixture itself must not be installed as a 910A scheduler.
+3. **Numerics before promotion:** the R321 repeat differences and R323 HCCL projection
+   differences are still open. Preserve all FP32 islands and measure on the exact
+   candidate's true 910A TP configuration. The small CPU `math` backend and the
+   rank-local plans establish neither full TP execution nor a device memory guarantee.
+4. **Deployment:** require an approved live lease and a private runtime, complete A/V
+   generation with both decoders, repeat/quality review and full acceptance. Do not use
+   the one-card synthetic forward or this CPU fixture as a latency or deployment result.
 
 ## Execution provenance
 
@@ -396,9 +420,8 @@ HF returned HTTP 429 on every shard-header attempt, so no inventory claim is mad
   `transformer_minimax_h3.py` and `models/activations.py` (SwiGLU half order) and
   `models/attention.py::FeedForward` (net layout).
 
-## Constraints honoured
+## Scope of the CPU trajectory probe
 
-Writes confined to `artifacts/deploy/variants/hyperflow/`. No NPU, lease, launch, weight or
-media transfer, GitHub write, commit, or edit to active services; approvals are disabled in
-this session and none was requested. One earlier attempt to redirect output to `/dev/stdout`
-was refused by the sandbox and wrote nothing.
+No accelerator claim or job, installed runtime changes, checkpoint reads or weight/media
+transfers are needed for these tests. See the [conditioned CPU receipt](../../../../docs/h3-910a-conditioned-cpu-trajectories.md)
+for Issue tracking, the numerical discriminator, and the distinction from previous device runs.

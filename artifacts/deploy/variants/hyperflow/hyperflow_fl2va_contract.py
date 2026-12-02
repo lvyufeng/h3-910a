@@ -634,7 +634,11 @@ def sample_dual_time(
     audio_latent: Sequence[float],
     schedule: DualTimeSchedule,
 ) -> dict[str, object]:
-    """Run the 6-evaluation dual-time loop against a *dual-time* model callable.
+    """Illustrate dual-time Euler algebra with Python lists and floats.
+
+    This does not reproduce FP32 rounding or the two distinct sigma sources
+    in Diffusers' `MiniMaxH3Scheduler.step`. For a bitwise CPU comparison of
+    the packed six-step path, use `hyperflow_cpu_trajectory` instead.
 
     ``model_fn(*, video, audio, video_t, video_r, audio_t, audio_r)`` must return
     ``(video_velocity, audio_velocity)``. Passing ``r == t`` would silently turn

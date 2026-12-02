@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Real packed-row runtime for the Pika FL2VA six-step ``renoise`` sample.
+"""Reusable packed-row generator for the Pika FL2VA-family six-step ``renoise`` loop.
 
-This is the deployable wiring: it builds the authoritative packed document from
-``pika_packing`` (a port of the pinned upstream layout), drives the *real* H3
-transformer with it, and runs the released six-evaluation loop. There is no
-stand-in model or fabricated generator on this path — the only callable that
-produces predictions is the transformer you hand in.
+The generator packs the carried external FP32 latents, invokes the supplied
+transformer, and returns external x0. The older ``prepare_fl2va_document`` and
+``run_fl2va`` wiring below is not the reference for conditioned publisher
+numerics; the separate ``pika_fl2va_cpu`` probe exercises that boundary.
 
 State stays in **external latent space**, exactly as upstream: the released
 wrapper packs rows internally on every forward, converts the prediction to
@@ -93,12 +92,13 @@ def prepare_fl2va_document(
     torch_module: Any = None,
     generator: Any = None,
 ) -> FL2VADocument:
-    """Resolve geometry, build the packed layout, noise anchors, draw latent noise.
+    """Legacy document preparation, not the conditioned publisher path.
 
-    Draw order matches the release: every conditioning noise first (one draw per
-    condition, in packed order), then the video noise as an external latent
-    tensor, then the audio noise. A request that reorders these draws produces a
-    different sample from the same seed.
+    This historical helper used a shared stream (anchors, video, audio) and
+    narrowed the mixed anchors back to their input dtype. The published Pika
+    evaluator separates the streams and retains FP32 rows after the blend.
+    Keep this helper's ABI unchanged; use the first/last CPU probe for a
+    publisher-faithful conditioned fixture.
     """
     torch = _require_torch(torch_module)
     anchors = tuple(keyframe_anchors)
@@ -182,7 +182,7 @@ def _device_of(tensor: Any) -> Any:
 
 
 def _anchor_mix(latents: Any, noise: Any, t: float, torch: Any) -> Any:
-    """``x = t*x0 + (1-t)*eps`` in FP32, cast back (upstream wrapper docstring)."""
+    """Legacy anchor blend (narrows to input dtype, unlike Pika's FP32 rows)."""
     blended = float(t) * latents.to(torch.float32) + (1.0 - float(t)) * noise.to(torch.float32)
     return blended.to(latents.dtype)
 
@@ -213,11 +213,13 @@ class PikaPackedGenerator:
         *,
         torch_module: Any = None,
         prompt_dtype: str = "bfloat16",
+        layout_device: Any = None,
     ) -> None:
         self.torch = _require_torch(torch_module)
         self.model = model
         self.document = document
         self.prompt_dtype = prompt_dtype
+        self.layout_device = layout_device
         self.calls = 0
         self.last_velocity_shapes: tuple[tuple[int, ...], tuple[int, ...]] | None = None
 
@@ -268,7 +270,9 @@ class PikaPackedGenerator:
         if document.condition_audio_rows.shape[1]:
             audio_rows = torch.cat([document.condition_audio_rows.to(audio_rows.dtype), audio_rows], dim=1)
 
-        layout = packing.to_torch(document.layout, torch)
+        # The CPU probe pins host metadata despite an inherited default
+        # device. Legacy callers preserve their original allocation behavior.
+        layout = packing.to_torch(document.layout, torch, device=self.layout_device)
         device = video_rows.device
         model_inputs = {
             "hidden_states": video_rows,
@@ -356,7 +360,11 @@ def run_fl2va(
     keyframe_latents: Sequence[Any] = (),
     torch_module: Any = None,
 ) -> FL2VARunResult:
-    """Run the released six-evaluation FL2VA sample through a real transformer."""
+    """Run the legacy FL2VA-family wiring with a caller-supplied transformer.
+
+    Conditioned calls are not the publisher numerics reference; see
+    ``pika_fl2va_cpu.run_cpu_first_last_fl2va`` for that isolated boundary.
+    """
     torch = _require_torch(torch_module)
     backend = runtime.TorchBackend(torch_module=torch, device=_device_of(prompt_embeds))
     document = prepare_fl2va_document(

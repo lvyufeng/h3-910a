@@ -31,6 +31,7 @@ converters accept torch or numpy because they only use reshape/permute.
 
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass, field
 from typing import Any, Sequence
@@ -116,9 +117,15 @@ def temporal_position_grid(num_latent_frames: int, origin: float) -> list[float]
     return positions
 
 
-def frame_position_grid(latent_height: int, latent_width: int, patch_h: int, patch_w: int) -> tuple[list[tuple[float, float]], list[float]]:
+def frame_position_grid(
+    latent_height: int, latent_width: int, patch_h: int, patch_w: int, *, publisher_sqrt: bool = False,
+) -> tuple[list[tuple[float, float]], list[float]]:
     """``(h, w)`` rotary coordinates of one latent frame, plus the width axis used."""
-    sqrt_area = (latent_height * latent_width) ** 0.5
+    area = latent_height * latent_width
+    # Diffusers uses np.sqrt. The historical power expression can be off by
+    # one ulp. Opt in only in the source-verified CPU path; keep older callers
+    # numerically unchanged until their own precision gates are checked.
+    sqrt_area = math.sqrt(area) if publisher_sqrt else area ** 0.5
     height_grid = spatial_position_grid(latent_height, patch_h, sqrt_area)
     width_grid = spatial_position_grid(latent_width, patch_w, sqrt_area)
     grid = [(h, w) for h in height_grid for w in width_grid]
@@ -208,8 +215,13 @@ def build_packed_sequence(
     audio_channels: int = G.AUDIO_CHANNELS,
     audio_tag: int = G.AUDIO_TAG,
     video_tag: int = G.VIDEO_TAG,
+    publisher_sqrt: bool = False,
 ) -> PackedLayout:
-    """Port of ``MiniMaxH3PrepareLayoutStep.build_packed_sequence``."""
+    """Port of ``MiniMaxH3PrepareLayoutStep.build_packed_sequence``.
+
+    ``publisher_sqrt`` opts into the publisher's FP64 square-root arithmetic
+    for the bounded CPU regression; the existing callers keep their old grid.
+    """
     _, patch_h, patch_w = patch_size
     rpf = (latent_height // patch_h) * (latent_width // patch_w)
     num_text_tokens = len(text_token_tags)
@@ -228,7 +240,9 @@ def build_packed_sequence(
     for index in range(num_text_tokens):
         positions[index][0] = float(index)
 
-    frame_grid, width_grid = frame_position_grid(latent_height, latent_width, patch_h, patch_w)
+    frame_grid, width_grid = frame_position_grid(
+        latent_height, latent_width, patch_h, patch_w, publisher_sqrt=publisher_sqrt,
+    )
 
     for block, anchor in enumerate(keyframe_anchors):
         if anchor == "first":
