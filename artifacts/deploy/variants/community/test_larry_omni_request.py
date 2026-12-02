@@ -9,17 +9,22 @@ that the readiness report never claims a measured device result.
 from __future__ import annotations
 
 import ast
+import errno
+import hashlib
 import json
-import sys
-import unittest
-from dataclasses import dataclass, field
 from pathlib import Path
+import sys
+from dataclasses import dataclass, field
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE_DIR))
 
 import community_contract as CC  # noqa: E402
 import larry_omni_request as L  # noqa: E402
+import larry_worker_hook as W  # noqa: E402
 
 TARGETS = sorted(key[: -len(".weight")] for key in CC.adapter_pairs())
 
@@ -128,6 +133,7 @@ class SpecTests(unittest.TestCase):
     def test_default_spec_is_the_pinned_candidate(self):
         spec = L.LarryServiceSpec().validate()
         self.assertEqual(spec.alias, CC.LARRY.alias)
+        self.assertEqual(spec.served_name, CC.LARRY.alias)
         self.assertEqual((spec.partition, spec.task), ("FL2VA", "t2va"))
         self.assertEqual((spec.steps, spec.video_shift, spec.audio_shift), (6, 12.0, 3.0))
         self.assertEqual(spec.tp_size, 8)
@@ -434,6 +440,84 @@ class CliTests(unittest.TestCase):
             self.assertEqual(L._cli(["--bogus"]), 2)
 
 
+class RecoveryAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.run = self.root / 'fresh-run'
+        self.proc = self.root / 'proc'
+        self.old = self.root / 'prior-run'
+        self.control = self.root / 'prior-control'
+        for path in (self.run, self.proc, self.old, self.control):
+            path.mkdir(mode=0o700)
+
+    @staticmethod
+    def write_json(path, record):
+        path.write_text(json.dumps(record))
+        path.chmod(0o600)
+
+    def rank(self, rank, *, pid=None, **fields):
+        pid = 100 + rank if pid is None else pid
+        proc = self.proc / str(pid)
+        if not proc.exists():
+            proc.mkdir()
+            (proc / 'cwd').symlink_to(self.run, target_is_directory=True)
+        record = {'scope': W.RANK_SCOPE, 'rank': rank, 'pid': pid, 'projections': 259, 'cache_scopes': 52,
+                  'tp_ranks': list(range(8)), 'av_verified': False,
+                  'assets': {'alias': CC.LARRY.alias, 'artifact_sha256': CC.LARRY.sha256,
+                             'projection_count': 259, 'precision': 'fp16-candidate', 'tp_rank': rank,
+                             'runtime_cpu_weight_offload': False}}
+        self.write_json(self.run / f'larry-ready-rank{rank}.json', record | fields)
+
+    def test_requires_all_eight_live_ranks_and_matching_release(self):
+        for rank in range(7):
+            self.rank(rank)
+        with self.assertRaisesRegex(ValueError, 'exactly one receipt per TP rank'):
+            W.require_ready_ranks(self.run, self.proc)
+        self.rank(7)
+        W.require_ready_ranks(self.run, self.proc)
+        self.rank(7, pid=100)
+        with self.assertRaisesRegex(ValueError, 'distinct live worker'):
+            W.require_ready_ranks(self.run, self.proc)
+        self.rank(7, assets={})
+        with self.assertRaisesRegex(ValueError, 'exact resident release'):
+            W.require_ready_ranks(self.run, self.proc)
+        self.rank(7, cache_scopes=51)
+        with self.assertRaisesRegex(ValueError, 'expected topology or binding'):
+            W.require_ready_ranks(self.run, self.proc)
+        self.rank(7)
+        (self.proc / '107' / 'cwd').rename(self.proc / '107' / 'exited')
+        with self.assertRaises(FileNotFoundError):
+            W.require_ready_ranks(self.run, self.proc)
+
+    def test_prior_failure_and_cleanup_are_both_required(self):
+        failure = self.old / 'smoke-receipt.json'
+        self.write_json(failure, {'job_id': W.PRIOR_JOB, 'model': CC.LARRY.alias, 'ended': {'status': 'failed'}})
+        sha = hashlib.sha256(failure.read_bytes()).hexdigest()
+        cleanup = self.control / 'cleanup-r324.json'
+        clean = {'scope': 'terminal_private_larry_clean', 'job_id': W.PRIOR_JOB, 'receipt_sha256': sha, 'ranks_verified': 8}
+        self.write_json(cleanup, clean)
+        with patch.object(W, 'PRIOR_FAILURE_SHA', sha), patch.object(W.socket, 'socket') as sock:
+            probe = sock.return_value.__enter__.return_value
+            probe.connect_ex.return_value = errno.ECONNREFUSED
+            W.require_terminal_prior(self.old, self.control, self.proc)
+            probe.connect_ex.assert_called_with((L.LOOPBACK, W.PRIOR_PORT))
+            for rc in (0, errno.ETIMEDOUT):
+                probe.connect_ex.return_value = rc
+                with self.assertRaisesRegex(ValueError, 'could not confirm prior Larry loopback'):
+                    W.require_terminal_prior(self.old, self.control, self.proc)
+            proc = self.proc / '100'
+            proc.mkdir()
+            (proc / 'cwd').symlink_to(self.old, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'workers still live'):
+                W.require_terminal_prior(self.old, self.control, self.proc)
+            self.write_json(cleanup, clean | {'ranks_verified': 7})
+            with self.assertRaisesRegex(ValueError, 'cleanup receipt'):
+                W.require_terminal_prior(self.old, self.control, self.proc)
+            failure.write_text('drift')
+            with self.assertRaisesRegex(ValueError, 'immutable source mismatch'):
+                W.require_terminal_prior(self.old, self.control, self.proc)
+
+
 class LauncherContractTests(unittest.TestCase):
     """The shell launcher must agree with the Python contract."""
 
@@ -449,6 +533,27 @@ class LauncherContractTests(unittest.TestCase):
         self.assertIn(str(L.PORT), self.text)
         self.assertIn(L.EXPECTED_HOST, self.text)
         self.assertIn(CC.LARRY.sha256, self.text)
+
+    def test_launcher_and_client_use_the_same_isolated_release(self):
+        from runtime import smoke_h3_variant as smoke
+
+        spec = L.LarryServiceSpec().validate()
+        self.assertEqual((smoke.LARRY_ALIAS, smoke.LARRY_RECOVERY_PORT, smoke.LARRY_RECOVERY_RUN),
+                         (spec.served_name, spec.port, W.RUN))
+        self.assertNotEqual(spec.port, W.PRIOR_PORT)
+        self.assertNotEqual(W.RUN, W.PRIOR_RUN)
+        self.assertIn(f'served={spec.served_name}\n', self.text)
+        self.assertIn(f'port={spec.port}\n', self.text)
+        self.assertIn(f'run="$b/{W.RUN.name}"', self.text)
+        self.assertIn(f'ctl="$b/{W.CONTROL.name}"', self.text)
+        self.assertIn(f'rt="$b/{W.TARGET.name}"', self.text)
+        self.assertIn('hook.require_terminal_prior()', self.text)
+        steps, shift = smoke.PROFILES[smoke.LARRY_ALIAS]
+        self.assertEqual((steps, shift), (L.STEPS, L.VIDEO_SHIFT))
+        preflight = self.text.split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        compile(preflight, 'Larry launcher preflight', 'exec')
+        for name in W.CONTROL_MODULES:
+            self.assertIn(repr(name), preflight)
 
     def test_launcher_refuses_other_candidates_and_requires_ack(self):
         self.assertIn("H3_ACK_LARRY_FP16_CANDIDATE", self.text)

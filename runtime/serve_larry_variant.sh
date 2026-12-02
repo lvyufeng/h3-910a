@@ -5,12 +5,11 @@ set -euo pipefail
 
 if [[ ${1:-} == --help ]]; then
   printf '%s\n' \
-    'serve_larry_variant.sh: isolated loopback, single-candidate Larry v4 T2VA endpoint (six steps).' \
-    'Requires ascend58, a private runtime prepared by the Larry installer, and H3_ACK_LARRY_FP16_CANDIDATE=1.' \
-    'Refuses any pre-existing Turbo/Pika/variant environment. Uses only the verified FL2VA tree.' \
-    'Touches no remote host, downloads nothing, and writes only inside the private run root.' \
-    'This is a numerical FP16 candidate, not upstream BF16 equivalence.' \
-    'Stop it with the printed PID file; the endpoint is disposable by construction.'
+    'serve_larry_variant.sh: isolated loopback, Larry v4 T2VA packed-scatter recovery (six steps).' \
+    'Requires ascend58, a live lease, a new prepared runtime, and H3_ACK_LARRY_FP16_CANDIDATE=1.' \
+    'Refuses launch unless the prior R324 failure and cleanup are verified. Never reuse the old run root.' \
+    'Touches no remote host, downloads nothing, and writes only inside the new private run root.' \
+    'This is a numerical FP16 candidate, not upstream BF16 equivalence.'
   exit 0
 fi
 
@@ -31,16 +30,16 @@ for name in H3_VARIANT_ID H3_VARIANT_ADAPTER TURBO_ADAPTER PIKA_RPC_TIMEOUT_S H3
 done
 
 b=/home
-rt="$b/h3-variants-324-larry-runtime"
-ctl="$b/h3-variants-324-larry-control"
-run="$b/h3-variants-324-larry-run"
+rt="$b/h3-variants-324-larry-scatter-runtime"
+ctl="$b/h3-variants-324-larry-scatter-control"
+run="$b/h3-variants-324-larry-scatter-run"
 model="$b/h3-variants-437-fl2va-source"
 py="$b/h3-variants-21-cpython-20261130/venv/bin/python"
-port=28490
+port=28491
 served=minimax-h3-larry-v4-600-ema-fl2va
 release_sha=5f3a626cd72c93a8b9318d6760c510bc5092d2ab13aaba1f932c5bab07a416d3
 release_bytes=779849816
-receipt="$rt/larry-startup-receipt.json"
+receipt="$rt/larry-private-runtime.json"
 
 [[ -x $py && $(realpath -- "$py") == "$b"/h3-variants-21-cpython-20261130/* ]] || exit 2
 [[ ! -e $run && ! -L $run ]] || { echo "Run root already exists: $run" >&2; exit 2; }
@@ -49,13 +48,13 @@ receipt="$rt/larry-startup-receipt.json"
 # Preflight: exact private trees, the verified FL2VA base, the pinned release and
 # the standby port, all before anything is created or executed. It prints the one
 # resolved artifact path the worker is allowed to bind.
-artifact=$("$py" -I -S -B - "$rt" "$ctl" "$model" "$release_sha" "$release_bytes" "$port" <<'PY'
+artifact=$("$py" -I -S -B - "$rt" "$ctl" "$model" "$release_sha" "$release_bytes" "$port" "$served" <<'PY'
 from pathlib import Path
 import hashlib, json, os, socket, sys
 
 rt, ctl, model = (Path(arg) for arg in sys.argv[1:4])
 release_sha, release_bytes = sys.argv[4], int(sys.argv[5])
-port = int(sys.argv[6])
+port, served = int(sys.argv[6]), sys.argv[7]
 
 for path in (rt, ctl, model):
     if path.resolve() != path or not path.is_dir():
@@ -63,22 +62,41 @@ for path in (rt, ctl, model):
     if path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
         raise SystemExit(f"private tree must be owner-controlled: {path}")
 
-receipt = json.loads((rt / "larry-private-runtime.json").read_bytes())
-if (receipt.get("profile"), receipt.get("scope"), receipt.get("served"), receipt.get("source_runtime_modified")) != (
-    "larry-v4-fl2va-t2va-6",
-    "private_larry_t2va_fp16_candidate",
-    False,
-    False,
-):
-    raise SystemExit("wrong Larry private runtime preparation receipt")
-if receipt.get("alias") != "minimax-h3-larry-v4-600-ema-fl2va":
-    raise SystemExit("private runtime was prepared for a different release")
-if (int(receipt.get("projections", 0)), int(receipt.get("steps", 0)), int(receipt.get("tp_size", 0))) != (259, 6, 8):
-    raise SystemExit("private runtime must pin 259 projections, six steps and TP8")
-if receipt.get("sampler") != "larry-standalone-dual-clock-euler":
-    raise SystemExit("private runtime sampler is not the pinned dual-clock bridge")
-if receipt.get("euler_or_turbo_wired") is not False:
-    raise SystemExit("private runtime must not wire Euler or Turbo paths")
+receipt_path = rt / 'larry-private-runtime.json'
+if receipt_path.resolve() != receipt_path or not receipt_path.is_file() or receipt_path.stat().st_mode & 0o022:
+    raise SystemExit('invalid private preparation receipt')
+receipt = json.loads(receipt_path.read_bytes())
+if (receipt.get('profile'), receipt.get('scope'), receipt.get('served'), receipt.get('source_runtime_modified'),
+        receipt.get('alias'), receipt.get('port'), receipt.get('artifact_sha'), receipt.get('projections'),
+        receipt.get('steps'), receipt.get('tp_size'), receipt.get('sampler'), receipt.get('euler_or_turbo_wired')) != (
+        'larry-v4-fl2va-t2va-6', 'private_larry_t2va_fp16_candidate', False, False, served, port, release_sha, 259,
+        6, 8, 'larry-standalone-dual-clock-euler', False):
+    raise SystemExit('wrong Larry recovery preparation receipt')
+
+controls = {'community_contract.py', 'prepare_community.py', 'larry_bypass.py', 'larry_native_denoise.py',
+            'larry_private_runtime.py', 'larry_sampler.py', 'larry_omni_request.py', 'larry_worker_hook.py',
+            'sources/larry_v4_600_ema.header.json', 'sources/singularity_v2_bf16.header.json'}
+outputs = {'diffusion/worker/diffusion_worker.py', 'entrypoints/openai/video/generation/helpers.py'}
+if set(receipt.get('control_sha256', {})) != controls or set(receipt.get('outputs', {})) != outputs:
+    raise SystemExit('wrong recovery control or patch scope')
+for path, digest in {**{ctl/name: receipt['control_sha256'][name] for name in controls},
+                     **{rt/'omni/vllm_omni'/name: receipt['outputs'][name] for name in outputs},
+                     ctl/'larry_private_nan.py': receipt.get('nan_compat_sha')}.items():
+    if (path.resolve() != path or not path.is_file() or path.stat().st_mode & 0o022
+            or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
+        raise SystemExit('private patched source or compatibility drift: ' + path.name)
+
+# Only import the private overlay after checking its complete control manifest.
+sys.path.insert(0, str(ctl))
+import larry_worker_hook as hook
+spec = hook.O.LarryServiceSpec().validate()
+if ((rt, ctl, port, served) != (hook.TARGET, hook.CONTROL, spec.port, spec.served_name)
+        or receipt.get('prior_failed_job') != hook.PRIOR_JOB
+        or receipt.get('prior_failure_sha256') != hook.PRIOR_FAILURE_SHA
+        or receipt.get('nan_compat_sha') != hook.NAN_SHA
+        or receipt.get('pins') != hook.SOURCES):
+    raise SystemExit('the prepared overlay is not this exact isolated Larry recovery lane')
+hook.require_terminal_prior()
 
 tree = json.loads((model / "verified-tree.json").read_bytes())
 if (tree.get("host"), tree.get("verified"), tree.get("objects"), tree.get("bytes"),
@@ -99,17 +117,6 @@ with artifact.open("rb") as handle:
         digest.update(chunk)
 if digest.hexdigest() != release_sha:
     raise SystemExit("Larry artifact digest differs from the audited release")
-
-for f,digest in {ctl/'larry_worker_hook.py':receipt.get('worker_hook_sha'),
-                 ctl/'larry_private_nan.py':receipt.get('nan_compat_sha'),
-                 **{rt/'omni/vllm_omni'/p:v for p,v in receipt.get('outputs',{}).items()}}.items():
-    if f.resolve()!=f or not f.is_file() or f.stat().st_mode&0o022 or not digest or hashlib.sha256(f.read_bytes()).hexdigest()!=digest:
-        raise SystemExit('private patched source or compatibility drift: '+f.name)
-if set(receipt.get('outputs',{}))!={'diffusion/worker/diffusion_worker.py','entrypoints/openai/video/generation/helpers.py'}:
-    raise SystemExit('wrong patch scope')
-control = ctl / "larry_omni_request.py"
-if not control.is_file() or control.stat().st_mode & 0o022:
-    raise SystemExit("control module missing or group/world writable")
 
 with socket.socket() as probe:
     probe.bind(("127.0.0.1", port))
@@ -132,8 +139,8 @@ unset H3_REF_CACHE_DIR H3_910A_HWR_ROOT HWR_ROOT OFFLOAD_CONFIG QUANT LORA PYTHO
 unset H3_DLO_ENABLE H3_ENABLE_CPU_OFFLOAD H3_ENABLE_LAYERWISE_OFFLOAD
 unset VLLM_OMNI_ENABLE_CPU_OFFLOAD VLLM_OMNI_ENABLE_LAYERWISE_OFFLOAD
 # Fail closed rather than silently falling back to a CPU/no-hook worker.
+unset H3_LARRY_OMNI_RECEIPT
 export H3_LARRY_OMNI_STARTUP=1
-export H3_LARRY_OMNI_RECEIPT="$receipt"
 # Exactly the artifact the preflight hashed; never a glob or a sibling file.
 export H3_LARRY_ARTIFACT="$artifact"
 [[ $H3_LARRY_ARTIFACT == /home/h3-variants-437-extra-stage/larry/minimax_h3_turbo_v4_step600_ema.safetensors && -f $H3_LARRY_ARTIFACT && ! -L $H3_LARRY_ARTIFACT ]] || {

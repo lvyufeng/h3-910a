@@ -316,14 +316,93 @@ class Numeric(unittest.TestCase):
         b.img_pos, b.audio_pos = np.array((4, 5, 6)), np.array((2, 3))
         b.update_mask, b.audio_update_mask = np.ones(3, dtype=bool), np.ones(2, dtype=bool)
         b.token_tags_dev = np.array(layout().token_tags)
+        b.x_base = np.zeros((1, 7, 96), dtype=np.float32)
+        b.audio_x_base = np.zeros((1, 7, 32), dtype=np.float32)
         call = bridge.NativeBranchCall(m, b, layout(), self.ops)
         step = bridge.Step(0, 1., 1., 0., 0., .999, 1., self.video, self.audio)
         result = call(step)
         self.assertEqual(m.kw["same_packing_marker"], 121)
-        self.assertIs(seen[0]["video_rows"], self.video)
-        self.assertIs(seen[0]["audio_rows"], self.audio)
+        for name, state in (("video_rows", self.video), ("audio_rows", self.audio)):
+            self.assertEqual(state.dtype, np.float16)
+            self.assertEqual(seen[0][name].dtype, np.float32)
+            np.testing.assert_array_equal(seen[0][name].astype(np.float16).view(np.uint16), state.view(np.uint16))
         self.assertEqual(result.contract, bridge.RAW_CONTRACT)
         self.assertEqual(result.sigma_video, 1.)
+
+    def test_native_staging_rejects_dtype_or_shape_drift_before_dispatch(self):
+        b = SimpleNamespace(img_pos=np.array((4, 5, 6)), audio_pos=np.array((2, 3)),
+            update_mask=np.ones(3, dtype=bool), audio_update_mask=np.ones(2, dtype=bool),
+            token_tags_dev=np.array(layout().token_tags), x_base=np.zeros((1, 7, 96), dtype=np.float32),
+            audio_x_base=np.zeros((1, 7, 32), dtype=np.float16), forward_kwargs=unittest.mock.Mock())
+        m = unittest.mock.Mock()
+        call = bridge.NativeBranchCall(m, b, layout(), self.ops)
+        step = bridge.Step(0, 1., 1., 0., 0., .999, 1., self.video, self.audio)
+        with self.assertRaisesRegex(ValueError, r"audio_x_base.*FP32"):
+            call(step)
+        b.audio_x_base = np.zeros((1, 7, 32), dtype=np.float32)
+        with self.assertRaisesRegex(ValueError, r"video.*row shape"):
+            call(replace(step, video_rows=self.video[None]))
+        with self.assertRaisesRegex(ValueError, r"video.*FP16 or BF16"):
+            call(replace(step, video_rows=self.video.astype(np.float32)))
+        b.x_base = np.zeros((1, 8, 96), dtype=np.float32)
+        with self.assertRaisesRegex(ValueError, r"x_base.*FP32"):
+            call(step)
+        m.assert_not_called()
+        b.forward_kwargs.assert_not_called()
+
+
+class TorchScatterRegression(unittest.TestCase):
+    """CPU reproduction of the R324 indexed-write dtype contract, not a DiT run."""
+
+    def test_native_scatter_uses_exact_widening_on_both_streams(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("CPU Torch required for native indexed-write regression")
+        ops = bridge.TorchOps()
+        b = SimpleNamespace(img_pos=torch.tensor([4, 5, 6]), audio_pos=torch.tensor([2, 3]),
+            update_mask=torch.ones(3, dtype=torch.bool), audio_update_mask=torch.ones(2, dtype=torch.bool),
+            token_tags_dev=torch.tensor(layout().token_tags), x_base=torch.zeros(1, 7, 96, dtype=torch.float32),
+            audio_x_base=torch.zeros(1, 7, 32, dtype=torch.float32))
+
+        def forward_kwargs(*, video_rows, audio_rows, **times):
+            # Same advanced indexing as the native branch: unlike NumPy, Torch
+            # requires the destination and source dtype to match here.
+            x = b.x_base.clone()
+            x[0][b.img_pos] = video_rows
+            audio_x = b.audio_x_base.clone()
+            audio_x[0][b.audio_pos] = audio_rows
+            return dict(x=x, audio_x=audio_x, **times)
+
+        b.forward_kwargs = forward_kwargs
+        model = unittest.mock.Mock(side_effect=lambda x, audio_x, **_: (x[0][b.img_pos], audio_x[0][b.audio_pos]))
+        call = bridge.NativeBranchCall(model, b, layout(), ops)
+        for dtype in (torch.float16, torch.bfloat16):
+            with self.subTest(dtype=dtype):
+                info = torch.finfo(dtype)
+                vals = torch.tensor([-0., info.max, -info.max, info.tiny, -info.tiny, info.tiny * info.eps, .103515625], dtype=dtype)
+                video = vals.repeat(42)[:288].reshape(3, 96)
+                audio = vals.flip(0).repeat(10)[:64].reshape(2, 32)
+                old_video, old_audio = video.view(torch.int16).clone(), audio.view(torch.int16).clone()
+                step = bridge.Step(0, 1., 1., 0., 0., .999, 1., video, audio)
+                for video_arg, audio_arg in ((video, audio.float()), (video.float(), audio)):
+                    with self.assertRaisesRegex(RuntimeError, "source and destination dtypes match"):
+                        forward_kwargs(video_rows=video_arg, audio_rows=audio_arg)
+                out = call(step)
+                for new, state, old in ((out.video, video, old_video), (out.audio, audio, old_audio)):
+                    self.assertEqual(new.dtype, torch.float32)
+                    self.assertEqual(new.device, state.device)
+                    self.assertTrue(torch.equal(new.to(dtype).view(torch.int16), old))
+                    self.assertTrue(torch.equal(state.view(torch.int16), old))
+                packed = model.call_args.kwargs
+                self.assertEqual(packed["imgvid_cond_timestep"], step.visual_anchor_t)
+                self.assertEqual(packed["audio_ref_cond_timestep"], step.audio_anchor_t)
+                self.assertEqual(torch.count_nonzero(b.x_base).item(), 0)
+                self.assertEqual(torch.count_nonzero(b.audio_x_base).item(), 0)
+        b.x_base = torch.empty((1, 7, 96), dtype=torch.float32, device="meta")
+        with self.assertRaisesRegex(ValueError, r"video.*same device"):
+            call(step)
+        self.assertEqual(model.call_count, 2)
 
 
 if __name__ == "__main__":

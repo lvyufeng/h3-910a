@@ -8,19 +8,27 @@
 | --- | --- | --- |
 | `minimax-h3-turbo-fl2va-4-v10` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | **首条有声**：真 910A TP8，312 个 targets、实际 4 NFE；864×480/124f/24 fps、AAC stereo。两次热态 152.73 / 71.99 s；同 seed 最早分歧已在文本条件观测到。 | 定位文本编码层，隔离固定条件后的 DiT/VAE 重复性；再测参考和完整时延/并发矩阵。 |
 | `minimax-h3-turbo-fl2va-8-v12` [#22](https://github.com/lvyufeng/h3-910a/issues/22) | **首条有声**：真 910A TP8，363 个 targets、实际 8 NFE，同样片规格；两次热态 174.14 / 94.22 s，解码重复不完全。 | 单独定位首处分歧，再补两分辨率／片长、参考模式和并发；不以离线合并替代。 |
-| `hyperflow-h3-flash-fl2va-6` [#23](https://github.com/lvyufeng/h3-910a/issues/23) | 实际单卡全 DiT 合成行；同机两张 910A 验证了真实 HCCL 三投影与 rank padding 重建，精度门未过。 | 定位 `context_embedder` 和低秩 reduction 误差，验证完整 TP、双时钟六次前向、VAE 与双副本。 |
-| `pika-h3-flex-fl2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 真 910A 原生 manager 首个 QKV 三独立 factors，匹配算子和 restore **344,064/344,064**；原 F32→Half 不等同。 | 原版 re-noise 接入真正 encoder/完整 312 manager slots/DiT/双 VAE，保持 FP32 latent，实跑六次。 |
-| `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 官方 Ref2VA 81/81 到 910A；独立 adapter 全 SHA、624 F32；角色、掩码和位置有独立 oracle。 | 绑定独立 `transformer_ref`，验证参考生产者排序及实际 FP32 条件，先单图真实六次，再多参考。 |
-| FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 14 官方 shards 已全验，50 真 gate；D128 真实 910A 小形状选中/流式 sparse+gate 两路径。 | 真实大形状、绑定原版 VSA 与官方组件/50 层、8 NFE；不换 Omni PDD-8 或稠密 fallback。 |
-| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | 535 tensors 已审计，13 片直达 910A；TP8/USP1 单图 Ref2VA **实际 50 次前向**，但视频 VAE 阶段超时、未出片。 | 留用同机已核编译产物，分开设置客户端/执行器预算，验证完整双 VAE/有声输出及参考质量；50 不是作者要求。 |
-| `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 真实 QKV activation bypass 单层逐字 exact；真卡小形状两路 seed RNG 重复；私有 branch/sampler ABI 守卫。 | 真 259 个活 hooks、各 TP ranks/HBM 与精确六次 NFE/双 VAE 音画。 |
+| `hyperflow-h3-flash-fl2va-6` [#23](https://github.com/lvyufeng/h3-910a/issues/23) | 真 910A 单卡全 DiT 仅合成行；两张卡实测 HCCL 三投影与 rank padding 重建，严格精度门未过。R324 在 CPU 用真发布权重执行保留的 block 1/2 与前后端；不是全 47 层运行。 | 定位 `context_embedder` 和低秩 reduction 误差，验证完整 TP、双时钟六次前向、VAE 与双副本。 |
+| `pika-h3-flex-fl2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | **FL2VA 基座上的 T2VA 首条有声**：真 910A TP8，8 rank 各有 312 个逻辑 targets／208 个物理 wrappers、实际 6 次前向／10 次 fresh re-noise（FP32 latent，非 Euler）。首形状 1,858.092 s，未命中参考缓存的热态 162.719 s；解码不逐字相同。不是有参考的 FL2VA。 | 隔离条件与下游重复性；独立验证 FL2VA 条件输入、原 F32 适配器与 Half 候选的精度、画质及完整运行矩阵。 |
+| `pika-h3-flex-ref2va-6` [#24](https://github.com/lvyufeng/h3-910a/issues/24) | 官方 Ref2VA 81/81 到 910A；独立 adapter `eef684ba…` 全 SHA、624 F32；角色、掩码和位置有离线 oracle。没有实际 Pika Ref2VA 去噪或样片，不借用 Pika T2VA 或 Singularity 的证据。 | 核实独立 Ref2VA trunk 的实际加载与绑定位点、参考生产者顺序和真实 FP32 参考 latents；先单图六次前向，再多参考。 |
+| FastH3 V2 8-step T2VA [#26](https://github.com/lvyufeng/h3-910a/issues/26) | 真 910A 核验 14 个官方 shards、688 tensors、50 个 learned gates 与 65 个其他组件；D128 910A 小形状两条 sparse+gate 路径已测。R324 CPU 验证 VAE handoff 和避免继承 dense dispatch 的适配器，不是完整权重 NPU 服务。 | 真实大形状、绑定原版 VSA 与官方组件／50 层、8 NFE；不换 Omni PDD-8 或稠密 fallback。 |
+| `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | **单图 Ref2VA 首条有声**：13 转换分片，真 910A TP8/USP1、encoder TP8、video VAE patch8，首形状 3,672.556 s；同一常驻实例不复用参考条件的热态 668.621 s，同样实际 50×8 同步记录。解码像素/PCM 不逐字相同。 | 查明重复性并独立评审参考一致性、声音与语义；保留有界执行器／客户端预算。50 次是本次 native 配方，不是作者要求。 |
+| `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 单 QKV activation bypass 逐字相同、真卡小形状双 seed RNG 可复测；R324 真 TP8 的 8 rank 各绑定 259 个投影及 52 个 AdaLN cache scopes，但原 T2VA 请求首次 packed forward 遇 FP32 目标／Half 源行写入错误，159.334 s 终止，**0 次成功 NFE 回执、无样片**。本地已修复 packed 写入 ABI，尚未真机复验。 | 同一制品启动新私有实例，确认 8 rank 真实 hooks 命中、六次前向、HBM、双 VAE 音画，再做精度与性能验收。 |
 
-已取得 **2/8 首条 480p 有声样片**。两个 Turbo 同输入、同进程暖机重复的像素与 PCM 仍不同，不能认定精度/质量或量产门通过。
+截至 [R324（含历史终态补录）](h3-910a-variant-r324.md)，**4/8 首条 480p 有声结构冒烟；0/8 完整生产资格**。四条是 Turbo v1.0、Turbo v1.2、Pika FL2VA 基座 T2VA 和 Singularity 单图 Ref2VA，均为 864×480／124 帧；已观测到同 seed 的解码差异，不是精度、质量或稳定服务门通过。
 
 ## 什么算达到“可部署”
 
 1. **能从零启动**：锁定全权重或完整派生树、发布源码、FP16／FP32 规则、运行时和并行。获得同代获准主机的 live lease；专用进程与独立端口，运行期无 CPU 权重卸载，无默认 native 或相邻候选回落。标签仅在就绪后给接入方。
-2. **按选定模型完整执行**：用回执记录实际 DiT 前向、模态、卡和 HCCS 分组，不只记录请求参数。先最小合法 480p/5 秒样片，持久保存于获准服务器；至少可解码 H.264/音轨并检查分辨率、帧数、24 fps 和立体声。随后匹配 480/768 各 5/10 秒；用 [deploy-check](../tests/video_variants/README.md) 结构核对，人工/操作者证实现场。纯 hash、自报租约或一个 200 不算实测。
+2. **按选定模型完整执行**：用回执记录实际 DiT 前向、模态、卡和 HCCS 分组，不只记录请求参数。先最小合法 480p/5 秒样片，持久保存于获准服务器；至少可解码 H.264/音轨并检查分辨率、帧数、24 fps 和立体声。随后匹配 480/768 各 5/10 秒；用 [deploy-check](../tests/video_variants/README.md) 结构核对，人工/操作者证实现场。现有 [deploy-check 尺寸契约](../tests/video_variants/deploy_receipt.py#L56-L61)把 480p 固定为 832×480，不能把 R322/R324 实际 864×480 冒烟改填为 832×480 来通过。纯 hash、自报租约或一个 200 不算实测。
 3. **没有偷换算法**：原 LoRA 实际激活或显式经过精度批准的新合并派生，角色／动作／对白/声音有参考；快档务必实际使用选定的 sampler 与 NFE，FastH3 V2 稀疏训练对应实现不降级为稠密。材料齐备后再做盲评、时延和同卡吞吐，不把微基准贴到产品表。
 
-试验入口：[Turbo 隔离启动](../runtime/serve_h3_variant.sh)、[Turbo 单次提交客户端](../runtime/smoke_h3_variant.py)、[Singularity 独立启动](../runtime/serve_singularity_variant.sh)与[Ref2VA 单图客户端](../runtime/smoke_singularity_variant.py)。证据见 [R323 现场回执](h3-910a-variant-r323.md) 和 [R322 实际音画/时延](h3-910a-variant-r322.md)。禁止在已有生产端口或共享现网代码上试。
+## 续跑顺序
+
+- **Larry [#28](https://github.com/lvyufeng/h3-910a/issues/28)**：先复验已在 CPU 复现并修复的 FP32 indexed write，再看八 rank 的真实六次前向与完整双 VAE；已失败的原请求不重投。
+- **Pika [#24](https://github.com/lvyufeng/h3-910a/issues/24)**：FL2VA 条件与独立 Ref2VA 分开验。Ref2VA 从 **单图**开始，核对独立 trunk、原版 `seed+7919` 的条件加噪、FP32 参考 latent 布局和六步中固定的 anchor；不复用 native 条件噪声或 Singularity 结果。
+- **LightX2V [#22](https://github.com/lvyufeng/h3-910a/issues/22)**：先使 v1.0 文本诊断与原试验的 `VLLM_OMNI_910A_TEXT_HF_MATH` 和实际函数绑定一致，再分开验证同条件的 DiT、VAE。v1.2 独立定位，不照搬 v1.0 的结论。
+- **HyperFlow [#23](https://github.com/lvyufeng/h3-910a/issues/23)**：把实际 packed 行序、目标/条件索引与**当前步**的 `(t,r)` 对接起来；[旧 `torch_batch`](../artifacts/deploy/variants/hyperflow/hyperflow_torch.py#L458-L494) 未按 `step` 组装成各模态的时间对，不能直接拿来跑整段请求。少卡和已有 TP 数值差另验。
+- **FastH3 V2 [#26](https://github.com/lvyufeng/h3-910a/issues/26)**：先把原生带 padding 的 attention metadata 与 V2 稀疏 provider 接通，限定 50 个带 gate 的主块，保留原本的 dense 文本 refiner。通过真实尺寸单块后，才核全模型八步；不以 dense 替代主块。
+
+试验入口：[Turbo 隔离启动](../runtime/serve_h3_variant.sh)、[Larry 隔离复验](../runtime/serve_larry_variant.sh)、[单次提交客户端](../runtime/smoke_h3_variant.py)、[Singularity 独立启动](../runtime/serve_singularity_variant.sh)与[Ref2VA 单图客户端](../runtime/smoke_singularity_variant.py)。证据见 [R324 及恢复回执](h3-910a-variant-r324.md)、[R323 现场回执](h3-910a-variant-r323.md) 和 [R322 实际音画/时延](h3-910a-variant-r322.md)。禁止在已有生产端口或共享现网代码上试。

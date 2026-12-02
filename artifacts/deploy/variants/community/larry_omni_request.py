@@ -16,11 +16,9 @@ It deliberately is **not** Pika and **not** Turbo: the sampler is the original
 pinned dual-clock Euler at six evaluations, the noise is a fresh ``seed``/
 ``seed+1`` pair, and both alternates are refused by name.
 
-Nothing here touches a device, a remote host, a checkpoint or a production file.
-The launcher in ``runtime/serve_larry_variant.sh`` calls
-:func:`install_from_environment` from the *private* runtime overlay; this module
-only proves the contract and records what remains unmeasured
-(:func:`readiness_gaps`).
+Nothing here contacts a remote host. The private worker uses
+:func:`install_at_startup`; the CLI is a contract check, not proof that this
+version of the integration has run on hardware (:func:`readiness_report`).
 """
 
 from __future__ import annotations
@@ -28,7 +26,6 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import community_contract as CC
@@ -42,8 +39,8 @@ SCOPE = "private_larry_v4_fl2va_base_t2va_six_step_native"
 #: Private, disposable endpoint. Nothing else may reuse these.
 EXPECTED_HOST = "ascend58"
 LOOPBACK = "127.0.0.1"
-PORT = 28490
-SERVED_NAME = "minimax-h3-larry-v4-fl2va-t2va-6"
+PORT = 28491  # Isolated recovery slot; 28490 is the terminal R324 experiment.
+SERVED_NAME = CC.LARRY.alias
 
 #: Release identity: FL2VA base + Larry adapter, T2VA first.
 PARTITION = "FL2VA"
@@ -57,7 +54,6 @@ PROJECTIONS = PR.PINNED_PROJECTIONS
 
 #: Environment the private runtime overlay reads at model-ready time.
 ENV_ENABLE = "H3_LARRY_OMNI_STARTUP"
-ENV_RECEIPT = "H3_LARRY_OMNI_RECEIPT"
 ENV_ACK_FP16 = "H3_ACK_LARRY_FP16_CANDIDATE"
 ENV_ARTIFACT = "H3_LARRY_ARTIFACT"
 
@@ -120,8 +116,8 @@ class LarryServiceSpec:
             )
         if self.tp_size != TP_SIZE or self.tp_size % 2:
             raise LarryLifecycleError(f"the audited topology is physical TP{TP_SIZE}")
-        if not (28440 <= int(self.port) <= 28549):
-            raise LarryLifecycleError("use a dedicated private loopback port in 28440..28549")
+        if (self.host, self.port, self.served_name) != (EXPECTED_HOST, PORT, SERVED_NAME):
+            raise LarryLifecycleError("the recovery endpoint and served release are fixed")
         if self.precision != "fp16-candidate":
             raise LarryLifecycleError(
                 "only the explicit FP16 candidate lane is wired here; bf16-reference needs a separate audit"
@@ -351,34 +347,7 @@ def arms_from_native_branch(branch: Any, *, seed: int, ops: Any = None, padding_
     return arms, layout, fingerprint
 
 
-# ------------------------------------------------------------- lifecycle glue
-def install_from_environment(model: Any, *, artifact: Any, tp: Any, tp_receipt: Mapping[str, Any] | None = None) -> StartupBinding:
-    """Private-runtime entry point: install iff the launcher switched this on."""
-    refuse_other_families()
-    if not os.environ.get(ENV_RECEIPT):
-        raise LarryLifecycleError(f"{ENV_RECEIPT} must point at a private receipt path")
-    binding = install_at_startup(
-        model,
-        artifact=artifact,
-        tp=tp,
-        tp_receipt=tp_receipt,
-        acknowledge_fp16_candidate=os.environ.get(ENV_ACK_FP16) == "1",
-    )
-    receipt_path = Path(os.environ[ENV_RECEIPT])
-    if receipt_path.resolve() != receipt_path or receipt_path.exists():
-        raise LarryLifecycleError("receipt path must be a new canonical private path")
-    payload = {
-        "scope": SCOPE,
-        "binding": binding.summary(),
-        "spec": LarryServiceSpec().summary(),
-        "readiness_gaps": list(READINESS_GAPS),
-        "device_verified": False,
-        "av_verified": False,
-        "service_verified": False,
-    }
-    receipt_path.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    return binding
-
+# ------------------------------------------------------------------ readiness
 
 def readiness_report() -> dict[str, Any]:
     """What this offline path does and does not prove."""
@@ -444,7 +413,6 @@ __all__ = [
     "ENV_ACK_FP16",
     "ENV_ARTIFACT",
     "ENV_ENABLE",
-    "ENV_RECEIPT",
     "EXPECTED_HOST",
     "FIRST_TASK",
     "LOOPBACK",
@@ -465,7 +433,6 @@ __all__ = [
     "VIDEO_SHIFT",
     "arms_from_native_branch",
     "install_at_startup",
-    "install_from_environment",
     "projection_surface",
     "readiness_report",
     "refuse_other_families",

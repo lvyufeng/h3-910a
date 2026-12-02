@@ -307,6 +307,23 @@ class NativeBranchCall:
         self.model, self.branch, self.layout, self.ops = model, branch, layout, ops
         self.installation, self.request = installation, request
         self.native_model_bound = installation is not None
+    def _rows_for_native_scatter(self, rows, buffer_name, positions, width, modality):
+        # forward_kwargs fills cloned FP32 buffers via advanced indexing. Torch
+        # requires the RHS to match the buffer dtype, even though the Larry
+        # sampler owns FP16/BF16 state. Widen only this call's input rows; do not
+        # change the RNG, sampler state, logits, or the native scatter itself.
+        buffer = getattr(self.branch, buffer_name, None)
+        if (buffer is None or self.ops.dtype(buffer) != "float32"
+                or tuple(buffer.shape) != (1, self.layout.seq_len, width)):
+            raise ValueError(f"Native {buffer_name} must retain its packed FP32 buffer layout")
+        if tuple(rows.shape) != (len(positions), width):
+            raise ValueError(f"Larry {modality} row shape does not match the native positions")
+        if self.ops.dtype(rows) not in ("float16", "bfloat16"):
+            raise ValueError(f"Larry {modality} rows must remain FP16 or BF16 before staging")
+        if self.ops.device(rows) != self.ops.device(buffer):
+            raise ValueError(f"Larry {modality} rows and native buffer must be on the same device")
+        return self.ops.cast_like(rows, buffer)
+
     def __call__(self, step):
         if self.installation is not None:
             validate_active_bypass(self.model, self.installation, self.request)
@@ -319,7 +336,9 @@ class NativeBranchCall:
             raise ValueError("Request packing/masks/tags changed after boundary bind")
         # Reuse the existing packed kwargs/positions/RoPE/TP-aware model. No new
         # permutation, synthetic mask, model loader or global monkeypatch.
-        kwargs = self.branch.forward_kwargs(video_rows=step.video_rows, audio_rows=step.audio_rows,
+        video_rows = self._rows_for_native_scatter(step.video_rows, "x_base", self.layout.video_positions, 96, "video")
+        audio_rows = self._rows_for_native_scatter(step.audio_rows, "audio_x_base", self.layout.audio_positions, 32, "audio")
+        kwargs = self.branch.forward_kwargs(video_rows=video_rows, audio_rows=audio_rows,
             t_video=step.t_video, t_audio=step.t_audio, imgvid_cond_timestep=step.visual_anchor_t,
             audio_ref_cond_timestep=step.audio_anchor_t)
         if set(kwargs) & {"pdd_step", "video_target_timesteps", "audio_target_timesteps"}:
