@@ -105,8 +105,19 @@ def prepare_cpu_image_anchor(image_latent: Any, *, seed: int) -> Any:
         return packing.video_external_to_rows(anchor).contiguous()
 
 
-def run_cpu_single_image_ref2va(
+@dataclass(frozen=True)
+class _SingleImageInputs:
+    image: Any
+    prompt: Any
+    plan: ref.Ref2VAPlan
+    seed: int
+    schedule: scheduler.H3SigmaSchedule
+    sampler: str
+
+
+def _prepare_single_image_inputs(
     *,
+    torch: Any,
     task: str,
     references: Sequence[Mapping[str, Any]],
     text_token_tags: Any,
@@ -114,23 +125,15 @@ def run_cpu_single_image_ref2va(
     target_latent_grid: tuple[int, int, int],
     target_audio_latents: int,
     seed: int,
-    velocity_fixture: Callable[[CPURef2VAStep], tuple[Any, Any]],
-    manifest: Mapping[str, Any] | None = None,
-) -> CPURef2VAProbe:
-    """Exercise the scoped boundary with six synthetic forwards and ten target draws.
-
-    ``velocity_fixture`` returns full video (reference prefix + target) and
-    target-audio velocity rows. Its reference predictions are discarded, not
-    sampled. Only the supplied post-policy image latent is augmented; the
-    local fixture is not a reference encoder, native runner, or support claim.
-    """
-    if task != contract.REF2VA or not callable(velocity_fixture):
-        raise ref.Ref2VAError("this CPU probe needs an exact Ref2VA task and explicit velocity fixture")
+    manifest: Mapping[str, Any] | None,
+    publisher_sqrt: bool = False,
+) -> _SingleImageInputs:
+    """Validate the publisher's already-encoded boundary before any draws."""
+    if task != contract.REF2VA:
+        raise ref.Ref2VAError("this CPU probe needs an exact Ref2VA task")
     manifest = contract.load_manifest(task) if manifest is None else manifest
     contract.validate_manifest(manifest, task)
     _require_seed(seed)
-    backend = runtime.TorchBackend(device="cpu")
-    torch = backend.torch
     image_latent = _one_image(references)
     rh, rw = _image_grid(image_latent, torch)
     if (not isinstance(target_latent_grid, tuple) or len(target_latent_grid) != 3
@@ -159,9 +162,27 @@ def run_cpu_single_image_ref2va(
     text_tags = text_token_tags.tolist()
     if text_tags.count(geometry.TEXT_TAG) > geometry.MAX_TEXT_TOKENS:
         raise ref.Ref2VAError("presentation exceeds the publisher's text token limit")
-    plan = ref.build_ref2va_plan(text_len=text_len, latent_t=frames, latent_h=h, latent_w=w,
-                               audio_t=target_audio_latents, text_token_tags=text_tags,
-                               references=[ref.ReferenceEntry("image", latent_h=rh, latent_w=rw)])
+    plan = ref.build_ref2va_plan(
+        text_len=text_len, latent_t=frames, latent_h=h, latent_w=w, audio_t=target_audio_latents,
+        text_token_tags=text_tags, references=[ref.ReferenceEntry("image", latent_h=rh, latent_w=rw)],
+        single_image_publisher_sqrt=publisher_sqrt,
+    )
+    sampling = manifest["sampling"]
+    schedule = scheduler.H3SigmaSchedule(sampling["knots"], video_score_sigma_shift=sampling["video_shift"],
+                                         audio_score_sigma_shift=sampling["audio_shift"])
+    return _SingleImageInputs(image_latent, prompt_embeds.reshape(text_len, geometry.TEXT_DIM), plan,
+                              seed, schedule, sampling["method"])
+
+
+def _run_single_image_trajectory(
+    prepared: _SingleImageInputs, backend: runtime.TorchBackend,
+    velocity_fixture: Callable[[CPURef2VAStep], tuple[Any, Any]],
+) -> CPURef2VAProbe:
+    """Shared Pika trajectory; its only model boundary remains a CPU fixture."""
+    torch = backend.torch
+    plan, seed = prepared.plan, prepared.seed
+    text_len, frames, h, w = plan.text_len, plan.latent_t, plan.latent_h, plan.latent_w
+    target_audio_latents = plan.audio_t
     layout = packing.PackedLayout(
         position_ids=plan.img_position_ids, token_tags=plan.token_tags,
         video_indices=plan.img_pos, audio_indices=plan.audio_pos, text_indices=plan.text_pos,
@@ -175,9 +196,6 @@ def run_cpu_single_image_ref2va(
     audio_mask = torch.tensor(plan.audio_update_mask, dtype=torch.bool, device="cpu")
     video_shape = (1, frames, geometry.VIDEO_LATENT_CHANNELS, h, w)
     audio_shape = (1, target_audio_latents, geometry.AUDIO_EXTERNAL_DIM)
-    sampling = manifest["sampling"]
-    schedule = scheduler.H3SigmaSchedule(sampling["knots"], video_score_sigma_shift=sampling["video_shift"],
-                                         audio_score_sigma_shift=sampling["audio_shift"])
     index = 0
 
     def step(*, noisy_image_or_video, noisy_audio, timestep, audio_timestep, conditional_dict):
@@ -191,7 +209,7 @@ def run_cpu_single_image_ref2va(
         model_inputs = {
             "hidden_states": torch.cat((anchor_rows, v_target), dim=1),
             "audio_hidden_states": a_target.clone(),
-            "encoder_hidden_states": prompt_embeds.reshape(1, text_len, geometry.TEXT_DIM).clone(),
+            "encoder_hidden_states": prepared.prompt.unsqueeze(0).clone(),
             "timestep": torch.tensor(unique, dtype=torch.float32, device="cpu"),
             "timestep_indices": torch.tensor(indices, dtype=torch.long, device="cpu"),
             "return_dict": False,
@@ -214,11 +232,42 @@ def run_cpu_single_image_ref2va(
                 packing.audio_rows_to_external(a_x0, target_audio_latents).contiguous())
 
     with torch.no_grad():
-        anchor_rows = prepare_cpu_image_anchor(image_latent, seed=seed)
+        anchor_rows = prepare_cpu_image_anchor(prepared.image, seed=seed)
         if tuple(anchor_rows.shape) != (1, n_anchor, _VIDEO_WIDTH):
             raise ref.Ref2VAError("image rows do not match the pinned reference span")
         video, audio = runtime.make_initial_noise(backend, video_shape=video_shape, audio_shape=audio_shape, seed=seed)
-        trajectory = scheduler.run_renoise(step, backend=backend, video_noise=video, audio_noise=audio,
-            sigmas_v=schedule.video_ladder, sigmas_a=schedule.audio_ladder,
-            noise_generator=runtime.make_renoise_generator(backend, seed), sampler=sampling["method"])
+        trajectory = scheduler.run_renoise(
+            step, backend=backend, video_noise=video, audio_noise=audio,
+            sigmas_v=prepared.schedule.video_ladder, sigmas_a=prepared.schedule.audio_ladder,
+            noise_generator=runtime.make_renoise_generator(backend, seed), sampler=prepared.sampler,
+        )
     return CPURef2VAProbe(plan, trajectory, seed + runtime.AUGMENTATION_SEED_OFFSET)
+
+
+def run_cpu_single_image_ref2va(
+    *,
+    task: str,
+    references: Sequence[Mapping[str, Any]],
+    text_token_tags: Any,
+    prompt_embeds: Any,
+    target_latent_grid: tuple[int, int, int],
+    target_audio_latents: int,
+    seed: int,
+    velocity_fixture: Callable[[CPURef2VAStep], tuple[Any, Any]],
+    manifest: Mapping[str, Any] | None = None,
+) -> CPURef2VAProbe:
+    """Exercise six synthetic evaluations and ten target-only draws on CPU.
+
+    The callback returns full reference-prefix+target video and target-only
+    audio velocities. Reference predictions are discarded, not sampled. The
+    old unpadded layout is retained; this is not a native runner or encoder.
+    """
+    if not callable(velocity_fixture):
+        raise ref.Ref2VAError("this CPU probe needs an explicit velocity fixture")
+    backend = runtime.TorchBackend(device="cpu")
+    prepared = _prepare_single_image_inputs(
+        torch=backend.torch, task=task, references=references, text_token_tags=text_token_tags,
+        prompt_embeds=prompt_embeds, target_latent_grid=target_latent_grid,
+        target_audio_latents=target_audio_latents, seed=seed, manifest=manifest,
+    )
+    return _run_single_image_trajectory(prepared, backend, velocity_fixture)

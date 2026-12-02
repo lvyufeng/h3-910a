@@ -12,23 +12,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pika_fl2va_cpu as release
 import pika_fl2va_native_cpu as probe
 import pika_native_denoise as native
+import pika_omni_cpu_sources as omni
 from test_pika_fl2va_cpu import _anchor_oracle, _audio_rows, _positions, _video_rows, np, torch
 
 
 class OmniSourcePinTests(unittest.TestCase):
     def test_files_match_full_public_source_pins(self):
         self.assertEqual(probe.OMNI_REVISION, "8656334235dcd1c034dc61443fbcf6e3c4550ce3")
-        for name in (probe._PACKER, probe._BRANCH, probe._LAYOUT_TYPES):
+        for name in (omni.PACKER, omni.BRANCH, omni.LAYOUT_TYPES):
             with self.subTest(file=name):
-                probe._verified_source(name)
+                omni.verified_source(name)
 
     def test_same_length_source_drift_is_rejected_before_parsing(self):
-        path, data = probe._verified_source(probe._PACKER)
+        path, data = omni.verified_source(omni.PACKER)
         other = bytes([data[0] ^ 1]) + data[1:]
         with patch.object(Path, "open", mock_open(read_data=other)) as fake, patch.object(
-            probe.ast, "parse", side_effect=AssertionError("unverified source reached parser"),
-        ), self.assertRaisesRegex(release.CPUFL2VAError, f"source drift.*{probe.OMNI_REVISION}"):
-            probe._selected_defs(probe._PACKER, "minimax_h3_packed_sequence", {})
+            omni.ast, "parse", side_effect=AssertionError("unverified source reached parser"),
+        ), self.assertRaisesRegex(omni.OmniSourceError, f"source drift.*{probe.OMNI_REVISION}"):
+            omni.selected_defs(omni.PACKER, "minimax_h3_packed_sequence", {})
         fake.assert_called_once_with("rb")
         self.assertEqual(path.name, "packed_sequence.py")
 

@@ -79,6 +79,18 @@ python3 -B artifacts/deploy/variants/community/test_community.py -v
 
 已在 bundled Python 3.12.14 + NumPy 2.3.5 执行：**19 tests passed，0 skips**，见[最终回执](verification_final.json)；涵盖真实上游 header/代码 SHA、精确 target/rank、微型真实 safetensors IO、QKV 非平凡逆置换、LoRA B scatter、fc1 不交换、F32 特殊 bit 原样、溢出拒绝、两个分支的新目录发布/重跑拒绝、AdaLN 真合并与失败 partial/receipt 留存，以及逐步与 pinned 上游 sampler oracle 对照。新增测试首次遇到 NumPy lazy import 与 `os.uname` mock 的测试框架冲突，[失败回执](verification.json)保留；提前导入 NumPy testing 后全部通过，未以覆盖回执隐藏失败。**未在本机执行真实权重转换或 NPU 前向**。
 
+### Larry 六步 CPU 复验
+
+[专项回归](test_larry_packed_cpu_handoff.py)在内存重建并逐 SHA 核对归档的 Larry 私有 branch，使用公开 packer、合成 FP32 logits、seed 324/325 和两路发布时钟。原 Half 写 FP32 的冲突在两个模态分别复现；已有写入修复后，历史 864×480／124 帧对应的 **15,448 有效行**跑完六个 CPU 步，末态与发布算术逐位一致。CPU 不运行权重、TP 或实际解码。
+
+```bash
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  timeout 120 python3 -B -m unittest discover -s artifacts/deploy/variants/community \
+  -p 'test_larry_packed_cpu_handoff.py' -v
+```
+
+[验证回执](../../../../docs/h3-910a-larry-pika-cpu-handoffs.md#L7-L15)另区分归档音频 VAE 的 Half 输入／FP32 投影冲突与未测的最终私有版本。未改 live 解码；下一次真卡先核 VAE dtype，再复验已绑定的 259 个投影是否实际执行、六次前向与双 VAE 音画。
+
 ## 剩余 NPU 阶段（不能从单元测试跳过）
 
 - 服务器逐文件 SHA 和 full conversion；明确 BF16→FP16 是可选社区档数值候选，禁止 BF16 fallback、HF32、溢出裁剪或静默丢弃 LoRA。

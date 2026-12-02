@@ -2,10 +2,10 @@
 
 **Status:** the isolated **T2VA request on the FL2VA base** has historical 910A
 A/V evidence in [R324](../../../../docs/h3-910a-variant-r324.md), not production
-approval or conditioned FL2VA device validation. CPU-only fixtures cover
-first/last FL2VA in the publisher's external space and through a source-pinned
-public Omni branch, plus a separate single-image Ref2VA boundary. No fixture
-executes a DiT or adds NPU evidence; Ref2VA remains **unwired in native Omni**.
+approval or conditioned FL2VA device validation. Separate CPU-only fixtures
+exercise first/last FL2VA and single-image Ref2VA in the publisher's external
+space and through the source-pinned public Omni branch. These are synthetic
+callbacks, not DiT or NPU execution; Ref2VA remains **unwired in the service**.
 
 Scope: `artifacts/deploy/variants/pika/` only.
 
@@ -20,7 +20,9 @@ Scope: `artifacts/deploy/variants/pika/` only.
 | [pika_model_runtime.py](<pika_model_runtime.py>) | reusable FL2VA-family packed-row generator; legacy conditioning preparation is not a publisher oracle |
 | [pika_fl2va_cpu.py](<pika_fl2va_cpu.py>) | CPU-only first/last FL2VA BF16 pre-cast and FP32 blend; six synthetic callbacks |
 | [pika_fl2va_native_cpu.py](<pika_fl2va_native_cpu.py>) | same conditioning through the source-pinned public Omni branch and Pika native re-noise |
-| [pika_ref2va_cpu.py](<pika_ref2va_cpu.py>) | CPU-only single-image Ref2VA conditioning and six-call synthetic regression |
+| [pika_ref2va_cpu.py](<pika_ref2va_cpu.py>) | CPU-only single-image Ref2VA conditioning and six-call synthetic trajectory |
+| [pika_ref2va_native_cpu.py](<pika_ref2va_native_cpu.py>) | same Ref2VA trajectory through the public block packer and CPU branch, not a native sampler |
+| [pika_omni_cpu_sources.py](<pika_omni_cpu_sources.py>) | shared whole-file SHA-256 and allowlisted public definition loader |
 | [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
 | [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | original offline wiring receipt, not new deployment evidence |
 | [manifests/](<manifests/>) | verbatim upstream snapshots |
@@ -278,6 +280,57 @@ needs pinned private sources, actual distinct Ref2VA assets and live bindings,
 real publisher-equivalent image preprocessing/FP32 latent and prompt boundaries,
 and on-device layout, precision and A/V evidence. The historical producer is
 not a drop-in replacement for Pika preprocessing or augmentation.
+
+### Single-image Ref2VA on public Omni, CPU only
+
+[Registered experiment #24](https://github.com/lvyufeng/h3-910a/issues/24#issuecomment-7345003374)
+**keeps** the CPU packing/branch proof, not a Ref2VA service change.
+[`run_cpu_native_single_image_ref2va`](<pika_ref2va_native_cpu.py>) executes
+SHA-256-verified definitions of the public [Ref2VA block packer](https://github.com/vllm-project/vllm-omni/blob/8656334235dcd1c034dc61443fbcf6e3c4550ce3/vllm_omni/diffusion/models/minimax_h3/packed_sequence.py#L341-L741)
+and [denoise branch](https://github.com/vllm-project/vllm-omni/blob/8656334235dcd1c034dc61443fbcf6e3c4550ce3/vllm_omni/diffusion/models/minimax_h3/denoise_loop.py#L61-L370).
+The loader checks all three exact source files (packer, branch, layout types),
+then compiles only the selected definitions from those bytes. It does not import
+Omni or discover a runtime. The image stays FP32 before/after the blend, separate
+from the BF16 prompt. The fixed anchor consumes one FP32 external-shape draw on
+`S+7919`; the *existing Ref2VA CPU trajectory* draws video then audio on `S`, and
+video then audio on `S+1` at each of its first five transitions. The public
+branch pins the supplied image at step 0 and scatters FP32 video/audio at all
+six steps. This path never uses FL2VA keyframes, Pika's gated native loop or
+Omni's default condition noise or sampler.
+
+- The main fixture uses an image on latent `(H,W)=(4,6)`, a distinct target
+  `(F,H,W)=(7,4,8)`, 3 presentation rows (one vision tag) and 3 stereo audio
+  latents: **71 used / 128 or 192 allocated rows**. `[0, used, seq]` separates
+  the padding document. Roles, masks, FP64 positions, FP32 scatters, text tags,
+  FP32 per-row video/audio clocks and terminal latents match the independent
+  reference and unpadded CPU fixture word for word in the tested case. Text
+  and padding use the video clock; the padding carries tag `-1`, zero positions
+  and zero scatter values. The fixed image is a prefix segment, not a video
+  span. Video updates only target rows; audio is all target.
+- With both image and target on the rare `(46,254)` latent grid and target
+  `F=2`, there are **8,772 used / 8,832 allocated rows**. In the test environment
+  the legacy `area ** 0.5` disagrees with `np.sqrt` on **2,286/26,316 FP64 words**
+  (762 image and 1,524 target video; max absolute `1.7763568394002505e-15`).
+  Only the new single-image CPU proof opts into `math.sqrt`; its valid prefix
+  matches NumPy and the public packer exactly (**0/26,316** differing words).
+  Old CPU layout defaults and other reference modes are unchanged. The probe
+  fails before RNG on exact layout disagreement; no tolerance was introduced.
+- The synthetic callback returns compact image+target video and target-only
+  audio velocities. The existing publisher-style CPU update discards the
+  predicted image prefix (even if NaN) before checking the target `x0`.
+  Non-finite target predictions still fail. This does not characterize the
+  private/native loop's finite checks or output gather.
+
+[Eight new cases](<tests/test_pika_ref2va_native_cpu.py>) cover the handoff,
+source drift, same-count wrong masks, a one-bit coordinate change and malformed
+inputs. Single-thread CPU Torch 2.10.0 + NumPy 2.3.5, with a 120 s limit per
+suite: Ref2VA CPU tests **15/15** (1.096 s); full Pika **441 passed / 13
+existing skips** (8.467 s; `f5ceef6` baseline **433/13**, 7.493 s). These are
+single-run suite times, not cold/warm inference or a performance comparison.
+No actual private producer, Ref2VA trunk/LoRA binding, model forward, HCCL,
+device timings/memory, VAE or media was tested; the Ref2VA
+runtime gate remains closed. Project #10 still lacks `read:project`. No remote
+fields, production state or 910A resources were modified by this probe.
 
 ### What the wrapper refuses
 

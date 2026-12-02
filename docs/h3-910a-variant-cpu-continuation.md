@@ -17,7 +17,7 @@
 
 ## Pika Ref2VA #24
 
-- **Keep CPU 单图边界。** [单图探针](../artifacts/deploy/variants/pika/pika_ref2va_cpu.py#L85-L224) 接已编码的 FP32 `[1,1,24,H,W]` latent，不接像素或 FL2VA keyframe。按[原版 RNG](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/evaluation.py#L24-L46) 和[条件混合](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/wrapper.py#L80-L94)，在外部 shape 用 `seed+7919` 抽一次再 pack；`t=.999` 是 99.9% clean latent、0.1% 噪声。6 次合成回调保留相同 anchor，独立 BF16 prompt 保持原 dtype；seed `S` 两次初始 draw（视频→音频），seed `S+1` 十次只给目标行的 re-noise。
+- **Keep CPU 单图边界。** [单图探针](../artifacts/deploy/variants/pika/pika_ref2va_cpu.py) 接已编码的 FP32 `[1,1,24,H,W]` latent，不接像素或 FL2VA keyframe。按[原版 RNG](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/evaluation.py#L24-L46) 和[条件混合](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/wrapper.py#L80-L94)，在外部 shape 用 `seed+7919` 抽一次再 pack；`t=.999` 是 99.9% clean latent、0.1% 噪声。6 次合成回调保留相同 anchor，独立 BF16 prompt 保持原 dtype；seed `S` 两次初始 draw（视频→音频），seed `S+1` 十次只给目标行的 re-noise。
 - [独立 CPU oracle](../artifacts/deploy/variants/pika/tests/test_pika_ref2va_cpu.py) 对测试 fixture 的每步张量、position/mask/role、末态音画 latent 检查逐位相同，拒绝非 CPU、错误模态及继承 default device。扩展回归曾发现原 native 拒绝文本丢失 `build_ref2va_packed_sequence`/`G2`，已保留确切诊断关键字并回跑，不改拒绝条件。官方 base 仍为 `42ed227ee7df40d41602854ae760620d6eb651fe`、独立 adapter `eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5`。当前 native Ref2VA 仍关闭：没有实 VAE 编码、没有验证私有 producer / runtime RNG / TP 或 LoRA 命中，先证实际独立 trunk 加载和单图 FP32 条件，再跑真机六次前向及出片。
 
 ## 回归与下一道门

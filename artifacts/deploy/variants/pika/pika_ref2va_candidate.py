@@ -43,6 +43,7 @@ Two distinctions this module exists to keep
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import sqrt
 from typing import Any, Mapping, Sequence
 
 import pika_packing as packing
@@ -433,12 +434,15 @@ def build_ref2va_plan(
     temporal_offset: float = 0.0,
     media_time_origin: int | None = None,
     text_token_tags: Sequence[int] | None = None,
+    single_image_publisher_sqrt: bool = False,
 ) -> Ref2VAPlan:
     """Replicate ``minimax_h3_packed_sequence_ref2va_blocks`` for one request.
 
     ``references`` must already be in **request order**: this function does not
     reorder them. If supplied, ``text_token_tags`` preserves the presentation's
     video-tagged vision rows without moving them out of the text prefix.
+    Only the single-image CPU proof opts into the publisher's square root;
+    the default and other reference layouts keep their historical arithmetic.
     """
     text_len = _positive(text_len, "text_len", allow_zero=True)
     tags = [TAG_TEXT] * text_len if text_token_tags is None else list(text_token_tags)
@@ -459,9 +463,13 @@ def build_ref2va_plan(
         raise Ref2VAError("media_time_origin must follow the text prefix")
     origin_time = float(text_len if media_time_origin is None else int(media_time_origin))
 
+    if type(single_image_publisher_sqrt) is not bool:
+        raise Ref2VAError("single_image_publisher_sqrt must be a bool")
     blocks_in = [entry.to_ref_block() for entry in references]
     if not blocks_in:
         raise Ref2VAError("ref2va layout needs at least one reference block")
+    if single_image_publisher_sqrt and (len(blocks_in) != 1 or blocks_in[0]["kind"] != "image"):
+        raise Ref2VAError("publisher square root is scoped to one image reference")
 
     # ---- pass 1: parse and count (matches the native two-pass structure)
     parsed: list[dict[str, Any]] = []
@@ -546,7 +554,7 @@ def build_ref2va_plan(
     pad_slice = (target_video_slice[1], resolved_seq_len)
 
     # ---- positions
-    target_area = (latent_h * latent_w) ** 0.5
+    target_area = sqrt(latent_h * latent_w) if single_image_publisher_sqrt else (latent_h * latent_w) ** 0.5
     target_frame = frame_grid(latent_h, latent_w, target_area)
     h_grid = axis_from_sqrt_area(latent_h, PATCH_H, target_area)
     w_grid = axis_from_sqrt_area(latent_w, PATCH_W, target_area)
@@ -578,7 +586,8 @@ def build_ref2va_plan(
                 token_tags[row] = TAG_VIDEO
             ref_img_pos.extend(rows)
             rh, rw = int(item["latent_h"]), int(item["latent_w"])
-            for offset, (h, w) in enumerate(frame_grid(rh, rw)):
+            ref_area = sqrt(rh * rw) if single_image_publisher_sqrt else None
+            for offset, (h, w) in enumerate(frame_grid(rh, rw, ref_area)):
                 position[start + offset] = [t_cursor, h, w]
             t_cursor += 1.0
         elif kind == "audio":

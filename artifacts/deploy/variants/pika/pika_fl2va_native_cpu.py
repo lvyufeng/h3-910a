@@ -7,31 +7,18 @@ binding, private runtime, media or accelerator is involved.
 """
 from __future__ import annotations
 
-import ast
-import hashlib
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Callable, Literal, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import pika_fl2va_cpu as release
 import pika_geometry as geometry
 import pika_native_denoise as native
+import pika_omni_cpu_sources as omni
 import pika_packing as packing
 import pika_scheduler as scheduler
 
-OMNI_REVISION = "8656334235dcd1c034dc61443fbcf6e3c4550ce3"
-_SOURCE_ROOT = Path(__file__).resolve().parents[1] / "fastvideo/upstream_vllm_omni/vllm_omni/diffusion"
-_PACKER = "models/minimax_h3/packed_sequence.py"
-_BRANCH = "models/minimax_h3/denoise_loop.py"
-_LAYOUT_TYPES = "attention/backends/abstract.py"
-# Whole file pins verified against the public revision, independent of the
-# checked-out provenance JSON. Execute the same bytes we hash, not a reread.
-_SOURCE_PINS = {
-    _PACKER: (31718, "b15109158459299e4aac7fece97ee7fa083bf9c5537f377cac8910a86ef43800"),
-    _BRANCH: (28621, "7b0182d9aa26f3881cc1db2f0ec9d4dbc26674edd7c91f74e1de96496e53d612"),
-    _LAYOUT_TYPES: (19780, "03256309e46ada724d3c9cdf1c7e920981d7311a74dd2481ef68b7ed38c5c4bb"),
-}
-_SEQ_ALIGN = 64
+OMNI_REVISION = omni.OMNI_REVISION
+_SEQ_ALIGN = omni.SEQ_ALIGN
 
 
 @dataclass(frozen=True)
@@ -57,73 +44,24 @@ class NativeFL2VAProbe:
     scope: str = "cpu_fl2va_public_omni_branch_synthetic_velocity_only"
 
 
-def _verified_source(name: str) -> tuple[Path, bytes]:
-    path = _SOURCE_ROOT / name
-    size, digest = _SOURCE_PINS[name]
-    try:
-        with path.open("rb") as handle:
-            data = handle.read(size + 1)
-    except OSError as exc:
-        raise release.CPUFL2VAError(f"missing pinned Omni source: {name}") from exc
-    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-        raise release.CPUFL2VAError(f"pinned Omni source drift at {OMNI_REVISION}: {name}")
-    return path, data
-
-
-def _selected_defs(name: str, names: str, deps: dict[str, Any], *, branch_methods: str = "") -> dict[str, Any]:
-    """Compile exact allowlisted definitions, not Omni imports or initialization."""
-    path, data = _verified_source(name)
-    wanted = set(names.split())
-    body = []
-    for node in ast.parse(data, filename=str(path)).body:
-        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
-            body.append(node)
-            continue
-        if isinstance(node, (ast.ClassDef, ast.FunctionDef)):
-            key = node.name
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            key = node.target.id
-        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            key = node.targets[0].id
-        else:
-            continue
-        if key not in wanted:
-            continue
-        wanted.remove(key)
-        if isinstance(node, ast.ClassDef) and key == "MiniMaxH3DenoiseBranch":
-            selected = set(branch_methods.split())
-            node.body = [item for item in node.body if isinstance(item, ast.FunctionDef) and item.name in selected]
-            if {item.name for item in node.body} != selected:
-                raise release.CPUFL2VAError("pinned Omni branch methods do not match the CPU scope")
-        body.append(node)
-    if wanted:
-        raise release.CPUFL2VAError(f"pinned Omni definitions missing in {name}: {sorted(wanted)}")
-    scope = {"__name__": f"_pika_omni_cpu_{path.stem}", **deps}
-    exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec", dont_inherit=True), scope)
-    return scope
-
-
 def _load_omni_cpu(torch: Any) -> tuple[Any, Any, Any]:
     import numpy as np
 
-    layouts = _selected_defs(_LAYOUT_TYPES, "VideoTokenSpan VideoTokenLayout", dict(dataclass=dataclass, Literal=Literal))
-    packer = _selected_defs(
-        _PACKER,
-        """minimax_h3_packed_sequence _resolve_padded_seq_len _keyframe_cond_frame_indices
-           _resolve_keyframe_frame_indices _axis_from_sqrt_area _video_t_grid _temporal_position_span
-           MINIMAX_H3_FL2VA_KEYFRAME_SIGNATURES MINIMAX_H3_TEXT_ID MINIMAX_H3_IMGVID_COND_ID
-           MINIMAX_H3_AUDIO_FIRST_ID MINIMAX_H3_AUDIO_ID MINIMAX_H3_VIDEO_FIRST_ID MINIMAX_H3_VIDEO_ID
-           MINIMAX_H3_VIDEO_LAST_ID MINIMAX_H3_PAD_ID MINIMAX_H3_SEQ_ALIGN
-           _PATCH_H _PATCH_W _FRAME_RESCALE _T_GROUP _FRAME_PER_TOKEN _INTERP""",
-        dict(torch=torch, np=np, Sequence=Sequence, OmniClientError=release.CPUFL2VAError),
-    )
-    branch = _selected_defs(
-        _BRANCH, "MiniMaxH3DenoiseBranch minimax_h3_prepare_denoise_rows MINIMAX_H3_VIDEO_ROW_WIDTH MINIMAX_H3_AUDIO_ROW_WIDTH",
-        dict(torch=torch, Any=Any, REFERENCE_ISOLATION_STATE="reference_isolation",
-             VideoTokenSpan=layouts["VideoTokenSpan"], VideoTokenLayout=layouts["VideoTokenLayout"]),
-        branch_methods="__init__ forward_kwargs _unique_step_timesteps _upload fill_timesteps",
-    )
-    return packer["minimax_h3_packed_sequence"], branch["MiniMaxH3DenoiseBranch"], branch["minimax_h3_prepare_denoise_rows"]
+    try:
+        packer = omni.selected_defs(
+            omni.PACKER,
+            """minimax_h3_packed_sequence _resolve_padded_seq_len _keyframe_cond_frame_indices
+               _resolve_keyframe_frame_indices _axis_from_sqrt_area _video_t_grid _temporal_position_span
+               MINIMAX_H3_FL2VA_KEYFRAME_SIGNATURES MINIMAX_H3_TEXT_ID MINIMAX_H3_IMGVID_COND_ID
+               MINIMAX_H3_AUDIO_FIRST_ID MINIMAX_H3_AUDIO_ID MINIMAX_H3_VIDEO_FIRST_ID MINIMAX_H3_VIDEO_ID
+               MINIMAX_H3_VIDEO_LAST_ID MINIMAX_H3_PAD_ID MINIMAX_H3_SEQ_ALIGN
+               _PATCH_H _PATCH_W _FRAME_RESCALE _T_GROUP _FRAME_PER_TOKEN _INTERP""",
+            dict(torch=torch, np=np, Sequence=Sequence, OmniClientError=release.CPUFL2VAError),
+        )
+        branch_type, pin_rows = omni.load_denoise_branch(torch)
+    except omni.OmniSourceError as exc:
+        raise release.CPUFL2VAError(str(exc)) from exc
+    return packer["minimax_h3_packed_sequence"], branch_type, pin_rows
 
 
 def _require_equal(name: str, actual: Any, expected: Any, torch: Any) -> None:
@@ -170,15 +108,6 @@ def _require_first_last_packed(
     tags = torch.full((seq_len,), -1, dtype=torch.long)
     tags[:text], tags[text:a0], tags[a0:v0], tags[v0:used] = 1, 0, 2, 0
     _require_equal("token_tags", packed["token_tags"], tags, torch)
-
-
-def _copy_static(value: Any, torch: Any) -> Any:
-    if type(value) is torch.Tensor:
-        return value.clone()
-    if isinstance(value, dict):
-        return {key: _copy_static(item, torch) for key, item in value.items()}
-    # The pinned VideoTokenLayout/Span types are frozen, and hold plain ints.
-    return value
 
 
 def run_cpu_native_first_last_fl2va(
@@ -264,7 +193,7 @@ def run_cpu_native_first_last_fl2va(
             # Only static values alias the branch. Expose copies so a fixture
             # may inspect/mutate snapshots without poisoning later forwards.
             for key in branch.static_kwargs:
-                model_inputs[key] = _copy_static(model_inputs[key], torch)
+                model_inputs[key] = omni.copy_static(model_inputs[key], torch)
             step = NativeFL2VAStep(calls, sv, sa, model_inputs, filled, branch.audio_update_mask_dev.clone())
             calls += 1
             result = velocity_fixture(step)
