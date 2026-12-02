@@ -11,10 +11,12 @@ import ast
 import functools
 import json
 import math
+import os
 import sys
 import unittest
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, ClassVar, Generic, Literal, TypeVar, cast
@@ -70,6 +72,64 @@ def _load(relative, namespace, *, names=(), methods=None, constants=()):
     with patch.dict(sys.modules, {module.__name__: module}):
         exec(compile(ast.fix_missing_locations(ast.Module(body=body, type_ignores=[])), str(path), "exec"), vars(module))
     return module
+
+
+def _full_shape_oracle(tensors, rows):
+    """Public tile geometry and an independent sampled FP64 sparse/gate oracle."""
+    tiles = _load("attention/ops/video_tiles.py", dict(torch=torch, math=math, functools=functools), names=(
+        "get_tile_partition_indices", "construct_variable_block_sizes", "get_non_pad_index",
+    ))
+    h3 = _load(f"{H3}/attention/fastvideo_h3.py", dict(
+        torch=torch, math=math, functools=functools,
+        get_tile_partition_indices=tiles.get_tile_partition_indices,
+        construct_variable_block_sizes=tiles.construct_variable_block_sizes,
+        get_non_pad_index=tiles.get_non_pad_index,
+    ), names=("_get_h3_tile_metadata",))
+    road = h3._get_h3_tile_metadata((49, 414), (37, 15, 26), torch.device("cpu"))
+    permutation, sizes, non_pad, untile, prefix_blocks, video_blocks = road
+    permutation, sizes = permutation.numpy(), sizes.numpy()
+    groups = np.split(permutation, np.cumsum(sizes)[:-1])
+    block_of_row = np.empty(permutation.shape, dtype=np.int64)
+    block_of_row[permutation] = np.repeat(np.arange(len(groups)), sizes)
+    q, k, v, g = (x[:14893].numpy() for x in tensors)
+    scale = 128 ** -0.5
+    keep = math.ceil((1.0 - 0.8) * video_blocks)
+    rows_and_heads = (len(rows), 7, 128)
+    half = np.empty(rows_and_heads, dtype=np.float16)
+    unrounded = np.empty(rows_and_heads, dtype=np.float64)
+    ungated = np.empty_like(half)
+    selected_only_gate = np.empty_like(half)
+    keys_by_head_block = {}
+    min_margin = math.inf
+
+    def softmax(x):
+        w = np.exp(x - np.max(x, axis=-1, keepdims=True))
+        return w / np.sum(w, axis=-1, keepdims=True)
+
+    for h in range(7):
+        qh, kh, vh = (x[:, h].astype(np.float64) for x in (q, k, v))
+        qp, kp, vp = (np.stack([a[idx].mean(axis=0) for idx in groups]) for a in (qh, kh, vh))
+        for i, r in enumerate(rows):
+            block = block_of_row[r]
+            scores = (qp[block] @ kp.T) * scale
+            if block < prefix_blocks:
+                selected = np.arange(len(groups))
+            else:
+                ordered = np.argsort(-scores[prefix_blocks:], kind="stable") + prefix_blocks
+                min_margin = min(min_margin, float(scores[ordered[keep - 1]] - scores[ordered[keep]]))
+                selected = np.r_[np.arange(prefix_blocks), ordered[:keep]]
+            indices = keys_by_head_block.setdefault((h, int(block)), np.concatenate([groups[b] for b in selected]))
+            core = softmax((qh[r] @ kh[indices].T) * scale) @ vh[indices]
+            comp = softmax(scores) @ vp  # all pools, including dropped video keys
+            ungated[i, h] = core.astype(np.float16)
+            # Half core and Half compressed; then the Half multiply and Half add.
+            half[i, h] = ungated[i, h] + g[r, h] * comp.astype(np.float16)
+            masked_comp = softmax(scores[selected]) @ vp[selected]
+            selected_only_gate[i, h] = ungated[i, h] + g[r, h] * masked_comp.astype(np.float16)
+            unrounded[i, h] = core + g[r, h].astype(np.float64) * comp
+    return SimpleNamespace(partition=permutation, sizes=sizes, non_pad=non_pad.numpy(), untile=untile.numpy(),
+                           keep=keep, half=half, unrounded=unrounded, ungated=ungated,
+                           selected_only_gate=selected_only_gate, keys=keys_by_head_block, min_margin=min_margin)
 
 
 class _DenseSentinel:
@@ -375,6 +435,44 @@ class NativeDispatchProofTests(unittest.TestCase):
             stream.assert_not_called()
         self.assertIsNone(attn.attention.attention.last_npu_vsa_receipt)
 
+    def test_default_and_full_cpu_geometries_do_not_overlap(self):
+        small = self._fixture()
+        self._bind(small)
+        native = self._native_layout(prompt=49, audio_t=207, grid=(37, 15, 26))
+        self.assertEqual((native["max_seqlen"], native["packed_total"]), (14893, 14912))
+        large = self._fixture()
+        self._bind(large, full_832_fixture=True)
+        with patch.object(engine, "stream_vsa_forward", side_effect=AssertionError("engine called")) as stream:
+            # Use expanded views and call the impl directly to avoid a real
+            # long gate projection in a rejection test.
+            row = torch.zeros((1, 7, 128), dtype=torch.float16, device="cpu")
+            q = row.expand(14912, -1, -1)[None]
+            wrong_grid = self._native_layout(prompt=49, audio_t=207, grid=(37, 26, 15))
+            self.assertEqual(wrong_grid["packed_total"], 14912)
+
+            def make_meta(layout):
+                cu = layout["cu_seqlens"]
+                return self.abi.AttentionMetadata(
+                    packed_padding=self.abi.PackedPaddingMetadata(
+                        q_length=14893, kv_length=14893, cu_seqlens_q=cu[:2], cu_seqlens_k=cu[:2]),
+                    video_layout=layout["video_layout"],
+                    extra={"cu_seqlens_q": cu, "cu_seqlens_k": cu, "max_seqlen_q": 14893,
+                           "max_seqlen_k": 14893, "valid_kv_length": 14893, "npu_attn_varlen": True,
+                           "laser_input_scale": self.blocks.MINIMAX_H3_LASER_INPUT_SCALE,
+                           "gate_compress": q, "vsa_h3_tile_size": 64, "vsa_h3_sparsity": 0.8,
+                           "vsa_h3_ref_policy": None, "vsa_h3_ref_keep_rate": None,
+                           "vsa_h3_prefix_segments": (49, 414)},
+                )
+
+            with self.assertRaisesRegex(proof.DispatchProofError, "bounded TP8 head shape"):
+                small.blocks[0].attn.attention.attention.forward_npu(q, q, q, make_meta(native))
+            with self.assertRaisesRegex(proof.DispatchProofError, "bounded TP8 head shape"):
+                tiny = self._native_layout()
+                self._run_block(large.blocks[0].attn, tiny, self._qkv_and_gate(tiny["packed_total"]))
+            with self.assertRaisesRegex(proof.DispatchProofError, "exact 832x480/124f grid"):
+                large.blocks[0].attn.attention.attention.forward_npu(q, q, q, make_meta(wrong_grid))
+            stream.assert_not_called()
+
     def test_r324_target_geometry_from_native_pack_is_plan_only(self):
         # 864x480/124f planning example, not a real request: 49 synthetic text
         # rows; audio length rounded on the documented 40 Hz, 24 fps axes.
@@ -389,6 +487,120 @@ class NativeDispatchProofTests(unittest.TestCase):
         plan = engine.plan_stream(tiled, proof.LOCAL_HEADS, 128, temp_budget_bytes=64 << 20)
         self.assertTrue(plan.receipt()["within_budget"])
         self.assertEqual(plan.total_units, 7 * (8 + 280))
+
+    @unittest.skipUnless(os.environ.get("H3_V2_CPU_FULL_832") == "1", "opt-in synthetic 832x480 CPU block")
+    def test_full_832_geometry_one_cpu_block_with_sampled_fp64(self):
+        fixture = self._fixture()
+        binding = self._bind(fixture, full_832_fixture=True)
+        attn = fixture.blocks[0].attn
+        layer = attn.attention
+        geom = engine.latent_geometry(480, 832, 124)
+        native = self._native_layout(prompt=49, audio_t=207, grid=geom.video_shape)
+        used, physical = native["max_seqlen"], native["packed_total"]
+        self.assertEqual((geom.video_shape, geom.video_rows, used, physical), ((37, 15, 26), 14430, 14893, 14912))
+        self.assertEqual(native["cu_seqlens"].tolist(), [0, used, physical])
+        self.assertEqual(native["vsa_prefix_segments"], (49, 414))
+        tensors = self._qkv_and_gate(physical)
+        probes = (0, 48, 49, 112, 462, 463, 466, 488, 852, 853, 14496, 14892)
+        oracle = _full_shape_oracle(tensors, probes)
+        self.assertEqual((oracle.keep, len(oracle.sizes)), (56, 288))
+        self.assertGreater(oracle.min_margin, 0.0)
+        original_engine = engine.stream_vsa_forward
+        original_gather = engine._attend_gather
+        engine_calls, metadata = [], []
+        layer.register_forward_pre_hook(lambda _, args: metadata.append(args[3]))
+
+        def check_engine(q, k, v, gate, tiled, plan):
+            for got, entire in zip((q, k, v, gate), tensors, strict=True):
+                self.assertEqual((tuple(got.shape), got.dtype, got.device.type), ((1, used, 7, 128), torch.float16, "cpu"))
+                # Same owning valid-prefix view; no padded input can enter.
+                self.assertEqual(got.data_ptr(), entire.data_ptr())
+                self.assertEqual(got.stride()[1:], entire.stride())
+            self.assertEqual((tiled.prefix_blocks, tiled.video_blocks, tiled.topk), (8, 280, 56))
+            for array, expected in ((tiled.partition, oracle.partition), (tiled.sizes, oracle.sizes),
+                                    (tiled.non_pad, oracle.non_pad), (tiled.untile, oracle.untile)):
+                np.testing.assert_array_equal(array, expected)
+            self.assertEqual(plan.total_units, 2016)
+            self.assertEqual(plan.temp_budget_bytes, 64 << 20)
+            self.assertEqual(plan.unit_strategy_counts, {"gather": 2016, "stream": 0})
+            pending = iter(plan.chunks)
+            inspected = set()
+
+            def check_gather(queries, indices, valid, key, value, head, scale):
+                chunk = next(pending)
+                self.assertEqual(head, chunk.head)
+                self.assertEqual(tuple(queries.shape), (chunk.query_blocks, chunk.query_rows_max, 128))
+                self.assertEqual(tuple(indices.shape), (chunk.query_blocks, chunk.selected_rows_max))
+                self.assertEqual(tuple(valid.shape), tuple(indices.shape))
+                self.assertLess(queries.shape[0] * queries.shape[1], used)
+                self.assertLessEqual(chunk.temporary_bytes, plan.temp_budget_bytes)
+                for offset, block in enumerate(range(chunk.query_block_start, chunk.query_block_stop)):
+                    sample = head, block
+                    if sample in oracle.keys:
+                        actual = indices[offset, valid[offset]].numpy()
+                        np.testing.assert_array_equal(np.sort(actual), np.sort(oracle.keys[sample]))
+                        inspected.add(sample)
+                return original_gather(queries, indices, valid, key, value, head, scale)
+
+            with patch.object(engine, "_attend_gather", new=check_gather):
+                result = original_engine(q, k, v, gate, tiled, plan)
+            self.assertIsNone(next(pending, None))
+            self.assertEqual(inspected, set(oracle.keys))
+            self.assertEqual(result.receipt["cells"]["materialised_gather_cells"], plan.total_gather_cells)
+            self.assertEqual(result.receipt["cells"]["block_score_cells"], 7 * 288 * 288)
+            self.assertEqual(result.receipt["cells"]["gathered_units"], 2016)
+            self.assertTrue(result.receipt["structure"]["gate_over_all_pools_per_head"])
+            self.assertFalse(result.receipt["structure"]["dense_fallback_used"])
+            engine_calls.append(result.receipt)
+            return result
+
+        with torch.inference_mode(), patch.object(engine, "stream_vsa_forward", new=check_engine):
+            baseline = self._run_block(attn, native, tensors)
+            for t in tensors:
+                t[used:] = float("nan")
+            poisoned_suffix = self._run_block(attn, native, tensors)
+        self.assertEqual(attn.to_gate_compress.calls, 1)  # each call used its own projection fixture
+        self.assertEqual(len(engine_calls), 2)
+        self.assertEqual(engine_calls[0]["cells"], engine_calls[1]["cells"])
+        self.assertEqual(tuple(baseline.shape), (physical, 7, 128))
+        self.assertTrue(torch.isfinite(baseline).all())
+        self.assertTrue(torch.equal(baseline.view(torch.int16), poisoned_suffix.view(torch.int16)))
+        self.assertEqual(int(torch.count_nonzero(baseline[used:].view(torch.int16))), 0)
+        for meta in metadata:
+            self.assertIsNone(meta.attn_mask)
+            self.assertEqual(meta.packed_padding.cu_seqlens_q.tolist(), [0, used])
+            self.assertEqual(meta.packed_padding.cu_seqlens_k.tolist(), [0, used])
+        self.assertFalse(layer.attention.last_npu_vsa_receipt["claims"]["npu_execution_performed"])
+        self.assertTrue(layer.attention.last_npu_vsa_receipt["packed_padding"]["restored"])
+        for other in fixture.blocks[1:]:
+            self.assertIsNone(other.attn.attention.attention.last_npu_vsa_receipt)
+
+        sample = baseline[list(probes)].numpy()
+        max_abs = float(np.max(np.abs(sample.astype(np.float64) - oracle.unrounded)))
+        half_error = float(np.max(np.abs(sample.astype(np.float64) - oracle.half.astype(np.float64))))
+        # The differential must be far smaller than either wrong gate rule.
+        no_gate_abs = float(np.max(np.abs(sample.astype(np.float64) - oracle.ungated.astype(np.float64))))
+        masked_gate_abs = float(np.max(np.abs(sample.astype(np.float64) - oracle.selected_only_gate.astype(np.float64))))
+        words = sample.view(np.uint16)
+        self.assertGreater(min(no_gate_abs, masked_gate_abs), half_error * 10)
+        # Local synthetic math sanity only; not permission to adopt any threshold on 910A.
+        self.assertLessEqual(max_abs, 2 ** -12)
+        stats = engine_calls[0]
+        print("H3_V2_FULL_CPU " + json.dumps({
+            "scope": "one_synthetic_cpu_attention_block_not_910a_or_cuda_kernel",
+            "shape": [1, physical, 7, 128], "valid_rows": used, "pad_rows": physical - used,
+            "output_sha256": sha256(baseline.numpy().tobytes()).hexdigest(),
+            "pad_nan_ab_matched": True, "assumed_tp_shape_only": binding.receipt()["tp_shape_only"],
+            "sample_rows": list(probes), "sampled_head_blocks_with_exact_selected_sets": len(oracle.keys),
+            "sampled_words": sample.size, "half_words_differ": int(np.count_nonzero(words != oracle.half.view(np.uint16))),
+            "max_abs_vs_fp64": max_abs, "max_abs_vs_rounded_fp64": half_error,
+            "no_gate_words_differ": int(np.count_nonzero(words != oracle.ungated.view(np.uint16))),
+            "selected_only_gate_words_differ": int(np.count_nonzero(words != oracle.selected_only_gate.view(np.uint16))),
+            "min_sampled_topk_gap": oracle.min_margin, "plan_budget": stats["budget"],
+            "plan_chunks": len(stats["plan"]["actions"]), "cells": stats["cells"],
+            "largest_gather_logit_rectangle_cells": max(a["materialised_logit_cells"] for a in stats["structure"]["actions"]),
+            "torch_version": str(torch.__version__), "numpy_version": np.__version__,
+        }, sort_keys=True), flush=True)
 
     def test_provider_error_propagates_without_dense_retry(self):
         fixture = self._fixture()

@@ -25,7 +25,9 @@ import json
 import math
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve()
 LANE = HERE.parent.parent
@@ -162,7 +164,6 @@ def numpy_stream_mirror(q, k, v, gate, layout, heads, dim, plan):
         block_rows_table[block, :layout.sizes[block]] = np.asarray(rows_of[block])
     prefix_row_index = np.asarray(layout.partition[:layout.prefix_rows], dtype=np.int64)
     all_video_blocks = list(range(*layout.span))
-    query_rows_max = max(layout.sizes)
     output = np.zeros((rows, heads, dim), dtype=np.float64)
     for head in range(heads):
         q_pool = _pool_block_means(q, head, block_of_row, layout)
@@ -192,7 +193,7 @@ def numpy_stream_mirror(q, k, v, gate, layout, heads, dim, plan):
                         index[offset, cursor:cursor + size] = block_rows_table[block, :size]
                         valid[offset, cursor:cursor + size] = True
                         cursor += size
-                query_rows = np.zeros((n_qb, query_rows_max, dim))
+                query_rows = np.zeros((n_qb, chunk.query_rows_max, dim))
                 for offset in range(n_qb):
                     query_block = query_start + offset
                     size = layout.sizes[query_block]
@@ -783,6 +784,46 @@ class TorchStreamTests(unittest.TestCase):
         self.assertEqual(cells["chunk_strategy_counts"],
                          {strategy: sum(c.strategy == strategy for c in plan.chunks)
                           for strategy in ("gather", "stream")})
+
+    def test_gather_uses_the_charged_rectangle_including_query_padding(self) -> None:
+        # This has full, mixed and partial chunks; the old global query max
+        # allocated rows the planner had not charged, then the counter hid
+        # query padding by counting only valid queries.
+        layout = stream.build_tile64_layout((5, 5, 5), (49, 64, 30))
+        plan = stream.plan_stream(layout, 1, 128, temp_budget_bytes=4 << 20, query_chunk=2)
+        tensors = self._tensors(layout, 1, 128)
+        gather = stream._attend_gather
+        shapes = []
+
+        def observe(q, index, valid, *args):
+            shapes.append((tuple(q.shape), tuple(index.shape)))
+            return gather(q, index, valid, *args)
+
+        with patch.object(stream, "_attend_gather", new=observe):
+            result = stream.stream_vsa_forward(*tensors, layout, plan)
+        actions = result.receipt["structure"]["actions"]
+        self.assertTrue(all(c.strategy == "gather" for c in plan.chunks))
+        self.assertTrue(any(c.query_rows_max < 64 for c in plan.chunks))
+        for actual, action, chunk in zip(shapes, actions, plan.chunks, strict=True):
+            self.assertEqual(actual, ((chunk.query_blocks, chunk.query_rows_max, 128),
+                                      (chunk.query_blocks, chunk.selected_rows_max)))
+            self.assertEqual(action["materialised_logit_cells"], chunk.gather_cells)
+        cells = result.receipt["cells"]
+        self.assertEqual(cells["materialised_gather_cells"], plan.total_gather_cells)
+        self.assertGreater(cells["materialised_gather_cells"], cells["semantic_selected_pairs"])
+
+    def test_gather_refuses_unbudgeted_rectangle_before_arithmetic(self) -> None:
+        layout = stream.build_tile64_layout((5, 5, 5), (49, 64, 30))
+        plan = stream.plan_stream(layout, 1, 128, temp_budget_bytes=4 << 20, query_chunk=2)
+        tensors = self._tensors(layout, 1, 128)
+        first, *rest = plan.chunks
+        for changed, reason in ((replace(first, query_rows_max=65), "rectangular gather geometry"),
+                                (replace(first, temporary_bytes=1), "differs from its estimate")):
+            forged = replace(plan, chunks=(changed, *rest))
+            with self.subTest(reason=reason), patch.object(stream, "_attend_gather") as gather:
+                with self.assertRaisesRegex(stream.VsaStreamError, reason):
+                    stream.stream_vsa_forward(*tensors, layout, forged)
+                gather.assert_not_called()
 
     def test_selection_indices_are_valid_for_every_head_and_query_group(self) -> None:
         # Regression for the staged CPU-Torch failure (`layout.sizes[block]`

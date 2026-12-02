@@ -144,6 +144,29 @@ shifted_sigmas = [ s*u / (1 + (s-1)*u) for u in base_schedule ]
   拒绝把 dense 标成 V2。路线图允许的替代是**另立 ID 的 FastH3 V1 Dense 4 步对照**，
   本线不伪造其契约（`dense_control_guidance()` 只记录边界）。
 
+### 832×480／124 帧对应序列：CPU 单块诊断
+
+按公开 packer 与配对 CPU 实现实际运行 **14,893 有效／14,912 对齐行**的单个 synthetic attention 块；
+7 个 D128 head 只取 TP8 单 rank 的形状，不代表设备分片或通信。19 行 suffix 的 Q/K/V/gate
+全部改成 NaN 后，输出逐位不变，尾部仍为正零。8 个 prefix tile、280 个 video tile、每视频
+query tile 留 56 个 video tile；gate 仍使用全部池化块。没有全序列稠密矩阵。
+
+旧实现给所有 query chunk 分配全局最大 tile 高度，planner 却按局部高度收费，回执又漏计
+query padding。现按 chunk 的实际矩形分配、校验并计数。**63,239,311 B** 是最大单 chunk
+临时量估计，不是 allocator 实测峰值或全进程预算。抽验 12 行 × 7 head 的独立 FP64 参考：
+按 Half 舍入顺序比较仍有 **12／10,752 字不同**，不放行 910A 数值门。
+
+默认回归保持短序列；以 CPU Torch/NumPy 显式复现此单块和 NaN A/B（有进程预算）：
+
+```bash
+H3_V2_CPU_FULL_832=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  timeout --signal=TERM --kill-after=10 150 python3 -B -m unittest discover \
+  -s artifacts/deploy/variants/fastvideo/tests -p 'test_v2_native_backend_proof.py' -k full_832_geometry -v
+```
+
+详见[回执](../../../../docs/h3-910a-native-cpu-handoffs.md)。该用例不运行真实 gate 权重、50 层、
+8 次评估、encoder 或两路 VAE，不注册 backend，不更改启动拒绝。
+
 ## 7. 产物与运行
 
 | 文件 | 作用 |

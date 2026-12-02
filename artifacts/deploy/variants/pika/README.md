@@ -2,10 +2,10 @@
 
 **Status:** the isolated **T2VA request on the FL2VA base** has historical 910A
 A/V evidence in [R324](../../../../docs/h3-910a-variant-r324.md), not production
-approval or conditioned FL2VA device validation. The first/last FL2VA and
-single-image Ref2VA boundaries have separate **CPU-only** synthetic regressions.
-Ref2VA remains **unwired in native Omni**. Neither probe runs a model or adds
-NPU evidence.
+approval or conditioned FL2VA device validation. CPU-only fixtures cover
+first/last FL2VA in the publisher's external space and through a source-pinned
+public Omni branch, plus a separate single-image Ref2VA boundary. No fixture
+executes a DiT or adds NPU evidence; Ref2VA remains **unwired in native Omni**.
 
 Scope: `artifacts/deploy/variants/pika/` only.
 
@@ -19,6 +19,7 @@ Scope: `artifacts/deploy/variants/pika/` only.
 | [pika_packing.py](<pika_packing.py>) | port of upstream `packing.py` **and** diffusers `build_packed_sequence` / `build_row_timesteps` |
 | [pika_model_runtime.py](<pika_model_runtime.py>) | reusable FL2VA-family packed-row generator; legacy conditioning preparation is not a publisher oracle |
 | [pika_fl2va_cpu.py](<pika_fl2va_cpu.py>) | CPU-only first/last FL2VA BF16 pre-cast and FP32 blend; six synthetic callbacks |
+| [pika_fl2va_native_cpu.py](<pika_fl2va_native_cpu.py>) | same conditioning through the source-pinned public Omni branch and Pika native re-noise |
 | [pika_ref2va_cpu.py](<pika_ref2va_cpu.py>) | CPU-only single-image Ref2VA conditioning and six-call synthetic regression |
 | [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
 | [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | original offline wiring receipt, not new deployment evidence |
@@ -287,9 +288,11 @@ not a drop-in replacement for Pika preprocessing or augmentation.
 - non-finite velocity (stops instead of continuing);
 - audio with a non-64 external width.
 
-## 6. Native vLLM-Omni binding (task-114)
+## 6. Native vLLM-Omni row contracts
 
-The native ``MiniMaxH3DiTModel.forward`` has an **exhaustive 18-keyword contract**
+### Historical task-114 adapter
+
+The earlier ``MiniMaxH3DiTModel.forward`` snapshot has an **18-keyword contract**
 that rejects anything else with ``TypeError``. It is not the diffusers wrapper
 shape, so the runtime translates rather than renames:
 
@@ -306,11 +309,43 @@ shape, so the runtime translates rather than renames:
 `rope_table` and `update_audio_mask` are optional and deliberately omitted so the
 native path builds them itself.
 
-**Two ingestion paths, on purpose.** `pika_packing` reproduces the layout from the
-*diffusers* builder, but the native row emitter lives in `packed_sequence.py`,
-which is **not** among the pinned sources. So `plan_from_native_packed()` accepts
-the native emitter's dict directly and `compare_ported_and_native_plan()` diffs
-the two instead of assuming they agree. If the orders differ, bind the native dict.
+**Historical unpadded adapter.** The task-114 `plan_from_native_packed()` and
+`compare_ported_and_native_plan()` target the earlier compact row plan. They
+are not the padded public Omni interface and are not used by the proof below.
+
+### First/last FL2VA on public Omni, CPU only
+
+[`run_cpu_native_first_last_fl2va`](<pika_fl2va_native_cpu.py>) drives the
+published Omni [packer](https://github.com/vllm-project/vllm-omni/blob/8656334235dcd1c034dc61443fbcf6e3c4550ce3/vllm_omni/diffusion/models/minimax_h3/packed_sequence.py#L149-L288)
+and [branch](https://github.com/vllm-project/vllm-omni/blob/8656334235dcd1c034dc61443fbcf6e3c4550ce3/vllm_omni/diffusion/models/minimax_h3/denoise_loop.py#L61-L370).
+It checks the full SHA-256 of the local packer, denoise and video-layout
+source snapshots before executing selected definitions; no Omni installation
+or model import is needed. The fixture accepts only ordered, encoded first/last
+latents, and supplies no caller-provided layout, branch or noise. It rejects
+non-prefix video masks, audio condition masks and mixed/reference schemas.
+
+- The public ABI scatters FP32 video/audio into separate padded buffers.
+  The valid prefix has the publisher's roles and FP64 positions, including
+  the vision-tagged **text** rows. Padding is tagged `-1`, has zero positions
+  and zero scatter values, and inherits the video clean time. The document
+  boundary is `[0, used_len, seq_len]`, not the older two-element plan.
+- The probe supplies **Pika's** BF16-before-FP32 fixed anchors and uses
+  [Pika's existing native `renoise`](<pika_native_denoise.py>), not Omni's
+  stock [conditioning-noise](https://github.com/vllm-project/vllm-omni/blob/8656334235dcd1c034dc61443fbcf6e3c4550ce3/vllm_omni/diffusion/models/minimax_h3/condition_noise.py#L46-L68)
+  or Euler sampler. Stock unguided augmentation resets the same seed for
+  each condition and draws a longer channel-first tensor; that is not Pika's
+  consecutive `seed+7919` external-shape draws.
+- [Regression tests](<tests/test_pika_fl2va_native_cpu.py>) compare all six
+  native forward inputs and ten target re-noise draws against the independent
+  CPU oracle and publisher-style external path. Both terminal target latents
+  match bit-for-bit on the tested fixtures. The native loop deliberately
+  rejects non-finite velocities **before** slicing off the anchor prefix;
+  the publisher wrapper discards that prefix first. The equivalence applies
+  to finite full-row velocities, not to that failure case.
+
+This is a source-pinned public CPU handoff, not a claim about the actual private
+worker, weighted DiT, real producer/decoder, or 910A. The existing T2VA request
+hook and Ref2VA refusal are unchanged.
 
 ### The adapter cannot go through the native loader — four gates
 

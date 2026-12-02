@@ -137,6 +137,11 @@ def build_manifest() -> dict[str, object]:
         },
         "cpu_source_proofs": {
             "packed_dispatch": "v2_native_backend_proof.py",
+            "full_length_cpu_fixture": {
+                "test": "tests/test_v2_native_backend_proof.py::test_full_832_geometry_one_cpu_block_with_sampled_fp64",
+                "opt_in": "H3_V2_CPU_FULL_832=1",
+                "scope": "one synthetic CPU attention block with paired padding, not a model or device test",
+            },
             "local_vae_resolver": "v2_local_vae_handoff.py",
             "installed_in_runtime": False,
             "upstream_startup_gate_changed": False,

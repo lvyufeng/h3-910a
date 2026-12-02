@@ -35,7 +35,9 @@ Pinned semantics reproduced (sources in the FastH3 lane's vendored evidence)
 
 What is bounded, and how
 ------------------------
-The engine never allocates a tensor whose size is not charged to the budget:
+The plan estimates each attention work chunk, not the allocator's peak or the
+entire process. Inputs, outputs, persistent layout/pools, and library workspace
+are not covered by the per-chunk ceiling:
 
 * block pooling runs one head at a time (``[blocks, head_dim]`` FP32 scratch
   per stream, plus one ``[rows, head_dim]`` FP32 cast at a time);
@@ -775,8 +777,9 @@ def plan_stream(
 
     Picks the bounded selected gather when one chunk fits, otherwise the FP32
     streaming-softmax path, and refuses when even the smallest streaming unit
-    does not fit.  Dense prefix-query units and sparse video-query units are
-    chunked separately.
+    does not fit. Dense prefix-query units and sparse video-query units are
+    chunked separately. ``gather_max_cells`` is the per-unit switch; the
+    enclosing chunk is bounded by its rectangular byte estimate.
     """
     heads = _static_int(heads, "heads")
     head_dim = _static_int(head_dim, "head_dim")
@@ -868,7 +871,9 @@ def plan_stream(
                 temporary_bytes=temporary,
                 semantic_pairs=current.semantic_pairs
                 + unit.query_rows * unit.selected_rows_bound,
-                gather_cells=(current.gather_cells + unit.gather_cells
+                gather_cells=((current.query_blocks + 1)
+                              * max(current.query_rows_max, unit.query_rows)
+                              * max(current.selected_rows_max, unit.selected_rows_bound)
                               if current.strategy == "gather" else 0),
                 stream_key_chunk=(0 if current.strategy == "gather"
                                   else stream_key_chunk),
@@ -1015,6 +1020,18 @@ def _plan_layout_matches(plan: StreamPlan, layout: Tile64Layout) -> None:
         if not (0 <= chunk.query_block_start < chunk.query_block_stop
                 <= layout.logical_blocks):
             raise VsaStreamError(f"chunk {chunk.index} has invalid query block range")
+        if chunk.strategy == "gather":
+            start, stop = chunk.query_block_start, chunk.query_block_stop
+            query_max = max(layout.sizes[start:stop])
+            prefix = stop <= layout.prefix_blocks
+            selected_max = layout.rows if prefix else layout.video_selected_rows_bound
+            if ((not prefix and start < layout.prefix_blocks)
+                    or query_max != chunk.query_rows_max or selected_max != chunk.selected_rows_max
+                    or chunk.gather_cells != chunk.query_blocks * query_max * selected_max):
+                raise VsaStreamError(f"chunk {chunk.index} has invalid rectangular gather geometry")
+            charged = _gather_chunk_bytes(chunk.query_blocks, query_max, selected_max, plan.head_dim)
+            if charged != chunk.temporary_bytes or charged > plan.temp_budget_bytes:
+                raise VsaStreamBudgetError(f"chunk {chunk.index} gathered rectangle exceeds or differs from its estimate")
 
 
 def _static_shape(tensor, name: str) -> tuple[int, ...]:
@@ -1176,7 +1193,6 @@ def stream_vsa_forward(query, key, value, gate, layout: Tile64Layout,
 
     sizes_f32 = torch.tensor(layout.sizes, dtype=torch.float32, device=device)
     block_of_row = torch.tensor(layout.block_of_row(), dtype=torch.long, device=device)
-    query_rows_max = max(layout.sizes)
     # Padded table of every block's valid packed rows (budget-charged, 8 B/cell).
     block_rows_table = torch.zeros((blocks, layout.tile_size), dtype=torch.long,
                                    device=device)
@@ -1249,16 +1265,17 @@ def stream_vsa_forward(query, key, value, gate, layout: Tile64Layout,
                         index[offset, cursor:cursor + size] = block_rows_table[block, :size]
                         valid[offset, cursor:cursor + size] = True
                         cursor += size
+                # A partial edge chunk is charged for its own maximum query
+                # rows, not a 64-row tile elsewhere in the document. Use the
+                # same extent for the actual batch matmul and counters.
+                query_rows_max = chunk.query_rows_max
                 query_rows = torch.zeros((n_qb, query_rows_max, head_dim),
                                          dtype=torch.float32, device=device)
-                query_valid = torch.zeros((n_qb, query_rows_max), dtype=torch.bool,
-                                          device=device)
                 for offset in range(n_qb):
                     query_block = query_start + offset
                     size = layout.sizes[query_block]
                     rows_here = block_rows_table[query_block, :size]
                     query_rows[offset, :size] = query[0, rows_here, head, :].to(torch.float32)
-                    query_valid[offset, :size] = True
                 core = _attend_gather(query_rows, index, valid, key, value, head, scale)
                 compressed_dtype = compressed.to(dtype)
                 for offset in range(n_qb):
@@ -1270,7 +1287,7 @@ def stream_vsa_forward(query, key, value, gate, layout: Tile64Layout,
                                 * compressed_dtype[offset].unsqueeze(0))
                     output[0, rows_here, head, :] = core_dtype + residual
                     semantic_pairs += int(size * int(valid[offset].sum().item()))
-                materialised = int(query_valid.sum().item()) * selected_rows_max
+                materialised = n_qb * query_rows_max * selected_rows_max
                 gathered_cells += materialised
                 action["materialised_logit_cells"] = materialised
                 action["semantic_pairs_executed"] = int(

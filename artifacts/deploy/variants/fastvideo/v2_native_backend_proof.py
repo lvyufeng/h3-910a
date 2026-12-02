@@ -21,8 +21,13 @@ TOTAL_HEADS = 56
 SHAPE_PROOF_TP = 8
 LOCAL_HEADS = TOTAL_HEADS // SHAPE_PROOF_TP
 ALIGNMENT = 64
-# CPU proof bound, not a device or service sequence limit.
+# CPU proof bounds, not device or service sequence limits. The long case is
+# a separate, exact-shape opt-in; it does not increase the default ceiling.
 CPU_MAX_PACKED_ROWS = 512
+CPU_832_GRID = (37, 15, 26)
+CPU_832_PREFIX = (49, 414)
+CPU_832_VALID_ROWS = sum(CPU_832_PREFIX) + math.prod(CPU_832_GRID)
+CPU_832_PACKED_ROWS = (CPU_832_VALID_ROWS + ALIGNMENT - 1) // ALIGNMENT * ALIGNMENT
 SCOPE = "public_v2_gated_main_packed_dispatch_cpu_only"
 
 
@@ -60,15 +65,17 @@ _MAIN_EXTRA = frozenset({
 })
 
 
-def _cpu_qkv_gate(query, key, value, gate, torch) -> int:
-    if not isinstance(query, torch.Tensor):
+def _cpu_qkv_gate(query, key, value, gate, torch, *, full_832_fixture: bool) -> int:
+    if type(query) is not torch.Tensor:
         raise DispatchProofError("expected a CPU query tensor")
     shape = query.shape
     if (len(shape) != 4 or shape[0] != 1 or tuple(shape[2:]) != (LOCAL_HEADS, vsa.RELEASED_HEAD_DIM)
-            or not vsa.MIN_PACKED_ROWS <= shape[1] <= CPU_MAX_PACKED_ROWS or shape[1] % ALIGNMENT):
+            or shape[1] % ALIGNMENT
+            or (shape[1] != CPU_832_PACKED_ROWS if full_832_fixture
+                else not vsa.MIN_PACKED_ROWS <= shape[1] <= CPU_MAX_PACKED_ROWS)):
         raise DispatchProofError("expected one CPU packed document at the bounded TP8 head shape")
     for x in (query, key, value, gate):
-        if (not isinstance(x, torch.Tensor) or x.device.type != "cpu" or x.layout != torch.strided
+        if (type(x) is not torch.Tensor or x.device.type != "cpu" or x.layout != torch.strided
                 or x.dtype != torch.float16 or x.shape != shape):
             raise DispatchProofError("Q/K/V and the aligned gate projection must be matching CPU strided Half tensors")
     return shape[1]
@@ -79,7 +86,7 @@ def _cu_matches(cu, expected, torch) -> bool:
             and cu.dtype == torch.int32 and tuple(cu.shape) == (len(expected),) and cu.tolist() == expected)
 
 
-def _validate_packed_call(args, torch) -> None:
+def _validate_packed_call(args, torch, *, full_832_fixture: bool) -> None:
     if len(args) != 4:
         raise DispatchProofError("expected pinned BSND call with positional attention metadata")
     query, key, value, meta = args
@@ -95,7 +102,7 @@ def _validate_packed_call(args, torch) -> None:
             or extra["vsa_h3_sparsity"] != vsa.RELEASED_VSA_SPARSITY
             or extra["vsa_h3_ref_policy"] is not None or extra["vsa_h3_ref_keep_rate"] is not None):
         raise DispatchProofError("expected the V2 tile64/0.8 profile, not a reference or PDD profile")
-    total = _cpu_qkv_gate(query, key, value, extra["gate_compress"], torch)
+    total = _cpu_qkv_gate(query, key, value, extra["gate_compress"], torch, full_832_fixture=full_832_fixture)
     layout = getattr(meta, "video_layout", None)
     spans = getattr(layout, "video_spans", ())
     segments = extra["vsa_h3_prefix_segments"]
@@ -109,6 +116,8 @@ def _validate_packed_call(args, torch) -> None:
             or type(grid) is not tuple or len(grid) != 3
             or any(type(n) is not int or n <= 0 for n in grid)):
         raise DispatchProofError("target start/grid and stereo prefix must describe the exact valid rows")
+    if full_832_fixture and (grid != CPU_832_GRID or segments != CPU_832_PREFIX):
+        raise DispatchProofError("the full CPU fixture requires the exact 832x480/124f grid and text/stereo prefix")
     used = start + math.prod(grid)
     packed = getattr(meta, "packed_padding", None)
     q_len, kv_len = getattr(packed, "q_length", None), getattr(packed, "kv_length", None)
@@ -124,7 +133,7 @@ def _validate_packed_call(args, torch) -> None:
         raise DispatchProofError("cumulative lengths must be [0, valid, physical] with a [0, valid] view")
 
 
-def _stage_classes(upstream_backend: type, upstream_h3_impl: type, torch) -> tuple[type, type]:
+def _stage_classes(upstream_backend: type, upstream_h3_impl: type, torch, *, full_832_fixture: bool) -> tuple[type, type]:
     # Type-compatible with the H3 impl, but does not construct its CUDA/dense
     # fallback. Its NPU-named entry may only run the CPU simulation here.
     class CpuV2Impl(vsa.MiniMaxH3NpuVSAImpl, upstream_h3_impl):
@@ -132,7 +141,7 @@ def _stage_classes(upstream_backend: type, upstream_h3_impl: type, torch) -> tup
             return self.forward_npu(query, key, value, attn_metadata)
 
         def forward_npu(self, query, key, value, attn_metadata=None):
-            _validate_packed_call((query, key, value, attn_metadata), torch)
+            _validate_packed_call((query, key, value, attn_metadata), torch, full_832_fixture=full_832_fixture)
             return super().forward_npu(query, key, value, attn_metadata)
 
     class CpuV2Backend(upstream_backend):
@@ -163,6 +172,7 @@ def _require_main_layer(layer) -> None:
 def bind_cpu_v2_main_blocks(
     transformer: SimpleNamespace, *, release_metadata: bytes, revision: str,
     upstream_backend: type, upstream_h3_impl: type,
+    full_832_fixture: bool = False,
 ) -> CpuBinding:
     """Attach a private test pair after the upstream gate modules exist.
 
@@ -170,7 +180,11 @@ def bind_cpu_v2_main_blocks(
     supply the actual class bodies/methods. Does not instantiate the real
     model or resolve a backend for any other worker. Attach only to dedicated
     synthetic CPU fixtures; discard instances on exit, never reuse as service.
+    ``full_832_fixture`` opts into one exact larger CPU geometry instead of the
+    tiny default, with the same operator, dtype and per-chunk budget.
     """
+    if type(full_832_fixture) is not bool:
+        raise DispatchProofError("full_832_fixture must be an explicit bool")
     if (revision != V2_REVISION or not isinstance(release_metadata, bytes)
             or sha256(release_metadata).hexdigest() != RELEASE_METADATA_PINS[V2_CONTRACT_FILENAME][2]):
         raise DispatchProofError("expected exact public FastH3 V2 T2VA release metadata and revision")
@@ -193,7 +207,7 @@ def bind_cpu_v2_main_blocks(
     if (len({id(layer) for layer in layers}) != MAIN_BLOCKS
             or {id(b.attn.attention) for b in refiners}.intersection(map(id, layers))):
         raise DispatchProofError("main block ownership must not alias other blocks or the text refiner")
-    backend, impl_cls = _stage_classes(upstream_backend, upstream_h3_impl, torch)
+    backend, impl_cls = _stage_classes(upstream_backend, upstream_h3_impl, torch, full_832_fixture=full_832_fixture)
     replacements = []
     for i, (block, layer) in enumerate(zip(blocks, layers, strict=True)):
         _require_main_layer(layer)
@@ -221,7 +235,7 @@ def bind_cpu_v2_main_blocks(
             raise DispatchProofError("paired V2 CPU dispatcher changed after binding")
         # Refuse unsupported metadata before generic dispatch can take a
         # different path. Direct impl calls are checked separately above.
-        _validate_packed_call(args, torch)
+        _validate_packed_call(args, torch, full_832_fixture=full_832_fixture)
 
     # All fifty were checked before the first replacement. No mutation of
     # backend classes, registry, text refiner, plain H3 or Omni/PDD instances.

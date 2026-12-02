@@ -81,8 +81,26 @@ def _keys_to_bf16(keyframes: Sequence[Mapping[str, Any]], shape: tuple[int, ...]
     return tuple(values)
 
 
-def run_cpu_first_last_fl2va(
+@dataclass(frozen=True)
+class _FirstLastInputs:
+    prompt: Any
+    tags: Any
+    keys_bf16: tuple[Any, ...]
+    video_shape: tuple[int, ...]
+    audio_shape: tuple[int, ...]
+    used_rows: int
+    seed: int
+    schedule: scheduler.H3SigmaSchedule
+    sampler: str
+
+    @property
+    def augmentation_seed(self) -> int:
+        return self.seed + runtime.AUGMENTATION_SEED_OFFSET
+
+
+def _prepare_first_last_inputs(
     *,
+    torch: Any,
     task: str,
     keyframes: Sequence[Mapping[str, Any]],
     text_token_tags: Any,
@@ -90,18 +108,11 @@ def run_cpu_first_last_fl2va(
     target_latent_grid: tuple[int, int, int],
     target_audio_latents: int,
     seed: int,
-    velocity_fixture: Callable[[CPUFL2VAStep], tuple[Any, Any]],
-    manifest: Mapping[str, Any] | None = None,
-) -> CPUFL2VAProbe:
-    """Exercise the released first+last boundary with six synthetic callbacks.
-
-    Tiny latent geometry need not be a legal pixel request. No caller-supplied
-    noise, cached rows or alternate policy. The fixture returns full video
-    (both anchors + target) and target-only audio velocity rows. The prefix
-    predictions are not sampled.
-    """
-    if task != contract.FL2VA or not callable(velocity_fixture):
-        raise CPUFL2VAError("this CPU probe needs exact FL2VA and an explicit velocity fixture")
+    manifest: Mapping[str, Any] | None,
+) -> _FirstLastInputs:
+    """The shared CPU boundary, before either layout or any noise draws."""
+    if task != contract.FL2VA:
+        raise CPUFL2VAError("this CPU probe needs exact FL2VA")
     manifest = contract.load_manifest(task) if manifest is None else manifest
     contract.validate_manifest(manifest, task)
     if type(seed) is not int or not 0 <= seed <= _MAX_SEED:
@@ -112,8 +123,6 @@ def run_cpu_first_last_fl2va(
     frames, h, w = target_latent_grid
     if h % G.PATCH_SIZE[1] or w % G.PATCH_SIZE[2]:
         raise CPUFL2VAError("target H and W must be multiples of the 2x2 patch")
-    backend = runtime.TorchBackend(device="cpu")
-    torch = backend.torch
     _require_cpu(text_token_tags, "presentation tags", torch, dtype=torch.long)
     if text_token_tags.ndim != 1 or not 0 < text_token_tags.numel() <= MAX_CPU_PROMPT_ROWS:
         raise CPUFL2VAError("presentation tags must be a nonempty [L] tensor within the CPU prompt-row budget")
@@ -134,39 +143,87 @@ def run_cpu_first_last_fl2va(
         raise CPUFL2VAError("prompt_embeds must be finite")
     keys = _keys_to_bf16(keyframes, (1, 1, G.VIDEO_LATENT_CHANNELS, h, w), torch)
 
+    sampling = manifest["sampling"]
+    schedule = scheduler.H3SigmaSchedule(
+        sampling["knots"], video_score_sigma_shift=sampling["video_shift"], audio_score_sigma_shift=sampling["audio_shift"],
+    )
+    return _FirstLastInputs(
+        prompt_embeds.detach().reshape(n_text, G.TEXT_DIM).clone(), text_token_tags.clone(), keys,
+        (1, frames, G.VIDEO_LATENT_CHANNELS, h, w), (1, target_audio_latents, G.AUDIO_EXTERNAL_DIM),
+        counts["total"], seed, schedule, sampling["method"],
+    )
+
+
+def _draw_first_last_inputs(prepared: _FirstLastInputs, backend: runtime.TorchBackend) -> tuple[Any, Any, Any]:
+    # Evaluation initializes targets before the first two consecutive anchor
+    # draws. No other event uses the isolated augmentation stream.
+    video, audio = runtime.make_initial_noise(
+        backend, video_shape=prepared.video_shape, audio_shape=prepared.audio_shape, seed=prepared.seed,
+    )
+    augmentation = backend.generator(prepared.augmentation_seed)
+    anchor_rows = backend.torch.cat([
+        packing.video_external_to_rows(bridge.noise_condition_latents(
+            latent, backend=backend, generator=augmentation, dtype="float32")) for latent in prepared.keys_bf16
+    ], dim=1)
+    return video, audio, anchor_rows
+
+
+def _check_velocities(result: Any, video_shape: tuple[int, ...], audio_shape: tuple[int, ...], torch: Any) -> None:
+    if not isinstance(result, (tuple, list)) or len(result) != 2:
+        raise CPUFL2VAError("fixture must return a pair of video/audio velocity tensors")
+    for value, shape, name in zip(result, (video_shape, audio_shape), ("video", "audio"), strict=True):
+        _require_cpu(value, f"{name} velocity", torch)
+        if not value.is_floating_point() or tuple(value.shape) != shape:
+            raise CPUFL2VAError(f"fixture {name} velocity must be floating with full row shape {shape}")
+
+
+def run_cpu_first_last_fl2va(
+    *,
+    task: str,
+    keyframes: Sequence[Mapping[str, Any]],
+    text_token_tags: Any,
+    prompt_embeds: Any,
+    target_latent_grid: tuple[int, int, int],
+    target_audio_latents: int,
+    seed: int,
+    velocity_fixture: Callable[[CPUFL2VAStep], tuple[Any, Any]],
+    manifest: Mapping[str, Any] | None = None,
+) -> CPUFL2VAProbe:
+    """Exercise the released first+last boundary with six synthetic callbacks.
+
+    Tiny latent geometry need not be a legal pixel request. No caller-supplied
+    noise, cached rows or alternate policy. The fixture returns full video
+    (both anchors + target) and target-only audio velocity rows. The prefix
+    predictions are not sampled.
+    """
+    if not callable(velocity_fixture):
+        raise CPUFL2VAError("this CPU probe needs an explicit velocity fixture")
+    backend = runtime.TorchBackend(device="cpu")
+    torch = backend.torch
+    prepared = _prepare_first_last_inputs(
+        torch=torch, task=task, keyframes=keyframes, text_token_tags=text_token_tags, prompt_embeds=prompt_embeds,
+        target_latent_grid=target_latent_grid, target_audio_latents=target_audio_latents, seed=seed, manifest=manifest,
+    )
+    frames, h, w = target_latent_grid
+    n_text = prepared.tags.numel()
     layout = packing.build_packed_sequence(
-        tags, num_latent_frames=frames, latent_height=h, latent_width=w,
+        prepared.tags.tolist(), num_latent_frames=frames, latent_height=h, latent_width=w,
         num_audio_latents=target_audio_latents, keyframe_anchors=_FIRST_LAST, publisher_sqrt=True,
     )
     n_anchor = layout.num_condition_video_rows
-    v_shape = (1, frames, G.VIDEO_LATENT_CHANNELS, h, w)
-    a_shape = (1, target_audio_latents, G.AUDIO_EXTERNAL_DIM)
     v_full_shape = (1, len(layout.video_indices), _VIDEO_WIDTH)
     a_rows_shape = (1, len(layout.audio_indices), G.AUDIO_LATENT_CHANNELS)
     video_mask = torch.arange(v_full_shape[1], device="cpu") >= n_anchor
     audio_mask = torch.ones(a_rows_shape[1], dtype=torch.bool, device="cpu")
     text_indices = torch.arange(n_text, dtype=torch.long, device="cpu")
-    sampling = manifest["sampling"]
-    schedule = scheduler.H3SigmaSchedule(
-        sampling["knots"], video_score_sigma_shift=sampling["video_shift"], audio_score_sigma_shift=sampling["audio_shift"],
-    )
-    augmentation_seed = seed + runtime.AUGMENTATION_SEED_OFFSET
 
     with torch.no_grad():
-        # The evaluator initializes targets first. Precomputing anchors before
-        # the first callback is equivalent because no other event uses their
-        # isolated stream, which is never re-seeded between first and last.
-        video, audio = runtime.make_initial_noise(backend, video_shape=v_shape, audio_shape=a_shape, seed=seed)
-        augmentation = backend.generator(augmentation_seed)
-        anchor_rows = torch.cat([
-            packing.video_external_to_rows(bridge.noise_condition_latents(
-                latent, backend=backend, generator=augmentation, dtype="float32")) for latent in keys
-        ], dim=1)
+        video, audio, anchor_rows = _draw_first_last_inputs(prepared, backend)
         if tuple(anchor_rows.shape) != (1, n_anchor, _VIDEO_WIDTH):
             raise CPUFL2VAError("packed anchors disagree with the first/last layout")
         document = model_runtime.FL2VADocument(
-            layout=layout, geometry=layout.geometry, prompt_embeds=prompt_embeds.reshape(1, n_text, G.TEXT_DIM).clone(),
-            text_token_tags=text_token_tags, condition_video_rows=anchor_rows,
+            layout=layout, geometry=layout.geometry, prompt_embeds=prepared.prompt.unsqueeze(0),
+            text_token_tags=prepared.tags, condition_video_rows=anchor_rows,
             condition_audio_rows=audio.new_empty((1, 0, G.AUDIO_LATENT_CHANNELS)),
             video_noise=video, audio_noise=audio, seed=seed,
         )
@@ -180,12 +237,7 @@ def run_cpu_first_last_fl2va(
             state = CPUFL2VAStep(generator.calls, sigma_video, sigma_audio, model_inputs,
                                 video_mask.clone(), audio_mask.clone())
             result = velocity_fixture(state)
-            if not isinstance(result, (tuple, list)) or len(result) != 2:
-                raise CPUFL2VAError("fixture must return a pair of video/audio velocity tensors")
-            for value, shape, name in zip(result, (v_full_shape, a_rows_shape), ("video", "audio"), strict=True):
-                _require_cpu(value, f"{name} velocity", torch)
-                if not value.is_floating_point() or tuple(value.shape) != shape:
-                    raise CPUFL2VAError(f"fixture {name} velocity must be floating with full row shape {shape}")
+            _check_velocities(result, v_full_shape, a_rows_shape, torch)
             return result
 
         generator = model_runtime.PikaPackedGenerator(predict, document, torch_module=torch, layout_device="cpu")
@@ -202,7 +254,7 @@ def run_cpu_first_last_fl2va(
 
         result = scheduler.run_renoise(
             step, backend=backend, video_noise=video, audio_noise=audio,
-            sigmas_v=schedule.video_ladder, sigmas_a=schedule.audio_ladder,
-            noise_generator=runtime.make_renoise_generator(backend, seed), sampler=sampling["method"],
+            sigmas_v=prepared.schedule.video_ladder, sigmas_a=prepared.schedule.audio_ladder,
+            noise_generator=runtime.make_renoise_generator(backend, seed), sampler=prepared.sampler,
         )
-    return CPUFL2VAProbe(layout, result, augmentation_seed)
+    return CPUFL2VAProbe(layout, result, prepared.augmentation_seed)
