@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import sys
+import time
 import unittest
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -60,6 +61,7 @@ SOURCE_PINS = {
     VENDOR: bridge.VENDOR_SHA,
 }
 SEED = 324
+CANONICAL_TEXT_ROWS = 49  # Synthetic prompt length, not a live encoder result.
 
 
 def _sha(data):
@@ -246,8 +248,15 @@ class PackedCPUTrajectory(unittest.TestCase):
         vendor_data = _read_source(VENDOR)
         cls.vendor = _definitions(VENDOR, "SHIFT_VIDEO SHIFT_AUDIO shift_sigma time_shift_sigma time_shift_slope timesteps audio_sigma audio_slope sample timestep_rows",
                                   ns, data=vendor_data)
-        vendor_forward = next(n for n in ast.parse(vendor_data).body if isinstance(n, ast.FunctionDef) and n.name == "forward")
+        vendor_tree = ast.parse(vendor_data, filename=VENDOR)
+        vendor_forward = next(n for n in vendor_tree.body if isinstance(n, ast.FunctionDef) and n.name == "forward")
         cls.vendor_return = compile(ast.Expression(vendor_forward.body[-1].value), VENDOR, "eval")
+        vendor_main = next(n for n in vendor_tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+        # Only the pinned frame alignment and shape calculation, never the
+        # vendor entrypoint, asset loading, CUDA RNG, or decoder code.
+        first = next(i for i, n in enumerate(vendor_main.body) if _assignment(n) == "frames")
+        stop = next(i for i, n in enumerate(vendor_main.body) if _assignment(n) == "ts")
+        cls.vendor_geometry = compile(ast.Module(body=vendor_main.body[first:stop], type_ignores=[]), VENDOR, "exec")
 
     def assert_bits(self, actual, expected):
         self.assertEqual((actual.device.type, expected.device.type), ("cpu", "cpu"))
@@ -280,6 +289,7 @@ class PackedCPUTrajectory(unittest.TestCase):
         arms, layout, _ = lifecycle.arms_from_native_branch(branch, seed=SEED, ops=ops,
                                                             padding_evidence="source-pinned synthetic CPU suffix only")
         request = arms.request if dtype == torch.float16 else replace(arms.request, precision="bf16-reference")
+        self.assertEqual((request.evaluations, request.video_shift, request.audio_shift), (6, 12., 3.))
         v_shape, a_shape = (1, 24, f, h, w), (1, 32, 2, a)
         v_count, a_count = f * (h // 2) * (w // 2), 2 * a
         video_start = ntext + a_count
@@ -314,12 +324,15 @@ class PackedCPUTrajectory(unittest.TestCase):
         model_clocks = SimpleNamespace(sigma_shift_video=12., sigma_shift_audio=3.)
 
         def released_velocity(v, a, sigma):
+            self.assertEqual((v.dtype, a.dtype), (dtype, dtype))
             steps.append((v, a, sigma))
             rv, ra = raw(v, a, sigma)
             return eval(self.vendor_return, {"video_out": rv, "audio_out": ra, "video_x": v, "audio_x": a,
                                              "slope_a": self.vendor.audio_slope(sigma)})
 
-        expected_v, expected_a = self.vendor.sample(released_velocity, v0, a0, self.vendor.timesteps(6))
+        video_sigmas = self.vendor.timesteps(6)
+        audio_sigmas = [self.vendor.audio_sigma(sigma) for sigma in video_sigmas]
+        expected_v, expected_a = self.vendor.sample(released_velocity, v0, a0, video_sigmas)
         observed = []
 
         def model(**kw):
@@ -369,20 +382,50 @@ class PackedCPUTrajectory(unittest.TestCase):
         self.assertFalse(receipt["native_model_bound"])
         self.assertFalse(receipt["full_pipeline_or_video_verified"])
         self.assertFalse(receipt["cuda_bf16_rng_identity_claimed"])
-        self.assertEqual(receipt["evaluations"], 6)
+        self.assertEqual((receipt["evaluations"], receipt["video_seed"], receipt["audio_seed"]), (6, SEED, SEED + 1))
+        self.assertEqual((receipt["video_sigmas"], receipt["audio_sigmas"]), (video_sigmas, audio_sigmas))
+        self.assertTrue(receipt["output_cast_before_sign_slope"])
+        self.assertTrue(receipt["audio_slope_multiply_divide_preserved"])
+        self.assertFalse(receipt["native_x0_scheduler_used"])
         with self.assertRaisesRegex(runtime.LarryRuntimeError, "without a bound native model"):
             runtime.RESPONSE.validate(receipt)
 
+        self.assert_bits(v, self.comfy.patchify_video(expected_v))
+        self.assert_bits(au, self.comfy.pack_audio(expected_a))
         unpack = self.archive.MiniMaxH3Pipeline()._unpack_denoised_rows
         zv, za = unpack(branch, v, au, latent_t=f, latent_h=h, latent_w=w, audio_t=a)
         self.assert_bits(zv, expected_v)
         self.assert_bits(za, expected_a[0].permute(1, 0, 2))
         self.assertTrue(torch.isfinite(zv).all() and torch.isfinite(za).all())
-        return SimpleNamespace(zv=zv, za=za,
-                               summary={"scope": "CPU synthetic, no model/TP/decoders", "dtype": str(dtype),
-                               "used_rows": used, "padded_rows": physical, "exact_av_words": zv.numel() + za.numel(),
-                               "video_shape": list(zv.shape), "audio_shape": list(za.shape),
-                               "video_sha256": ops.digest(zv), "audio_sha256": ops.digest(za)})
+        self.assertEqual((tuple(zv.shape), tuple(za.shape)), (v_shape, (2, 32, a)))
+        return SimpleNamespace(zv=zv, za=za, summary={
+            "scope": "CPU synthetic, no model/TP/decoders", "dtype": str(dtype),
+            "text_rows": ntext, "video_rows": v_count, "audio_rows": a_count,
+            "used_rows": used, "padded_rows": physical, "evaluations": len(observed),
+            "video_seed": SEED, "audio_seed": SEED + 1, "shifts": [12, 3],
+            "draw_video_shape": list(v_shape), "draw_audio_shape": list(a_shape),
+            "exact_staging_fp32_words": len(observed) * physical * (96 + 32),
+            "exact_av_words": zv.numel() + za.numel(),
+            "video_shape": list(zv.shape), "audio_shape": list(za.shape),
+            "video_sha256": ops.digest(zv), "audio_sha256": ops.digest(za),
+        })
+
+    def run_geometry(self, *, width, height, seconds, frames, latent, extents):
+        start = time.perf_counter()
+        f, h, w, a = latent
+        external_shapes = ([1, 24, f, h, w], [1, 32, 2, a])
+        geometry = sampler.geometry(width, height, frames)
+        self.assertEqual((geometry["video"], geometry["audio"]), external_shapes)
+        vendor_shapes = {"args": SimpleNamespace(width=width, height=height, frames=frames)}
+        exec(self.vendor_geometry, vendor_shapes)
+        self.assertEqual(vendor_shapes["frames"], frames)  # Already aligned; no rounding allowed here.
+        self.assertEqual((list(vendor_shapes["v_shape"]), list(vendor_shapes["a_shape"])), external_shapes)
+        with torch.device("cpu"), torch.inference_mode():
+            result = self.run_trajectory(f=f, h=h, w=w, a=a, ntext=CANONICAL_TEXT_ROWS, dtype=torch.float16)
+        self.assertEqual((result.summary["used_rows"], result.summary["padded_rows"]), extents)
+        summary = {**result.summary, "size": f"{width}x{height}", "seconds": seconds, "frames": frames,
+                   "cpu_elapsed_s": round(time.perf_counter() - start, 3)}
+        print("LARRY_CPU_HANDOFF " + json.dumps(summary, sort_keys=True), flush=True)
 
     def test_six_exact_steps_and_archived_vae_input_shapes_half_and_bf16(self):
         with torch.device("cpu"), torch.inference_mode():
@@ -391,13 +434,24 @@ class PackedCPUTrajectory(unittest.TestCase):
                     self.run_trajectory(f=7, h=4, w=6, a=3, ntext=5, dtype=dtype)
 
     def test_historical_864x480_124f_geometry_one_cpu_trajectory(self):
-        # Geometry only. The synthetic text span is not the R324 production prompt.
-        geom = sampler.geometry(864, 480, 124)
-        self.assertEqual((geom["video"], geom["audio"]), ([1, 24, 37, 30, 54], [1, 32, 2, 207]))
-        with torch.device("cpu"), torch.inference_mode():
-            result = self.run_trajectory(f=37, h=30, w=54, a=207, ntext=49, dtype=torch.float16)
-        self.assertEqual((result.summary["used_rows"], result.summary["padded_rows"]), (15448, 15488))
-        print("LARRY_CPU_HANDOFF " + json.dumps(result.summary, sort_keys=True), flush=True)
+        self.run_geometry(width=864, height=480, seconds=5, frames=124,
+                          latent=(37, 30, 54, 207), extents=(15448, 15488))
+
+    def test_canonical_832x480_124f_geometry(self):
+        self.run_geometry(width=832, height=480, seconds=5, frames=124,
+                          latent=(37, 30, 52, 207), extents=(14893, 14912))
+
+    def test_canonical_832x480_243f_geometry(self):
+        self.run_geometry(width=832, height=480, seconds=10, frames=243,
+                          latent=(72, 30, 52, 405), extents=(28939, 28992))
+
+    def test_canonical_1344x768_124f_geometry(self):
+        self.run_geometry(width=1344, height=768, seconds=5, frames=124,
+                          latent=(37, 48, 84, 207), extents=(37759, 37760))
+
+    def test_canonical_1344x768_243f_geometry(self):
+        self.run_geometry(width=1344, height=768, seconds=10, frames=243,
+                          latent=(72, 48, 84, 405), extents=(73435, 73472))
 
     def test_archived_normalization_exposes_terminal_half_boundary_not_device_failure(self):
         # Larry's vendor casts both latents to float before decoding. The

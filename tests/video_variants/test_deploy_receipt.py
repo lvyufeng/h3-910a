@@ -320,6 +320,128 @@ class StrictDeployEvidenceTests(unittest.TestCase):
         return result
 
 
+class FinalMuxAndHostTests(unittest.TestCase):
+    """Compare an independent expected shape with all final-file declarations."""
+
+    def assert_blocked(self, receipt: dict, *guards: str) -> None:
+        result = deploy_receipt.check_deploy_receipt(receipt)
+        self.assertFalse(result["acceptable"], result["checks"])
+        self.assertFalse(result["trust"]["e2e_promotable"])
+        failed = {check["check"] for check in result["checks"] if not check["ok"]}
+        self.assertTrue(set(guards).issubset(failed), result["blockers"])
+
+    def test_builder_requires_and_preserves_topology_and_retention(self) -> None:
+        receipt = stub()
+        fields = ("receipt_id", "created_unix", "expected", "actual", "outputs", "verification",
+                  "trust", "provenance", "host", "deploy", "retention")
+        built = deploy_receipt.build_deploy_receipt(**{key: copy.deepcopy(receipt[key]) for key in fields})
+        self.assertEqual(built, receipt)
+        result = deploy_receipt.check_deploy_receipt(built)
+        self.assertTrue(result["acceptable"], result["blockers"])
+        self.assertFalse(result["trust"]["e2e_promotable"])
+
+    def test_mux_alone_supports_distinct_measured_audio_and_video_extents(self) -> None:
+        receipt = stub()
+        muxed = receipt["outputs"][2]
+        receipt["outputs"] = [muxed]
+        receipt["expected"]["outputs"] = ["muxed_av"]
+        receipt["verification"]["file_hashes"] = {muxed["path"]: muxed["sha256"]}
+        receipt["retention"]["paths"] = [muxed["path"]]
+        # Synthetic, explicitly expected sample count, not a relaxation of
+        # per-track counts or a claim about production AAC packet padding.
+        samples = AUDIO_SAMPLES + 441
+        duration = samples / 44100
+        for target in (receipt["expected"]["audio"], muxed["streams"][1], muxed["probe"],
+                       receipt["verification"]["ffprobe"]["parsed"]["streams"][1]):
+            target.update(samples=samples, duration_s=duration)
+        self.assertGreater(duration, muxed["streams"][0]["duration_s"])
+        result = deploy_receipt.check_deploy_receipt(receipt, spec=copy.deepcopy(receipt["expected"]))
+        self.assertTrue(result["acceptable"], result["blockers"])
+        self.assertFalse(result["trust"]["e2e_promotable"])
+        muxed["probe"]["duration_s"] = muxed["streams"][0]["duration_s"]
+        self.assert_blocked(receipt, "muxed_av.probe.duration_s", "not_partial")
+
+    def test_complete_intermediates_cannot_hide_a_truncated_final_audio_track(self) -> None:
+        receipt = stub()
+        for stream in (receipt["outputs"][2]["streams"][1],
+                       receipt["verification"]["ffprobe"]["parsed"]["streams"][1]):
+            stream.update(samples=1600, duration_s=1600 / 44100)
+        self.assertEqual(receipt["outputs"][1]["probe"]["samples"], AUDIO_SAMPLES)
+        self.assert_blocked(receipt, "muxed_av_streams", "ffprobe_parsed_matches", "not_partial")
+
+    def test_mux_aggregate_is_never_replaced_by_intermediate_probes(self) -> None:
+        for key, value in (("width", 832), ("samples", 1600), ("fps", 12.0), ("duration_s", .1)):
+            with self.subTest(key=key):
+                self.assert_blocked(with_mutation(**{f"outputs.2.probe.{key}": value}),
+                                    f"muxed_av.probe.{key}", "not_partial")
+        receipt = stub()
+        del receipt["outputs"][2]["probe"]["samples"]
+        self.assert_blocked(receipt, "muxed_av.probe.samples", "not_partial")
+
+    def test_mux_requires_own_video_fps_audio_samples_and_track_durations(self) -> None:
+        for index, key in ((0, "fps"), (0, "duration_s"), (1, "samples"), (1, "duration_s")):
+            with self.subTest(track=index, key=key):
+                receipt = stub()
+                del receipt["outputs"][2]["streams"][index][key]
+                del receipt["verification"]["ffprobe"]["parsed"]["streams"][index][key]
+                self.assert_blocked(receipt, "muxed_av_streams", "ffprobe_parsed_matches", "not_partial")
+        receipt = with_mutation(**{"outputs.2.streams.0.fps": 24.0001,
+                                   "verification.ffprobe.parsed.streams.0.fps": 24.0001})
+        self.assert_blocked(receipt, "muxed_av_streams")
+
+    def test_parsed_tracks_agree_beyond_geometry_without_compounding_tolerance(self) -> None:
+        for index, key, value in ((0, "codec_name", "mpeg2video"), (0, "fps", 12.),
+                                  (1, "samples", 1600), (1, "duration_s", .04)):
+            with self.subTest(track=index, key=key):
+                self.assert_blocked(with_mutation(**{f"verification.ffprobe.parsed.streams.{index}.{key}": value}),
+                                    "ffprobe_parsed_matches", "not_partial")
+        receipt = stub()
+        expected = receipt["expected"]["video"]["duration_s"]
+        receipt["outputs"][2]["streams"][0]["duration_s"] = expected + .0009
+        receipt["verification"]["ffprobe"]["parsed"]["streams"][0]["duration_s"] = expected + .0011
+        self.assert_blocked(receipt, "ffprobe_parsed_matches")
+        receipt["verification"]["ffprobe"]["parsed"]["streams"][0]["duration_s"] = expected
+        self.assertTrue(deploy_receipt.check_deploy_receipt(receipt)["acceptable"])
+
+    def test_mux_counts_are_typed_and_invalid_intermediate_rate_is_a_schema_error(self) -> None:
+        for path, value in (("outputs.2.probe.samples", True), ("outputs.2.probe.channels", 2.0),
+                            ("outputs.2.probe.fps", "24"), ("outputs.0.probe.fps", 0),
+                            ("outputs.1.probe.sample_rate_hz", False)):
+            with self.subTest(path=path, value=value), self.assertRaises(deploy_receipt.DeployReceiptError):
+                deploy_receipt.check_deploy_receipt(with_mutation(**{path: value}))
+
+    def test_host_affirmation_and_identity_are_checked(self) -> None:
+        for path, value, guard in (
+            ("verification.verified_on_host", False, "verified_on_host"),
+            ("verification.host_alias", "another-claimed-host", "verification_host_match"),
+            ("host.card_model", "910B3", "real_topology_no_offload"),
+            ("host.card_count", 4, "real_topology_no_offload"),
+            ("host.precision", "bf16", "real_topology_no_offload"),
+        ):
+            with self.subTest(path=path):
+                self.assert_blocked(with_mutation(**{path: value}), guard)
+
+    def test_declared_group_membership_not_just_device_count(self) -> None:
+        for groups in ([[0, 1, 2, 3, 4, 5, 6, 7]], [[0, 1, 4, 5], [2, 3, 6, 7]],
+                       [[0, 1], [2, 3], [4, 5], [6, 7]]):
+            with self.subTest(groups=groups), self.assertRaisesRegex(deploy_receipt.DeployReceiptError,
+                                                                     "two physical HCCS islands"):
+                deploy_receipt.check_deploy_receipt(with_mutation(**{"deploy.topology_groups": groups}))
+        # Order is immaterial, and matching unnumbered 910B declarations do
+        # not grant authority; this is still only an unsigned fixture.
+        receipt = with_mutation(**{"deploy.topology_groups": [[7, 5, 6, 4], [3, 0, 2, 1]],
+                                   "host.card_model": "910B", "deploy.card_model": "910B"})
+        result = deploy_receipt.check_deploy_receipt(receipt)
+        self.assertTrue(result["acceptable"], result["blockers"])
+        self.assertFalse(result["trust"]["e2e_promotable"])
+
+    def test_historical_864_width_is_not_a_480p_deployment_cell(self) -> None:
+        receipt = with_mutation(**{"expected.mode.resolution": "480p", "expected.video.width": 864,
+                                   "expected.video.height": 480})
+        with self.assertRaisesRegex(deploy_receipt.DeployReceiptError, "requires 832x480, got 864x480"):
+            deploy_receipt.check_deploy_receipt(receipt)
+
+
 class DeployCliTests(unittest.TestCase):
     def _run(self, argv: list[str], payload_path=None) -> tuple[int, str, str, dict | None]:
         import contextlib
@@ -365,6 +487,24 @@ class DeployCliTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertFalse(payload["acceptable"])
         self.assertIn("outputs_complete", [check["check"] for check in payload["checks"] if not check["ok"]])
+
+    def test_cli_blocks_truncated_mux_tracks_without_touching_intermediates(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        receipt = stub()
+        with tempfile.TemporaryDirectory() as directory:
+            receipt_path = Path(directory) / "deploy.json"
+            for samples, expected_code in ((1600, 3), (AUDIO_SAMPLES, 0)):
+                with self.subTest(samples=samples):
+                    for track in (receipt["outputs"][2]["streams"][1],
+                                  receipt["verification"]["ffprobe"]["parsed"]["streams"][1]):
+                        track.update(samples=samples, duration_s=samples / 44100)
+                    receipt_path.write_text(json.dumps(receipt))
+                    code, _, stderr, result = self._run(["deploy-check", "--receipt", str(receipt_path)])
+                    self.assertEqual(code, expected_code, stderr)
+                    self.assertEqual(result["acceptable"], code == 0)
+                    self.assertFalse(result["trust"]["e2e_promotable"])
 
     def test_cli_rejects_structural_error(self) -> None:
         import tempfile

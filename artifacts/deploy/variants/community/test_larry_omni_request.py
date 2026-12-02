@@ -14,10 +14,12 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-from dataclasses import dataclass, field
-from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from tempfile import TemporaryDirectory
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE_DIR))
@@ -516,6 +518,109 @@ class RecoveryAdmissionTests(unittest.TestCase):
             failure.write_text('drift')
             with self.assertRaisesRegex(ValueError, 'immutable source mismatch'):
                 W.require_terminal_prior(self.old, self.control, self.proc)
+
+
+class FormAdmissionError(Exception):
+    def __init__(self, *, status_code, detail):
+        super().__init__(detail)
+        self.status_code = status_code
+
+
+class FormAdmissionTests(unittest.TestCase):
+    """Execute the exact insertion only, with parsed form locals and no live worker."""
+
+    @classmethod
+    def setUpClass(cls):
+        guard_sha = hashlib.sha256(W.FORM_PATCH.encode()).hexdigest()
+        if guard_sha != "f9f5c53c7fcffd3d79ea6f1754abf298e8991df61f108f1c6d3016694a90a4e6":
+            raise ValueError(f"Re-audit the pinned Larry form insertion: {guard_sha}")
+        # input_references is a parser argument and the anchor reassigns it.
+        # Give the wrapper that local parameter, rather than a module global.
+        cls.insertion = compile("def guard(input_references):\n" + W.FORM_PATCH
+                                + "    return input_references, input_reference_bytes\n",
+                                "<exact Larry form insertion>", "exec")
+        # Use only the pinned archived JSON helper for form semantics, not the
+        # private whole helper file or any FastAPI/server startup.
+        path = PACKAGE_DIR.parents[2] / "diagnostics/round49/source/helpers.py"
+        source = path.read_bytes()
+        if hashlib.sha256(source).hexdigest() != "d8a16ed63e424d01ae1ed61f5f648588325e5278d0fd1be86bda1281dfc43ba5":
+            raise ValueError("Archived form JSON helper pin differs")
+        parser = next(n for n in ast.parse(source, filename=str(path)).body
+                      if isinstance(n, ast.FunctionDef) and n.name == "_parse_form_json")
+        cls.json_parser = compile(ast.Module(body=[parser], type_ignores=[]), str(path), "exec")
+
+    def setUp(self):
+        self.values = dict.fromkeys((
+            "_variant_id", "input_references", "input_reference", "control_reference", "control_type",
+            "image_reference", "video_reference", "audio_reference", "source_video", "source_audio",
+            "video_noise_mask", "audio_noise_mask", "lora", "negative_prompt", "guidance_scale_2",
+            "true_cfg_scale", "boundary_ratio", "width", "height", "short_edge", "start_time_seconds",
+            "sound_duration", "frame_interpolation_exp", "frame_interpolation_scale",
+            "frame_interpolation_model_path", "enable_frame_interpolation",
+        ))
+        self.values.update(model=CC.LARRY.alias, num_inference_steps=6, flow_shift=12., guidance_scale=1.,
+                           generate_sound=True, extra_params=json.dumps({"task": "t2va", "audio_flow_shift": 3}),
+                           num_outputs_per_prompt=1, fps=24., num_frames=124, size="864x480",
+                           seconds="5", quality="lossless")
+        self.ready = Mock(name="stub_rank_readiness")
+
+    def guard(self, *, enabled=True, **changes):
+        env = {"H3_LARRY_OMNI_STARTUP": "1"} if enabled else {}
+        namespace = dict(self.values, _variant_os=SimpleNamespace(environ=env),
+                         HTTPException=FormAdmissionError, HTTPStatus=HTTPStatus, json=json)
+        namespace.update(changes)
+        exec(self.json_parser, namespace)
+        exec(self.insertion, namespace)
+        worker = ModuleType("larry_worker_hook")
+        worker.require_ready_ranks = self.ready
+        with patch.dict(sys.modules, {worker.__name__: worker}):
+            return namespace["guard"](namespace["input_references"])
+
+    def test_only_historical_864x480_124f_form_reaches_rank_readiness(self):
+        for size in ("832x480", "864x480", "1344x768"):
+            for seconds in ("5", "10"):
+                for frames in (124, 243):
+                    with self.subTest(size=size, seconds=seconds, frames=frames):
+                        self.ready.reset_mock()
+                        form = dict(size=size, seconds=seconds, num_frames=frames)
+                        if (size, seconds, frames) == ("864x480", "5", 124):
+                            self.assertEqual(self.guard(**form), ([], None))
+                            self.ready.assert_called_once_with()
+                        else:
+                            with self.assertRaisesRegex(FormAdmissionError, "standalone T2VA-only") as rejected:
+                                self.guard(**form)
+                            self.assertEqual(rejected.exception.status_code, 422)
+                            self.ready.assert_not_called()
+
+    def test_exact_form_refuses_variant_references_and_recipe_drift(self):
+        for changes in ({"_variant_id": "turbo"}, {"model": "minimax-h3"}, {"num_inference_steps": 4},
+                        {"flow_shift": 3.}, {"extra_params": '{"task":"t2va","audio_flow_shift":12}'},
+                        {"extra_params": '{"task":"fl2va","audio_flow_shift":3}'}, {"generate_sound": False},
+                        {"fps": 30.}, {"width": 864, "height": 480}, {"input_references": [object()]},
+                        {"lora": "extra-adapter"}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(FormAdmissionError) as rejected:
+                    self.guard(**changes)
+                self.assertEqual(rejected.exception.status_code, 422)
+        self.ready.assert_not_called()
+
+    def test_readiness_failure_stays_closed_then_restores_stub(self):
+        for failure in (OSError("missing rank receipt"), ValueError("rank census mismatch")):
+            with self.subTest(failure=failure):
+                self.ready.reset_mock(side_effect=True)
+                self.ready.side_effect = failure
+                with self.assertRaisesRegex(FormAdmissionError, "TP8 startup is not verified") as rejected:
+                    self.guard()
+                self.assertEqual(rejected.exception.status_code, 503)
+                self.assertIs(rejected.exception.__cause__, failure)
+                self.ready.assert_called_once_with()
+        self.ready.reset_mock(side_effect=True)
+        self.assertEqual(self.guard(), ([], None))
+        self.ready.assert_called_once_with()
+
+    def test_insertion_is_scoped_to_the_larry_startup_flag(self):
+        self.assertEqual(self.guard(enabled=False, size="832x480"), ([], None))
+        self.ready.assert_not_called()
 
 
 class LauncherContractTests(unittest.TestCase):

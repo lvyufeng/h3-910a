@@ -34,8 +34,12 @@ Strictness
   (``verification.file_hashes``) with the same SHA-256, and output hashes must be
   distinct, so a file cannot be silently replaced by another artifact or reused
   for two roles.
-* Output durations must agree with their own probe fields and with the expected
-  shape; frame counts and audio sample counts must match exactly.
+* The final muxed file's own probe and both recorded and parsed tracks must
+  match the declared shape even when intermediate files are present. Each
+  track carries its own duration; the mux probe carries the longer extent.
+* The verifier must declare an on-host check on the same host, with consistent
+  card/count/precision declarations and the two physical HCCS islands. This
+  is a consistency check, not a live lease, topology probe or TP proof.
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ MODEL_TYPES = ("base", "distilled_lora", "renoise")
 # 910PremiumA, …) are different hardware and are rejected here.
 PINNED_CARD_MODELS = ("910A", "910B")
 PINNED_PRECISIONS = ("fp16",)  # 910A has no native BF16
+HCCS_ISLANDS = ((0, 1, 2, 3), (4, 5, 6, 7))
 MODE_DIMENSIONS = {
     ("480p", 5.0): (832, 480),
     ("480p", 10.0): (832, 480),
@@ -190,8 +195,10 @@ def build_deploy_receipt(
     trust: Mapping[str, Any],
     provenance: Mapping[str, Any],
     host: Mapping[str, Any],
+    deploy: Mapping[str, Any],
+    retention: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Assemble and validate a deploy receipt (shapes are supplied by the host)."""
+    """Assemble and validate a deploy receipt (including declared topology and retention)."""
     receipt = {
         "schema": DEPLOY_SCHEMA,
         "receipt_id": receipt_id,
@@ -203,6 +210,8 @@ def build_deploy_receipt(
         "trust": dict(trust),
         "provenance": dict(provenance),
         "host": dict(host),
+        "deploy": dict(deploy),
+        "retention": dict(retention),
     }
     return validate_deploy_receipt(receipt)
 
@@ -210,8 +219,11 @@ def build_deploy_receipt(
 # --------------------------------------------------------------------------- #
 # Structural validation
 # --------------------------------------------------------------------------- #
-_AUDIO_PROBE_KEYS = ("sample_rate_hz", "channels", "samples", "duration_s")
-_VIDEO_PROBE_KEYS = ("frame_count", "width", "height", "fps", "duration_s")
+_TRACK_PROBE_KEYS = {
+    "audio": ("sample_rate_hz", "channels", "samples", "duration_s"),
+    "video": ("frame_count", "width", "height", "fps", "duration_s"),
+}
+_TRACK_EXTENTS = {"audio": ("samples", "sample_rate_hz"), "video": ("frame_count", "fps")}
 
 
 def _validate_expected(expected: Mapping[str, Any], problems: list[str]) -> dict[str, Any]:
@@ -306,30 +318,24 @@ def _validate_expected(expected: Mapping[str, Any], problems: list[str]) -> dict
 _FORBIDDEN_OUTPUT_KEYS = ("bytes_base64", "content", "data", "frames", "media", "payload")
 
 
+def _validate_measurement(value: Any, key: str, path: str, problems: list[str]) -> int | float:
+    if key in ("fps", "duration_s"):
+        return _number(value, f"{path}.{key}", problems, positive=True)
+    measured = _int(value, f"{path}.{key}", problems, minimum=1)
+    if key == "channels" and measured > 2:
+        problems.append(f"{path}.channels must be 1 or 2 (stereo evidence), got {measured}")
+    return measured
+
+
 def _validate_stream(stream: Mapping[str, Any], path: str, problems: list[str]) -> dict[str, Any]:
     codec_type = _str(stream.get("codec_type"), f"{path}.codec_type", problems)
-    if codec_type not in ("video", "audio"):
+    if codec_type not in _TRACK_PROBE_KEYS:
         problems.append(f"{path}.codec_type must be 'video' or 'audio', got {codec_type!r}")
-    codec_name = _str(stream.get("codec_name"), f"{path}.codec_name", problems)
-    for key in ("duration_s",):
+    _str(stream.get("codec_name"), f"{path}.codec_name", problems)
+    for key in _TRACK_PROBE_KEYS.get(codec_type, ()):
         if key in stream:
-            _number(stream.get(key), f"{path}.{key}", problems, positive=True)
-    if codec_type == "video":
-        for key in ("width", "height", "frame_count"):
-            if key in stream:
-                _int(stream.get(key), f"{path}.{key}", problems, minimum=1)
-        if "fps" in stream:
-            _number(stream.get("fps"), f"{path}.fps", problems, positive=True)
-    elif codec_type == "audio":
-        if "channels" in stream:
-            channels = _int(stream.get("channels"), f"{path}.channels", problems, minimum=1)
-            if channels > 2:
-                problems.append(f"{path}.channels must be 1 or 2 (stereo evidence), got {channels}")
-        if "sample_rate_hz" in stream:
-            _int(stream.get("sample_rate_hz"), f"{path}.sample_rate_hz", problems, minimum=1)
-        if "samples" in stream:
-            _int(stream.get("samples"), f"{path}.samples", problems, minimum=1)
-    return {"codec_type": codec_type, "codec_name": codec_name, **dict(stream)}
+            _validate_measurement(stream[key], key, path, problems)
+    return dict(stream)
 
 
 def _validate_output(output: Mapping[str, Any], index: int, problems: list[str]) -> dict[str, Any]:
@@ -362,34 +368,24 @@ def _validate_output(output: Mapping[str, Any], index: int, problems: list[str])
         problems.append(f"{path} is the muxed A/V deliverable and must be an mp4 container")
     probe = _mapping(output.get("probe"), f"{path}.probe", problems)
     duration = _number(probe.get("duration_s"), f"{path}.probe.duration_s", problems, positive=True)
-    if kind == "video":
-        for key in _VIDEO_PROBE_KEYS:
-            if key == "duration_s":
+    roles = ("video", "audio") if kind == "muxed_av" else (kind,)
+    for role in roles:
+        values = {
+            key: _validate_measurement(probe.get(key), key, f"{path}.probe", problems)
+            for key in _TRACK_PROBE_KEYS.get(role, ())
+            if key != "duration_s" and (kind != "muxed_av" or key in probe)
+        }
+        # A mux's normalized duration is not both tracks' duration.
+        # Its own counts and extent are compared by the checker below.
+        if kind != "muxed_av" and role in _TRACK_EXTENTS:
+            numerator, denominator = _TRACK_EXTENTS[role]
+            count, rate = values[numerator], values[denominator]
+            if not (count > 0 and rate > 0 and math.isfinite(rate) and math.isfinite(duration)):
                 continue
-            if key in ("frame_count", "width", "height"):
-                _int(probe.get(key), f"{path}.probe.{key}", problems, minimum=1)
-            else:
-                _number(probe.get(key), f"{path}.probe.{key}", problems, positive=True)
-        if all(k in probe for k in ("frame_count", "fps")) and math.isfinite(duration):
-            derived = int(probe["frame_count"]) / float(probe["fps"])
+            derived = count / rate
             if abs(derived - duration) > DURATION_TOLERANCE_S:
-                problems.append(
-                    f"{path}.probe duration inconsistent with frame_count/fps: {derived:.6f}s vs {duration:.6f}s"
-                )
-    elif kind == "audio":
-        for key in _AUDIO_PROBE_KEYS:
-            if key == "duration_s":
-                continue
-            if key in ("sample_rate_hz", "samples"):
-                _int(probe.get(key), f"{path}.probe.{key}", problems, minimum=1)
-            elif key == "channels":
-                channels = _int(probe.get(key), f"{path}.probe.{key}", problems, minimum=1)
-                if channels not in (1, 2) and channels > 0:
-                    problems.append(f"{path}.probe.channels must be 1 or 2")
-        if all(k in probe for k in ("sample_rate_hz", "samples")) and math.isfinite(duration):
-            derived = int(probe["samples"]) / float(probe["sample_rate_hz"])
-            if abs(derived - duration) > DURATION_TOLERANCE_S:
-                problems.append(f"{path}.probe duration inconsistent: {derived:.6f}s vs {duration:.6f}s")
+                problems.append(f"{path}.probe duration inconsistent with {numerator}/{denominator}: "
+                                f"{derived:.6f}s vs {duration:.6f}s")
     return {**dict(output), "container": container, "streams": streams}
 
 
@@ -484,6 +480,7 @@ def validate_deploy_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
         problems.append("deploy.topology_groups must list the physical device groups (e.g. [[0,1,2,3],[4,5,6,7]])")
     else:
         flattened: list[int] = []
+        typed_groups: list[tuple[int, ...]] = []
         for group_index, group in enumerate(groups):
             if not isinstance(group, list) or not group:
                 problems.append(f"deploy.topology_groups[{group_index}] must be a non-empty list of device ids")
@@ -493,10 +490,14 @@ def validate_deploy_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
                     problems.append(f"deploy.topology_groups[{group_index}] device ids must be integers")
                 else:
                     flattened.append(device)
+            if all(type(device) is int for device in group):
+                typed_groups.append(tuple(sorted(group)))
         if sorted(flattened) != list(range(8)):
             problems.append(
                 f"deploy.topology_groups must cover exactly devices 0-7 without overlap; got {flattened}"
             )
+        elif len(typed_groups) != len(groups) or tuple(sorted(typed_groups)) != HCCS_ISLANDS:
+            problems.append(f"deploy.topology_groups must describe the two physical HCCS islands {HCCS_ISLANDS}")
     replay = _bool(deploy.get("replay"), "deploy.replay", problems)
     if replay is True:
         problems.append("deploy.replay must be false: a replay is not live deploy evidence")
@@ -548,6 +549,10 @@ def validate_deploy_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
 
     provenance = _mapping(receipt.get("provenance"), "provenance", problems)
     host = _mapping(receipt.get("host"), "host", problems)
+    _str(host.get("host_alias"), "host.host_alias", problems)
+    _str(host.get("card_model"), "host.card_model", problems)
+    _int(host.get("card_count"), "host.card_count", problems, minimum=1)
+    _str(host.get("precision"), "host.precision", problems)
     problems.extend(schema.validate_live_provenance_blocks(provenance, host, label="deploy receipt"))
 
     if problems:
@@ -628,6 +633,36 @@ def _field_check(name: str, expected: Any, actual: Any, *, reason: str | None = 
     }
 
 
+def _measurement_check(name: str, wanted: Any, measured: Any, key: str) -> dict[str, Any]:
+    if key != "duration_s":
+        return _field_check(name, wanted, measured)
+    # Durations alone use the existing metadata tolerance; FPS and counts
+    # are exact. Structural validation has already checked provided types.
+    ok = measured is not None and _close(wanted, measured)
+    return {
+        "check": name, "ok": ok, "expected": wanted, "actual": measured,
+        "reason": None if ok else f"{name} mismatch: expected {wanted!r}, got {measured!r}",
+    }
+
+
+def _track_problems(stream: Mapping[str, Any], reference: Mapping[str, Any], role: str,
+                    label: str, *, compare_codec: bool = False) -> list[str]:
+    keys = _TRACK_PROBE_KEYS[role]
+    if compare_codec:
+        keys = ("codec_name", *keys)
+    problems: list[str] = []
+    for key in keys:
+        if key not in stream:
+            problems.append(f"{label} missing {key}")
+        elif key not in reference:
+            problems.append(f"{label}.{key} has no recorded mux field to match")
+        else:
+            check = _measurement_check(f"{label}.{key}", reference[key], stream[key], key)
+            if not check["ok"]:
+                problems.append(check["reason"])
+    return problems
+
+
 def check_deploy_receipt(
     receipt: Mapping[str, Any], *, spec: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -684,149 +719,73 @@ def check_deploy_receipt(
         }
     )
 
-    muxed_probe = outputs_by_kind.get("muxed_av", {}).get("probe", {})
-    video_expected = expected["video"]
-    # Separate intermediates are optional; the muxed probe is the fallback source.
-    video = outputs_by_kind.get("video", {}).get("probe", muxed_probe)
-    for key in ("frame_count", "width", "height"):
-        checks.append(_field_check(f"video.{key}", video_expected[key], video.get(key)))
-    checks.append(_field_check("video.fps", video_expected["fps"], video.get("fps")))
-    video_duration_ok = (
-        "duration_s" in video and _close(video_expected["duration_s"], video["duration_s"])
-    )
-    checks.append(
-        {
-            "check": "video.duration_s",
-            "ok": video_duration_ok,
-            "expected": video_expected["duration_s"],
-            "actual": video.get("duration_s"),
-            "reason": None if video_duration_ok else "video duration does not match expected frame_count/fps",
-        }
-    )
+    # Each intermediate is optional but checked if supplied, never a substitute
+    # for evidence from the final MP4. Missing track durations / counts are red.
+    intermediate_checks = [
+        _measurement_check(f"{role}.{key}", expected[role][key],
+                           outputs_by_kind[role]["probe"].get(key), key)
+        for role, keys in _TRACK_PROBE_KEYS.items() if role in outputs_by_kind
+        for key in keys
+    ]
+    checks.extend(intermediate_checks)
 
-    audio_expected = expected["audio"]
-    audio = outputs_by_kind.get("audio", {}).get("probe", muxed_probe)
-    for key in ("sample_rate_hz", "channels", "samples"):
-        checks.append(_field_check(f"audio.{key}", audio_expected[key], audio.get(key)))
-    audio_duration_ok = (
-        "duration_s" in audio and _close(audio_expected["duration_s"], audio["duration_s"])
-    )
-    checks.append(
-        {
-            "check": "audio.duration_s",
-            "ok": audio_duration_ok,
-            "expected": audio_expected["duration_s"],
-            "actual": audio.get("duration_s"),
-            "reason": None if audio_duration_ok else "audio duration does not match expected samples/rate",
-        }
-    )
-
-    # MP4 stream evidence: the muxed deliverable must be a playable mp4 with one
-    # video stream (frames/resolution) and one stereo audio stream.
     muxed = outputs_by_kind.get("muxed_av")
-    stream_problems: list[str] = []
-    muxed_streams = []
-    if muxed is None:
-        stream_problems.append("missing muxed_av output")
-    else:
-        if muxed.get("container") != "mp4":
-            stream_problems.append(f"muxed_av container is {muxed.get('container')!r}, expected 'mp4'")
-        muxed_streams = list(muxed.get("streams") or [])
-        video_streams = [stream for stream in muxed_streams if stream.get("codec_type") == "video"]
-        audio_streams = [stream for stream in muxed_streams if stream.get("codec_type") == "audio"]
-        if len(video_streams) != 1:
-            stream_problems.append(f"muxed_av must contain exactly one video stream, got {len(video_streams)}")
-        else:
-            stream = video_streams[0]
-            for key in ("width", "height", "frame_count"):
-                if key not in stream:
-                    stream_problems.append(f"video stream missing {key} (frame evidence required)")
-                elif stream[key] != video_expected[key]:
-                    stream_problems.append(f"video stream {key}={stream[key]!r} != expected {video_expected[key]!r}")
-            if "fps" in stream and not _close(stream["fps"], video_expected["fps"]):
-                stream_problems.append(f"video stream fps={stream['fps']!r} != expected {video_expected['fps']!r}")
-        if len(audio_streams) != 1:
-            stream_problems.append(f"muxed_av must contain exactly one audio stream, got {len(audio_streams)}")
-        else:
-            stream = audio_streams[0]
-            if stream.get("channels") != 2:
-                stream_problems.append(f"audio stream must be stereo (2 channels), got {stream.get('channels')!r}")
-            if "sample_rate_hz" not in stream:
-                stream_problems.append("audio stream missing sample_rate_hz")
-            elif stream["sample_rate_hz"] != audio_expected["sample_rate_hz"]:
-                stream_problems.append(
-                    f"audio stream sample_rate_hz={stream['sample_rate_hz']!r} != "
-                    f"expected {audio_expected['sample_rate_hz']!r}"
-                )
-    checks.append(
-        {
-            "check": "muxed_av_streams",
-            "ok": not stream_problems,
-            "reason": "; ".join(stream_problems) or None,
-            "streams": muxed_streams,
-        }
-    )
+    muxed_probe = {} if muxed is None else muxed["probe"]
+    muxed_probe_checks = [
+        _field_check(f"muxed_av.probe.{key}", expected[role][key], muxed_probe.get(key))
+        for role, keys in _TRACK_PROBE_KEYS.items()
+        for key in keys if key != "duration_s"
+    ]
+    muxed_probe_checks.append(_measurement_check(
+        "muxed_av.probe.duration_s",
+        max(expected[role]["duration_s"] for role in _TRACK_PROBE_KEYS),
+        muxed_probe.get("duration_s"), "duration_s",
+    ))
+    checks.extend(muxed_probe_checks)
 
-    # Local ffprobe JSON must have been parsed and agree with the recorded streams.
-    parsed_streams = list(normalised["verification"]["ffprobe"]["parsed"]["streams"])
+    muxed_streams = [] if muxed is None else muxed["streams"]
+    parsed_streams = normalised["verification"]["ffprobe"]["parsed"]["streams"]
+    stream_problems = ["missing muxed_av output"] if muxed is None else []
     probe_problems: list[str] = []
-    parsed_kinds = [stream.get("codec_type") for stream in parsed_streams]
-    record_kinds = [stream.get("codec_type") for stream in muxed_streams]
-    if sorted(parsed_kinds) != sorted(record_kinds):
-        probe_problems.append(f"ffprobe parsed codec_types {parsed_kinds} != recorded {record_kinds}")
-    parsed_by_kind: dict[str, dict[str, Any]] = {}
-    for stream in parsed_streams:
-        parsed_by_kind.setdefault(str(stream.get("codec_type")), stream)
-    recorded_by_kind: dict[str, dict[str, Any]] = {}
-    for stream in muxed_streams:
-        recorded_by_kind.setdefault(str(stream.get("codec_type")), stream)
-    for kind in ("video", "audio"):
-        parsed_stream = parsed_by_kind.get(kind)
-        recorded_stream = recorded_by_kind.get(kind)
-        if parsed_stream is None or recorded_stream is None:
-            continue
-        for key in ("width", "height", "frame_count", "channels", "sample_rate_hz"):
-            if key in recorded_stream and parsed_stream.get(key) != recorded_stream.get(key):
-                probe_problems.append(
-                    f"ffprobe {kind}.{key}={parsed_stream.get(key)!r} != recorded {recorded_stream.get(key)!r}"
-                )
-    checks.append(
-        {
-            "check": "ffprobe_parsed_matches",
-            "ok": not probe_problems,
-            "reason": "; ".join(probe_problems) or None,
-        }
-    )
+    for role in _TRACK_PROBE_KEYS:
+        recorded = [stream for stream in muxed_streams if stream["codec_type"] == role]
+        parsed = [stream for stream in parsed_streams if stream["codec_type"] == role]
+        if len(recorded) != 1:
+            stream_problems.append(f"muxed_av must contain exactly one {role} stream, got {len(recorded)}")
+        else:
+            stream_problems.extend(_track_problems(recorded[0], expected[role], role, f"muxed_av {role} stream"))
+        if len(parsed) != 1:
+            probe_problems.append(f"ffprobe must contain exactly one parsed {role} stream, got {len(parsed)}")
+        elif len(recorded) == 1:
+            probe_problems.extend(_track_problems(parsed[0], recorded[0], role, f"ffprobe {role}", compare_codec=True))
+            # Compare the parsed duration to the expectation as well, rather
+            # than letting the metadata tolerance accumulate over two comparisons.
+            if "duration_s" in parsed[0] and not _close(expected[role]["duration_s"], parsed[0]["duration_s"]):
+                probe_problems.append(f"ffprobe {role}.duration_s does not match expected track extent")
+        else:
+            probe_problems.append(f"ffprobe {role} stream has no unique muxed_av stream to match")
+    if any(stream["codec_type"] == "audio" and stream.get("channels") != 2 for stream in muxed_streams):
+        stream_problems.append("muxed_av audio must be stereo (2 channels)")
+    checks.append({"check": "muxed_av_streams", "ok": not stream_problems,
+                   "reason": "; ".join(stream_problems) or None, "streams": muxed_streams})
+    checks.append({"check": "ffprobe_parsed_matches", "ok": not probe_problems,
+                   "reason": "; ".join(probe_problems) or None})
 
-    # Real 910A-generation topology, no replay, no runtime offload.
+    # These are self-consistency checks on declared evidence, not a hardware
+    # probe: the validator has already enforced the pinned physical islands.
     deploy = normalised["deploy"]
-    topology_problems: list[str] = []
-    if deploy["replay"] is not False:
-        topology_problems.append("deploy.replay is not false")
-    if deploy["card_model"] not in PINNED_CARD_MODELS:
-        topology_problems.append(f"card_model {deploy['card_model']!r} is not a pinned 910A-generation model")
-    if deploy["npu_device_count"] != 8:
-        topology_problems.append(f"npu_device_count={deploy['npu_device_count']!r} != 8")
-    try:
-        flattened = [device for group in deploy["topology_groups"] for device in group]
-    except (TypeError, KeyError):
-        flattened = []
-    if sorted(flattened) != list(range(8)):
-        topology_problems.append("topology groups do not cover devices 0-7 exactly once")
-    if deploy["runtime_offload"] != "none":
-        topology_problems.append(f"runtime_offload={deploy['runtime_offload']!r} != 'none'")
-    if deploy["precision"] not in PINNED_PRECISIONS:
-        topology_problems.append(f"precision {deploy['precision']!r} not in {PINNED_PRECISIONS}")
-    if not schema.warm_state_known(deploy["warm_state"]):
-        topology_problems.append(f"warm_state {deploy['warm_state']!r} is not explicit")
-    checks.append(
-        {
-            "check": "real_topology_no_offload",
-            "ok": not topology_problems,
-            "reason": "; ".join(topology_problems) or None,
-            "deploy": deploy,
-        }
-    )
+    host = normalised["host"]
+    verification = normalised["verification"]
+    checks.append(_field_check("verified_on_host", True, verification["verified_on_host"]))
+    checks.append(_field_check("verification_host_match", host["host_alias"], verification["host_alias"]))
+    host_problems = [
+        f"host.{host_key}={host[host_key]!r} disagrees with deploy.{deploy_key}={deploy[deploy_key]!r}"
+        for host_key, deploy_key in (("card_model", "card_model"), ("card_count", "npu_device_count"),
+                                     ("precision", "precision"))
+        if host[host_key] != deploy[deploy_key]
+    ]
+    checks.append({"check": "real_topology_no_offload", "ok": not host_problems,
+                   "reason": "; ".join(host_problems) or None, "deploy": deploy})
 
     retention = normalised["retention"]
     retention_problems: list[str] = []
@@ -873,8 +832,9 @@ def check_deploy_receipt(
         actual["complete"] is True
         and actual["partial"] is False
         and sorted(actual_kinds) == sorted(expected_kinds)
-        and video_duration_ok
-        and audio_duration_ok
+        and all(check["ok"] for check in (*intermediate_checks, *muxed_probe_checks))
+        and not stream_problems
+        and not probe_problems
     )
     checks.append(
         {

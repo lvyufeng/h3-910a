@@ -169,9 +169,11 @@ host-only file check into trust.
 
 **Trust model (enforced, not advisory):**
 
-* `verification.scope` must be `"host_only"` (hashes produced on the candidate
-  host by a declared command — that is host-side file verification, not a
-  signature and not independent verification);
+* `verification.scope` must be `"host_only"` and `verified_on_host` must be true
+  for an acceptable result. `verification.host_alias` must equal `host.host_alias`.
+  These are declarations that the hashes were produced on the candidate host
+  by the stated command, not a signature or independent verification; the
+  checker does not open the host's files or rerun the probe;
 * `trust.declared` must be `true`; `trust.signed = true` and
   `trust.independent_verification = true` are **rejected at validation**, because
   neither can be verified offline and this harness will not fabricate trust;
@@ -197,21 +199,32 @@ declared explicitly). Durations must agree with `samples/rate` and
 
 **MP4 stream evidence** (host-only, no media relay): the muxed deliverable must
 be an `mp4` container with exactly one video stream (codec name, width, height,
-frame count, fps) and exactly one **stereo** (2-channel) audio stream
-(codec name, sample rate, samples). The receipt also carries the locally parsed
-structured ffprobe JSON (`verification.ffprobe.parsed.streams`, command + output
-SHA), and the parsed streams must agree with the recorded streams. Payload keys
-(`bytes_base64`, `data`, `frames`, …) are rejected: only hashes, sizes, parsed
-streams and counts travel.
+frame count, fps, video duration) and exactly one **stereo** (2-channel) audio
+stream (codec name, sample rate, samples per channel, audio duration). The
+muxed output's own `probe` must carry both sets of counts/rates and the longer
+of the two track extents as its normalized `duration_s`, not a copy of an
+intermediate file's probe. The two tracks' durations are checked separately;
+only duration metadata uses the existing 1 ms consistency tolerance. Counts,
+dimensions and FPS are exact. Any declared separate audio/video output still
+needs its own expected-shape probe; it can never stand in for the final MP4.
 
-**Real topology, no replay, no offload, retention:** `deploy` must declare
-`card_model` in `{"910A","910B"}` (unnumbered 910B = 910A-generation; suffixed
-SKUs such as `910B3`/`910PremiumA` are rejected), `npu_device_count = 8`,
-topology groups covering devices `0–7` exactly once (e.g.
-`[[0,1,2,3],[4,5,6,7]]`), `replay: false`, `runtime_offload: "none"`,
-`precision: "fp16"`, and an explicit non-legacy `warm_state`
-(`warm_uncached`/`warm_ref_hit`). `retention` must keep every output path until
-at least one hour after the deploy and declare it not deleted.
+`verification.ffprobe.parsed.streams` carries normalized host probe fields,
+not raw unparsed ffprobe stdout. Both tracks must agree with the recorded MP4
+tracks on codec, counts, rates and their own durations. Include measured decoded
+samples per channel in the normalized audio fields; packet count or the
+requested length is not a sample census. Retain the command and output SHA on
+the host. Payload keys (`bytes_base64`, `data`, `frames`, …) are rejected in
+output records: only hashes, sizes, parsed streams and counts travel.
+
+**Declared topology, no replay, no offload, retention:** `deploy` must declare
+`card_model` in `{"910A","910B"}` (unnumbered 910B only after the operator verifies
+that it is 910A-generation; suffixed SKUs are rejected), `npu_device_count = 8`,
+the two physical HCCS islands `[[0,1,2,3],[4,5,6,7]]` (order immaterial),
+`replay: false`, `runtime_offload: "none"`, `precision: "fp16"`, and an explicit
+non-legacy warm state (`warm_uncached`/`warm_ref_hit`). The `host` record's card
+model, count and precision must agree. This checks declarations, not lease
+validity, real topology or physical TP groups. `retention` must keep every
+output path until at least one hour after the deploy and declare it not deleted.
 
 **No replacement / no partial:**
 
