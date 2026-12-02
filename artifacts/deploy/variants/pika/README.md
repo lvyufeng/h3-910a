@@ -1,11 +1,10 @@
 # Pika H3 Flex — original six-step `renoise` variant (910A)
 
-**Status: isolated arithmetic + real tensor runtime + bridge, static and local
-tests green. Not launched, not approved, no NPU touched.**
-
-`approved: false`, `status: wiring_only`, `runtime_wired_for: fl2va`. No weights
-were downloaded, no device was touched, no inference ran, and no production file
-changed.
+**Status:** the isolated **T2VA request on the FL2VA base** has historical 910A
+A/V evidence in [R324](../../../../docs/h3-910a-variant-r324.md), not production
+approval or conditioned FL2VA validation. Ref2VA remains **unwired in native
+Omni**; this directory includes a CPU-only single-image boundary regression,
+not a weighted Ref2VA run. No new NPU work is implied by that regression.
 
 Scope: `artifacts/deploy/variants/pika/` only.
 
@@ -17,11 +16,12 @@ Scope: `artifacts/deploy/variants/pika/` only.
 | [pika_bridge.py](<pika_bridge.py>) | **wrapper/bridge**: velocity→x0, conditioning timesteps, precision |
 | [pika_geometry.py](<pika_geometry.py>) | port of upstream `geometry.py` (all shape formulas) |
 | [pika_packing.py](<pika_packing.py>) | port of upstream `packing.py` **and** diffusers `build_packed_sequence` / `build_row_timesteps` |
-| [pika_model_runtime.py](<pika_model_runtime.py>) | **deployable packed-row runtime**: real transformer, six-step loop |
+| [pika_model_runtime.py](<pika_model_runtime.py>) | FL2VA-family packed-row wrapper; caller supplies the transformer |
+| [pika_ref2va_cpu.py](<pika_ref2va_cpu.py>) | CPU-only single-image Ref2VA conditioning and six-call synthetic regression |
 | [pika_runtime_adapter.py](<pika_runtime_adapter.py>) | 910A adapter + gates |
-| [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | reproducible receipt |
+| [verify_variant.py](<verify_variant.py>) → [verification.json](<verification.json>) | original offline wiring receipt, not new deployment evidence |
 | [manifests/](<manifests/>) | verbatim upstream snapshots |
-| [tests/](<tests/>) | 210 tests |
+| [tests/](<tests/>) | offline unit and tensor regressions |
 
 Prospective IDs (unpublished): `pika-h3-flex-fl2va-6`, `pika-h3-flex-ref2va-6`.
 
@@ -57,7 +57,10 @@ Reported by the root agent on 2026-11-30 and recorded in
 - **FL2VA base tree: 81/81 objects and byte lengths identical** between the
   locally staged `0919fb68…` and the required `42ed227e…`. So the FL2VA base is
   available without a re-download, and gate **G2 is resolved for FL2VA**.
-- **Ref2VA base identity was explicitly NOT claimed.** G2 stays open for it.
+- Ref2VA identity was **not** claimed by this initial report. Later
+  [R324](../../../../docs/h3-910a-variant-r324.md#pika-回执) records the staged
+  official Ref2VA tree (81/81) and verified adapter SHA; that is not proof of
+  which trunk and adapter a private worker has actually loaded.
 - Both adapter LFS and manifest object IDs matched `ca45d99f…` (HF tree, what the
   snapshots here are pinned to) and `0ddf55ad…` (the revision `release.json`
   tells CLI users to pass).
@@ -212,16 +215,47 @@ latents, first/last anchors) — 0.0 max difference, not "within tolerance".
 
 ### FL2VA and Ref2VA are different scopes, not two flags
 
-| | FL2VA (wired here) | Ref2VA (documented, not wired) |
+| | FL2VA family | Ref2VA (offline only) |
 |---|---|---|
-| Trunk | `transformer` | `transformer_ref` (**different weights**) |
-| Conditioning | `bf16_conditioning_v1` | `fp32_conditioning_v1` |
-| Extra rows | keyframes only | reference video/audio rows, `reference_video_rows`/`reference_audio_rows` |
-| Layout builder | `build_packed_sequence` | `build_ref2va_packed_sequence` |
-| Base identity | **81/81 objects verified** (declared) | **not claimed — G2 open** |
+| Publisher assets | `transformer` | `transformer_ref` (**different weights**) |
+| Media conditioning | `bf16_conditioning_v1` | `fp32_conditioning_v1` |
+| Extra rows | keyframes | reference image/video/audio rows, in request order |
+| Layout | `build_packed_sequence` | Diffusers `build_ref2va_packed_sequence`; representative single image checked on CPU |
 
-Ref2VA needs a second layout builder and a different trunk. It is deliberately
-absent rather than approximated, and `run_fl2va` rejects the Ref2VA partition.
+`run_fl2va` and the current private Omni hook still refuse Ref2VA. The asset name
+`transformer_ref` is not an ABI requirement for a Python attribute: the
+historical combined loader used `transformers_ref`, whereas its dedicated
+Ref2VA load used `transformer`. Neither is evidence of what a current private
+worker actually loaded.
+
+### Single-image Ref2VA CPU boundary
+
+[`prepare_cpu_image_anchor`](pika_ref2va_cpu.py) accepts a finite **already
+encoded** CPU FP32 `[1,1,24,H,W]` image. It draws FP32 noise once in that
+external shape on a separate `seed+7919` stream, blends `0.999*x0 + (1-0.999)*eps`,
+and then patchifies to `[1, H/2*W/2, 96]`. The tests independently reproduce
+the [publisher RNG scope](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/evaluation.py#L24-L46)
+and [wrapper blend](https://github.com/Pika-Labs/Pika-H3-Flex/blob/f961d7ed09a5932b7533559211b7d233e8f1c8e8/src/pika_h3/core/wrapper.py#L80-L94) on CPU; there is no injected anchor/noise shortcut. The source-level
+FP32 media policy is separate from the publisher's default BF16 prompt.
+
+[`run_cpu_single_image_ref2va`](pika_ref2va_cpu.py) is an **explicitly synthetic
+velocity callback**, not a DiT executor. It checks `[text | image | target
+stereo audio | target video]` against the pinned [Diffusers layout](https://github.com/huggingface/diffusers/blob/3a2f35d4efa4c059c8bfb3bc0d6c906264895c81/src/diffusers/modular_pipelines/minimax_h3/before_denoise.py),
+including FP64 positions and vision tags in the text prefix. The six callbacks
+receive the same image prefix, pinned at clean time `0.999`. Its predicted
+rows are discarded; target video/audio alone are sampled. CPU Torch/NumPy
+oracles compare representative cases bitwise for each step's inputs, FP32
+re-noising, terminal target latents, and stream counts: **one augmentation,
+two initial draws, ten fresh target draws**. This is same-CPU evidence,
+not CPU/CUDA/NPU RNG parity.
+
+The probe rejects FL2VA, keyframes, multiple/mixed references, pre-noised rows,
+and non-CPU tensors. It does not resize pixels, produce Qwen/VAE tensors, bind
+weights, or check the private/native ABI. A live single-image attempt still
+needs pinned private sources, actual distinct Ref2VA assets and live bindings,
+real publisher-equivalent image preprocessing/FP32 latent and prompt boundaries,
+and on-device layout, precision and A/V evidence. The historical producer is
+not a drop-in replacement for Pika preprocessing or augmentation.
 
 ### What the wrapper refuses
 
@@ -287,13 +321,16 @@ The name/packing translation is real, not a sketch:
 
 ## 7. What is verified locally
 
-`python3 -m unittest discover -s tests` → **210 tests pass** (92 skip on a
-torch/NumPy-free interpreter rather than passing vacuously). Two interpreters
-are involved because this Mac has no torch:
+Run the offline suite from the repository root with a CPU Python that has
+Torch and NumPy installed:
 
-- logic/contract/scheduler/adapter tests: stdlib only;
-- tensor and bridge tests: NumPy backend from the bundled runtime
-  (`dependencies/python`, NumPy 2.3.5).
+```bash
+python -B -m unittest discover -s artifacts/deploy/variants/pika/tests -p 'test_*.py'
+```
+
+The source-contract tests also run without Torch, but tensor oracles are then
+skipped. Private-runtime fixture tests can skip when their exact external files
+are absent; a skip is not live support.
 
 Covered, among others: both partitions validate and reject mutations; exact
 ladders vs rationals; six calls / ten draws / terminal-not-renoised; `sigma` vs
@@ -304,15 +341,15 @@ Ref2VA partition refusal; NumPy's missing `bfloat16` surfacing as an explicit
 error rather than a silent float32 stand-in; torch backend absence surfaced
 explicitly; `--cpu-offload` and CUDA TF32 flags refused.
 
-**Not verified**: pixels, audio, speed, memory, NPU behaviour, and any torch
-execution of `pika_model_runtime` (torch is absent on this host).
+**Not verified by these local tests:** true Ref2VA producer/DiT execution,
+pixels, decoded audio, accelerator behavior, quality, HBM, or latency.
 
 ## 8. Gates
 
 | Gate | Status | Issue |
 |---|---|---|
 | **G1 precision** | open | BF16/FP32 conditioning vs our FP16 matrices; rank-128 FP32 LoRA merge dtype undecided. Needs a measured comparison + explicit decision. |
-| **G2 base revision** | **resolved for FL2VA**, open for Ref2VA | FL2VA base tree is 81/81 object-identical (declared staging evidence). Ref2VA identity not claimed. |
+| **G2 base revision** | verified staging records; actual private Ref2VA load open | Historical FL2VA and Ref2VA trees are recorded separately. Pin the actual resident Ref2VA trunk before claiming support. |
 | **G3 sharding** | open | Upstream is single-GPU, no TP/USP; our baseline is TP2+USP4 over two HCCS islands with `batch_size=1` documents. |
 | **G4 environment** | open | Upstream torch 2.13+cu129 / transformers 5.15 / peft 0.20 / private diffusers commit vs torch 2.10 + torch_npu. Re-express, do not install. |
 | **G5 adapter hash** | open | Hashes are the publisher's declared values; no local file hashed (no weights here). Compare on staging before loading. |
@@ -320,33 +357,15 @@ execution of `pika_model_runtime` (torch is absent on this host).
 CUDA-only `allow_tf32` knobs have no NPU equivalent and are refused rather than
 copied; the intent is already covered by the stack's HF32/TF32 prohibition.
 
-## 9. Actually available here vs staging
+## 9. Next live checks
 
-`runtime.availability_report()`:
-
-```
-torch  : unavailable (No module named 'torch')
-numpy  : 2.3.5
-can_execute_here: false
-```
-
-So this host can validate arithmetic, packing and wiring but **cannot produce a
-sample**; the deployable runtime's torch path is unexecuted here and must first
-run on staging.
-A real sample additionally requires the torch backend, the adapters, the base
-trunk, the Qwen encoder, and VAE decode — all listed in `MISSING`.
-
-## 10. Remaining work
-
-1. Run the tensor runtime on staging with `TorchBackend` to confirm the noise
-   stream byte-level against the release (NumPy cannot).
-2. Hash both adapters on staging against the pinned values (G5).
-3. Decide the LoRA merge dtype into the FP16 trunk, then measure per-stage
-   against an independent reference before any quality claim (G1).
-4. ~~Port packing.py row order~~ — **done** (`pika_packing.py`, bit-exact grid).
-   Remaining: run `pika_model_runtime.run_fl2va` on staging against the release
-   to confirm the end-to-end sample, which needs torch + the real trunk.
-5. Design and prove the TP2+USP4 plan for the packed audio+video document (G3).
-6. Confirm Ref2VA base identity separately before claiming the Ref2VA partition.
-7. Only then: FL2VA/T2VA single-image smoke (6 clips), then multi-reference
-   Ref2VA; throughput work last.
+1. Verify the exact private producer, distinct Ref2VA resident trunk and all
+   live adapter targets before binding a single-image request. Compare the
+   preprocessed image, encoded media shape/dtype and reference/target roles to
+   the publisher; do not substitute native staging rows or noise.
+2. With an authorized 910A lease, verify separately the actual device RNG,
+   FP32 reference augmentation and persistence through six real forwards,
+   target-only re-noising, TP rank participation, and dual VAE A/V output.
+3. Preserve the numeric gate and compare repeatability/quality before
+   announcing native support. Conditioned FL2VA and multimodal Ref2VA are
+   separate validations; throughput work follows these checks.

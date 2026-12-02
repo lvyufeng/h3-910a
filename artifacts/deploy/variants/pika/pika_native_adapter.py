@@ -615,15 +615,13 @@ def native_contract_table() -> list[dict[str, str]]:
 # ------------------------------------------------------------------ Ref2VA
 REF2VA_REQUIREMENTS = {
     "layout_builder": (
-        "build_ref2va_packed_sequence — the Ref2VA form of the layout. It is NOT "
-        "build_packed_sequence with extra flags: it places reference video rows and "
-        "reference audio anchor rows into the condition segments, and it fills "
-        "packed['audio_update_mask'] so those anchors are excluded from the sampler. "
-        "Its source was not among the pinned files read here, so it is not guessed."
+        "The offline single-image probe checks publisher build_ref2va_packed_sequence semantics only. "
+        "The exact private Ref2VA producer, packed input builder and live image/audio masks "
+        "must still be checked against the distinct resident model."
     ),
-    "trunk": "transformer_ref weights, not transformer; different checkpoint than FL2VA",
+    "trunk": "distinct transformer_ref release assets; verify the actual private module slot and adapter",
     "numerics_policy": "fp32_conditioning_v1, not FL2VA's bf16_conditioning_v1",
-    "base_identity": "the Ref2VA base tree identity was explicitly NOT claimed (gate G2 open for Ref2VA)",
+    "base_identity": "G2: prior tree staging is not proof of the exact Ref2VA checkpoint loaded by the private worker",
     "row_budget": (
         "packed_token_count(reference_video_rows=..., reference_audio_rows=...) extends the "
         "condition budget beyond keyframes; the native forward reads audio_update_mask to "

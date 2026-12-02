@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R324 isolated native FP16 text-only TP8 repeat diagnostic (stdout hashes only).
+r"""R324 isolated native FP16 text-only TP8 repeat diagnostic (stdout hashes only).
 
 Run only on a separately leased owned host, with the private runtime and verified
 on-host FL2VA checkpoint. No service, LoRA, DiT, vision pixels, cached conditioning,
@@ -7,10 +7,18 @@ activation archive or model download is used. This script never writes a receipt
 or tensor file. Diagnostic hooks perform bounded D2H hashing and alter scheduling;
 NEITHER traced nor untraced call times here certify encoder<2s or model quality.
 
-Example operator ABI (the staging owner supplies exact absolute paths):
+Example operator ABI (only after a live lease; exact staged paths required):
+  VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1 \
+  VLLM_OMNI_910A_NO_FUSED_ACT=1 VLLM_OMNI_910A_NO_FUSED_NORM=1 \
+  ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
   torchrun --nproc_per_node=8 --master_port=<private-port> text_repeat_probe.py \
     --execute-on-owned-lease --expected-host=<leased-hostname> \
     --runtime=/absolute/h3-variants-... --checkpoint=/absolute/MiniMax-H3/FL2VA
+
+These text flags match the private Turbo launcher. TEXT_HF_MATH enables Hugging
+Face compatibility routines subject to their own device/dtype checks; it is not
+Ascend HF32. Ascend matmul/conv HF32 stays disabled. The callable bindings are
+observed in this probe, not inferred to match the R323 served process or stream.
 
 Optional --expected-ids-sha256/--expected-tags-sha256 pin the original request.
 Without them, the actual native renderer hashes are reported, but identity to the
@@ -45,6 +53,16 @@ PROMPT = ("A steady close-up of a bright blue ceramic mug on a sunlit wooden tab
           "Quiet room ambience, natural light, no text or music.")
 EXPECTED_TOKENS, HIDDEN_WIDTH, TEXT_LAYERS, WORLD_SIZE = 49, 5120, 50, 8
 MAX_LEAF_BYTES, MAX_PASS_BYTES, MAX_EVENTS = 64 * 2**20, 2 * 2**30, 4096
+TEXT_LAUNCH_ENV = {
+    "VLLM_OMNI_910A_TE_DTYPE": "fp16",
+    "VLLM_OMNI_910A_TEXT_HF_MATH": "1",
+    "VLLM_OMNI_910A_NO_FUSED_ACT": "1",
+    "VLLM_OMNI_910A_NO_FUSED_NORM": "1",
+    "ASCEND_RT_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
+}
+FORBIDDEN_TEXT_ENV = ("VLLM_OMNI_910A_TEXT_FP32_LINEAR", "VLLM_OMNI_910A_TEXT_PAD_KV")
+OFF_TEXT_VALUES = ("", "0", "false", "off", "no")
+TRACED_FUNCTIONS = ("_apply_rotary_pos_emb", "_scaled_dot_product_attention")
 
 
 def sha_file(path: Path) -> str:
@@ -173,6 +191,52 @@ def validate_args(args, environ, hostname):
         raise ValueError("this probe is pinned to the owner-supplied R323 prompt/49-token workload")
 
 
+def validate_text_environment(environ):
+    """Check the private Turbo text lane before importing Torch or creating TP."""
+    for name, expected in TEXT_LAUNCH_ENV.items():
+        if environ.get(name) != expected:
+            raise ValueError(f"private Turbo text diagnostic requires {name}={expected}")
+    for name in FORBIDDEN_TEXT_ENV:
+        if environ.get(name, "").lower() not in OFF_TEXT_VALUES:
+            raise ValueError("refuse unrelated experimental encoder mode: " + name)
+    names = (*TEXT_LAUNCH_ENV, *FORBIDDEN_TEXT_ENV,
+             "VLLM_OMNI_910A_SDPA_SHIM", "VLLM_OMNI_910A_ATTN_CHUNK")
+    return {name: environ.get(name) for name in names}
+
+
+def effective_text_bindings(encoder_module, torch):
+    """Inspect the functions actually bound after the platform is initialized."""
+    names = (*TRACED_FUNCTIONS, "_text_hf_math_enabled")
+    bindings = {name: getattr(encoder_module, name, None) for name in names}
+    # The encoder's short-sequence function may call this shim, or the NPU
+    # platform may have replaced the encoder function itself. Observe both.
+    bindings["torch.nn.functional.scaled_dot_product_attention"] = torch.nn.functional.scaled_dot_product_attention
+    for name, function in bindings.items():
+        if not callable(function):
+            raise RuntimeError("missing effective native text function: " + name)
+    if bindings["_text_hf_math_enabled"]() is not True:
+        raise RuntimeError("pinned encoder does not observe TEXT_HF_MATH=1")
+    return bindings
+
+
+def binding_fingerprints(bindings):
+    result = {}
+    for name, function in bindings.items():
+        try:
+            source_sha = hashlib.sha256(inspect.getsource(function).encode()).hexdigest()
+        except (OSError, TypeError):
+            source_sha = None  # e.g. a built-in, not evidence of a source match
+        result[name] = {"module": getattr(function, "__module__", None),
+                        "qualname": getattr(function, "__qualname__", None),
+                        "python_source_sha256_if_available": source_sha}
+    return result
+
+
+def verify_bindings_restored(before, after):
+    if before.keys() != after.keys() or any(after[name] is not function for name, function in before.items()):
+        raise RuntimeError("effective text function binding changed during the repeat diagnostic")
+
+
 def host_available_bytes():
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
@@ -251,7 +315,7 @@ class HashTrace:
 
     def receipt(self, reference=None):
         required = ["embedding", "text.root", *[f"text.layer.{i:02d}" for i in range(TEXT_LAYERS)]]
-        required.extend(["native_function._apply_rotary_pos_emb", "native_function._scaled_dot_product_attention"])
+        required.extend("native_function." + name for name in TRACED_FUNCTIONS)
         for name in required:
             expected = TEXT_LAYERS if name.startswith("native_function.") else 1
             if self.calls.get(name + ".output") != expected:
@@ -261,7 +325,7 @@ class HashTrace:
                 "first_difference_vs_first_traced": compare_traces(reference, self.events) if reference is not None else None,
                 "module_calls": {name: self.calls.get(name + ".output", 0) for name, _ in self.targets},
                 "native_function_calls": {name: self.calls.get("native_function." + name + ".output", 0)
-                                          for name in ("_apply_rotary_pos_emb", "_scaled_dot_product_attention")},
+                                          for name in TRACED_FUNCTIONS},
                 "layer_output_hashes": {entry["stage"]: entry["leaves"] for entry in self.events
                                         if re.fullmatch(r"text\.layer\.\d+\.output", entry["stage"])}}
 
@@ -273,7 +337,7 @@ class FunctionTrace:
 
     def __enter__(self):
         try:
-            for name in ("_apply_rotary_pos_emb", "_scaled_dot_product_attention"):
+            for name in TRACED_FUNCTIONS:
                 original = getattr(self.module, name)
                 if not callable(original):
                     raise RuntimeError("effective native text function is not callable: " + name)
@@ -317,18 +381,14 @@ def main(argv=None):
     r = {"scope": "isolated_native_text_only_hash_diagnostic_not_latency_or_quality_acceptance", "completed": False,
          "no_raw_tensor_files_or_transfers": True, "production_modified": False,
          "installed_source_contract_gap": "689d58 encoder has FP16 text parameters but native BF16 encode_ids return; both native and delivery-cast hashes remain visible, never silently changed",
+         "served_process_equivalence_verified": False,
          "issue": "https://github.com/lvyufeng/h3-910a/issues/22", "passes": []}
     try:
         validate_args(args, os.environ, socket.gethostname())
+        r["text_environment"] = validate_text_environment(os.environ)
         r["source_pins"] = verify_sources(args.runtime)
         if not args.checkpoint.is_absolute() or not args.checkpoint.is_dir():
             raise ValueError("explicit existing absolute FL2VA checkpoint required")
-        for name in ("VLLM_OMNI_910A_TEXT_FP32_LINEAR", "VLLM_OMNI_910A_TEXT_PAD_KV", "VLLM_OMNI_910A_TEXT_HF_MATH"):
-            if os.environ.get(name, "0").lower() not in ("0", "", "false", "off"):
-                raise ValueError("refuse unrelated experimental encoder mode: " + name)
-        if os.environ.get("VLLM_OMNI_910A_TE_DTYPE", "fp16").lower() not in ("half", "fp16"):
-            raise ValueError("native live encoder must remain FP16")
-        os.environ["VLLM_OMNI_910A_TE_DTYPE"] = "fp16"
         os.environ["HF_HUB_OFFLINE"] = os.environ["TRANSFORMERS_OFFLINE"] = "1"
         sys.path.insert(0, str(args.runtime / "omni"))
         import torch
@@ -343,8 +403,10 @@ def main(argv=None):
         r["rank"] = rank
         device = torch.device("npu", local)
         torch.npu.set_device(local)
-        torch.npu.matmul.allow_hf32 = torch.npu.conv.allow_hf32 = False
+        if torch.npu.get_device_name(local) != "Ascend910A":
+            raise RuntimeError("the private Turbo text repeat probe requires a true Ascend910A")
         current_omni_platform.set_device(device)
+        torch.npu.matmul.allow_hf32 = torch.npu.conv.allow_hf32 = False
         torch.set_num_threads(2)
         try:
             init_distributed_environment(world_size=8, rank=rank, local_rank=local, distributed_init_method="env://", backend="hccl")
@@ -356,16 +418,10 @@ def main(argv=None):
             for obj, rel in ((module, next(iter(SOURCE_PINS))), (prep, list(SOURCE_PINS)[1])):
                 if Path(obj.__file__).resolve() != args.runtime / rel:
                     raise RuntimeError("import selected a different installed runtime")
-            r["effective_function_bindings"] = {}
-            for name in ("_apply_rotary_pos_emb", "_scaled_dot_product_attention"):
-                function = getattr(module, name)
-                try:
-                    code_sha = hashlib.sha256(inspect.getsource(function).encode()).hexdigest()
-                except (OSError, TypeError):
-                    code_sha = None
-                r["effective_function_bindings"][name] = {"module": getattr(function, "__module__", None),
-                                                          "qualname": getattr(function, "__qualname__", None),
-                                                          "python_source_sha256_if_available": code_sha}
+            effective_bindings = effective_text_bindings(module, torch)
+            r["effective_function_bindings"] = binding_fingerprints(effective_bindings)
+            r["hf_compatibility_flag_seen_by_encoder"] = True
+
             def memory_gate():
                 available = host_available_bytes()
                 if available < args.min_host_free_gib * 2**30:
@@ -476,6 +532,10 @@ def main(argv=None):
                     r["passes"].append(row)
                     emit({"rank": rank, **row})
                     del hidden, trace
+            if validate_text_environment(os.environ) != r["text_environment"]:
+                raise RuntimeError("private Turbo text environment changed during the diagnostic")
+            verify_bindings_restored(effective_bindings, effective_text_bindings(module, torch))
+            r["effective_function_bindings_restored"] = True
             r["source_pins_after_execution"] = verify_sources(args.runtime)
             r["diagnostic_only_no_numeric_tolerance_or_promotion"] = True
             r["completed"] = True

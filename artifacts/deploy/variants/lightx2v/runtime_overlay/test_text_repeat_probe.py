@@ -9,7 +9,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import shlex
 import struct
 import sys
 from types import SimpleNamespace
@@ -86,6 +88,76 @@ class ComparisonContracts(unittest.TestCase):
 
 
 class GuardAndLoaderContracts(unittest.TestCase):
+    def test_turbo_launcher_text_flags_are_accepted_without_mutation(self):
+        root = SOURCE.resolve().parents[5]
+        flags = {}
+        for line in (root / "runtime/serve_h3_variant.sh").read_text().splitlines():
+            if line.startswith("export "):
+                for token in shlex.split(line)[1:]:
+                    key, sep, value = token.partition("=")
+                    if sep and key in probe.TEXT_LAUNCH_ENV:
+                        self.assertNotIn(key, flags)
+                        flags[key] = value
+        self.assertEqual(flags, probe.TEXT_LAUNCH_ENV)
+        seen = {**flags, "VLLM_OMNI_910A_ATTN_CHUNK": "128", "UNRELATED": "private"}
+        before = seen.copy()
+        receipt = probe.validate_text_environment(seen)
+        self.assertEqual(seen, before)
+        self.assertEqual(receipt["VLLM_OMNI_910A_TEXT_HF_MATH"], "1")
+        self.assertEqual(receipt["VLLM_OMNI_910A_ATTN_CHUNK"], "128")
+        self.assertNotIn("UNRELATED", receipt)
+
+    def test_missing_disabled_and_experimental_text_modes_refuse_before_work(self):
+        for name, value in (("VLLM_OMNI_910A_TEXT_HF_MATH", "0"), ("VLLM_OMNI_910A_TE_DTYPE", "bf16"),
+                            ("VLLM_OMNI_910A_NO_FUSED_NORM", "0"), ("ASCEND_RT_VISIBLE_DEVICES", "1,0,2,3,4,5,6,7"),
+                            ("VLLM_OMNI_910A_TEXT_FP32_LINEAR", "1"), ("VLLM_OMNI_910A_TEXT_PAD_KV", "on")):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                probe.validate_text_environment({**probe.TEXT_LAUNCH_ENV, name: value})
+        missing = {k: v for k, v in probe.TEXT_LAUNCH_ENV.items() if k != "VLLM_OMNI_910A_TEXT_HF_MATH"}
+        with self.assertRaisesRegex(ValueError, "VLLM_OMNI_910A_TEXT_HF_MATH"):
+            probe.validate_text_environment(missing)
+
+    def test_main_reports_mode_mismatch_before_loading_private_sources(self):
+        env = {**probe.TEXT_LAUNCH_ENV, "VLLM_OMNI_910A_TEXT_HF_MATH": "0",
+               "WORLD_SIZE": "8", "LOCAL_WORLD_SIZE": "8", "RANK": "0", "LOCAL_RANK": "0"}
+        output = io.StringIO()
+        with (patch.dict(os.environ, env, clear=True), patch.object(probe.socket, "gethostname", return_value="owned-test-host"),
+              patch.object(probe, "verify_sources") as load, redirect_stdout(output)):
+            with self.assertRaisesRegex(ValueError, "VLLM_OMNI_910A_TEXT_HF_MATH=1"):
+                probe.main(["--execute-on-owned-lease", "--expected-host", "owned-test-host", "--runtime", "/runtime",
+                            "--checkpoint", "/checkpoint"])
+        load.assert_not_called()
+        report = json.loads(output.getvalue().split(" ", 1)[1])
+        self.assertFalse(report["completed"])
+        self.assertFalse(report["served_process_equivalence_verified"])
+        self.assertEqual(report["failure"]["type"], "ValueError")
+
+    def test_effective_binding_observation_refuses_stale_or_replaced_function(self):
+        def rope(): pass
+        def installed_causal(): pass
+        def alternate_causal(): pass
+        def effective_sdpa(): pass
+        def mode_enabled(): return os.environ.get("VLLM_OMNI_910A_TEXT_HF_MATH") == "1"
+        module = SimpleNamespace(_apply_rotary_pos_emb=rope, _scaled_dot_product_attention=installed_causal,
+                                 _text_hf_math_enabled=mode_enabled)
+        functional = SimpleNamespace(scaled_dot_product_attention=effective_sdpa)
+        torch = SimpleNamespace(nn=SimpleNamespace(functional=functional))
+        with patch.dict(os.environ, probe.TEXT_LAUNCH_ENV):
+            before = probe.effective_text_bindings(module, torch)
+            packet = probe.binding_fingerprints(before)
+            self.assertEqual(packet["torch.nn.functional.scaled_dot_product_attention"]["qualname"], effective_sdpa.__qualname__)
+            self.assertEqual(len(packet["_scaled_dot_product_attention"]["python_source_sha256_if_available"]), 64)
+            with probe.FunctionTrace(module, SimpleNamespace()):
+                with self.assertRaisesRegex(RuntimeError, "binding changed"):
+                    probe.verify_bindings_restored(before, probe.effective_text_bindings(module, torch))
+            probe.verify_bindings_restored(before, probe.effective_text_bindings(module, torch))
+            functional.scaled_dot_product_attention = alternate_causal
+            with self.assertRaisesRegex(RuntimeError, "binding changed"):
+                probe.verify_bindings_restored(before, probe.effective_text_bindings(module, torch))
+        with patch.dict(os.environ, {"VLLM_OMNI_910A_TEXT_HF_MATH": "0"}):
+            with self.assertRaisesRegex(RuntimeError, "does not observe"):
+                probe.effective_text_bindings(module, torch)
+
     def test_real_eight_rank_host_and_explicit_permission_guards(self):
         environment = {"WORLD_SIZE": "8", "LOCAL_WORLD_SIZE": "8", "RANK": "3", "LOCAL_RANK": "3"}
         probe.validate_args(args(), environment, "owned-test-host")
@@ -251,6 +323,12 @@ class GuardAndLoaderContracts(unittest.TestCase):
         method = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == "_encode")
         returns = [ast.unparse(node.value) for node in ast.walk(method) if isinstance(node, ast.Return)]
         self.assertEqual(returns, ["hidden.to(torch.bfloat16)"])
+        gate = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_text_hf_math_enabled")
+        scope = {}
+        exec(compile(ast.Module(body=[gate], type_ignores=[]), "<pinned encoder gate>", "exec"), scope)
+        for flag, expected in (("0", False), ("1", True)):
+            with self.subTest(flag=flag), patch.dict(os.environ, {"VLLM_OMNI_910A_TEXT_HF_MATH": flag}):
+                self.assertIs(scope["_text_hf_math_enabled"](), expected)
         prep = root / "artifacts/diagnostics/round124/NPU_preprocessing124.py"
         self.assertEqual(hashlib.sha256(prep.read_bytes()).hexdigest(), list(probe.SOURCE_PINS.values())[1])
 

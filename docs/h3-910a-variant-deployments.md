@@ -26,9 +26,9 @@
 ## 续跑顺序
 
 - **Larry [#28](https://github.com/lvyufeng/h3-910a/issues/28)**：先复验已在 CPU 复现并修复的 FP32 indexed write，再看八 rank 的真实六次前向与完整双 VAE；已失败的原请求不重投。
-- **Pika [#24](https://github.com/lvyufeng/h3-910a/issues/24)**：FL2VA 条件与独立 Ref2VA 分开验。Ref2VA 从 **单图**开始，核对独立 trunk、原版 `seed+7919` 的条件加噪、FP32 参考 latent 布局和六步中固定的 anchor；不复用 native 条件噪声或 Singularity 结果。
-- **LightX2V [#22](https://github.com/lvyufeng/h3-910a/issues/22)**：先使 v1.0 文本诊断与原试验的 `VLLM_OMNI_910A_TEXT_HF_MATH` 和实际函数绑定一致，再分开验证同条件的 DiT、VAE。v1.2 独立定位，不照搬 v1.0 的结论。
-- **HyperFlow [#23](https://github.com/lvyufeng/h3-910a/issues/23)**：把实际 packed 行序、目标/条件索引与**当前步**的 `(t,r)` 对接起来；[旧 `torch_batch`](../artifacts/deploy/variants/hyperflow/hyperflow_torch.py#L458-L494) 未按 `step` 组装成各模态的时间对，不能直接拿来跑整段请求。少卡和已有 TP 数值差另验。
+- **Pika [#24](https://github.com/lvyufeng/h3-910a/issues/24)**：FL2VA 条件与独立 Ref2VA 分开验。[单图 CPU 回归](../artifacts/deploy/variants/pika/pika_ref2va_cpu.py)已核对 `seed+7919`、FP32 packing、固定 anchor、6 次合成回调与 10 次目标加噪；下一步确认实际私有 Ref2VA 生产者及独立 trunk/adapter，再跑单图真机，不复用 native 条件噪声或 Singularity 结果。
+- **LightX2V [#22](https://github.com/lvyufeng/h3-910a/issues/22)**：v1.0 [文本探针](../artifacts/deploy/variants/lightx2v/runtime_overlay/text_repeat_probe.py#L194)已修正对 `VLLM_OMNI_910A_TEXT_HF_MATH` 的误拒绝。下次实测核对实际绑定、输入和 stream，再分开验证同条件的 DiT、VAE。v1.2 独立定位，不照搬 v1.0 结论。
+- **HyperFlow [#23](https://github.com/lvyufeng/h3-910a/issues/23)**：[`torch_batch`](../artifacts/deploy/variants/hyperflow/hyperflow_torch.py#L460-L579)已在 CPU 逐位核对有/无 keyframe 的 6 步 `(t,r)` 与 packed 行索引；不等于完整采样。仍须接实际 scheduler、设备端 padding、双 VAE，单独验证少卡与 TP 数值门。
 - **FastH3 V2 [#26](https://github.com/lvyufeng/h3-910a/issues/26)**：先把原生带 padding 的 attention metadata 与 V2 稀疏 provider 接通，限定 50 个带 gate 的主块，保留原本的 dense 文本 refiner。通过真实尺寸单块后，才核全模型八步；不以 dense 替代主块。
 
 试验入口：[Turbo 隔离启动](../runtime/serve_h3_variant.sh)、[Larry 隔离复验](../runtime/serve_larry_variant.sh)、[单次提交客户端](../runtime/smoke_h3_variant.py)、[Singularity 独立启动](../runtime/serve_singularity_variant.sh)与[Ref2VA 单图客户端](../runtime/smoke_singularity_variant.py)。证据见 [R324 及恢复回执](h3-910a-variant-r324.md)、[R323 现场回执](h3-910a-variant-r323.md) 和 [R322 实际音画/时延](h3-910a-variant-r322.md)。禁止在已有生产端口或共享现网代码上试。

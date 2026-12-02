@@ -90,8 +90,7 @@ def role_timesteps(video_sigma: float, audio_sigma: float) -> RoleTimesteps:
     t_audio = scheduler.timestep_from_sigma(audio_sigma)
     return RoleTimesteps(
         text=t_video,
-        # Note the asymmetry: anchors are pinned to at least 0.999, i.e. almost
-        # fully noised, regardless of how clean the target already is.
+        # At t=0.999 the anchor keeps 99.9% of the clean latent.
         condition_video=max(t_video, KEYFRAME_NOISE_AUG),
         # Audio references are clean, not noised.
         condition_audio=1.0,
@@ -184,8 +183,8 @@ def noise_condition_latents(
 ) -> Any:
     """Anchor augmentation: ``x = t*x0 + (1-t)*eps`` at ``t = 0.999``.
 
-    Note the weight order is the **clean-time** convention, opposite to
-    ``add_noise``: at ``t = 0.999`` the result is almost all noise.
+    Unlike target ``add_noise``, the caller passes **clean time** directly:
+    at ``t = 0.999`` this is 99.9% clean latent and 0.1% noise.
     """
     t = float(t)
     if not 0.0 <= t <= 1.0:

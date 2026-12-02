@@ -505,7 +505,7 @@ def deny_ref2va() -> None:
     raise PikaBindingError(
         "Ref2VA denied until reviewed: it uses a different artifact "
         f"(sha256 {REF2VA_ADAPTER_SHA256}) against the {REF2VA_TARGET_ATTR} trunk with "
-        "fp32_conditioning_v1, and its layout builder (build_ref2va_packed_sequence) is unported."
+        "fp32_conditioning_v1. The source-only single-image probe does not verify a private native layout or bind a model."
     )
 
 

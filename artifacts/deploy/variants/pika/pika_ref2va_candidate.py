@@ -8,14 +8,11 @@ claimed: which packed rows are reference (pinned) and which are target, in what
 order, which token ids/tags they carry, and what relative image/video/audio
 position they get.
 
-It deliberately does **not**:
-
-* import torch or numpy (the local host has neither; the arithmetic below is
-  float64 via Python floats, which are IEEE-754 binary64),
-* claim the native denoiser is Ref2VA-ready,
-* invent the producer of ``conditioning.ref_blocks``, which is not in the pinned
-  snapshot (named refusal, see :data:`OPEN_GATES`),
-* touch the FL2VA native module, the live runtime, or any production file.
+It deliberately does **not** import torch or NumPy, claim the native denoiser
+is Ref2VA-ready, or wire a request-reference producer. The historical native
+producer is visible in R76 but is not the pinned private runtime ABI, and its
+multimodal order cannot be substituted for Pika's normalized request order.
+The separate CPU single-image tensor seam consumes an already-encoded latent.
 
 Pinned sources
 --------------
@@ -32,9 +29,11 @@ Pinned sources
 
 Two distinctions this module exists to keep
 -------------------------------------------
-1. **``transformers_ref`` is a separate trunk instance with its own weights
-   prefix, not an alias of ``transformer``.** The native router picks it by task
-   name; a Ref2VA attempt that reuses FL2VA weights is a different model.
+1. **The released Ref2VA trunk is a different set of weights from FL2VA.**
+   In the historical combined native loader those weights are in
+   ``transformers_ref``, not aliased to ``transformer``. A dedicated native
+   Ref2VA load can name its sole module ``transformer``; asset identity, not
+   the spelling of that slot, is the deployment gate.
 2. **Released Ref2VA conditions are FP32** (``fp32_conditioning_v1``), unlike
    FL2VA's ``bf16_conditioning_v1``. The candidate records the required
    condition dtype and refuses to describe a plan as exact if the producer's
@@ -43,8 +42,10 @@ Two distinctions this module exists to keep
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
+
+import pika_packing as packing
 
 # ---------------------------------------------------------------- native pins
 PATCH_H = 2
@@ -92,18 +93,16 @@ MIN_VIDEO_REF_FRAMES = 22
 #: Things this candidate does **not** pin. Each is a named refusal, not a guess.
 OPEN_GATES: dict[str, str] = {
     "ref_blocks_producer": (
-        "conditioning.ref_blocks (the ordered list this native builder consumes) is not in the pinned "
-        "snapshot; this module only accepts already-ordered blocks and refuses to invent the mapping "
-        "from request references to block kinds"
+        "the exact private conditioning.ref_blocks producer has not been source-pinned for this lane; "
+        "the historical R76 producer is reference material only, not a verified mapping for Pika"
     ),
     "numpy_bit_exactness": (
-        "position helpers reimplement numpy's linspace(endpoint=False) arithmetic in pure Python; "
-        "bit-exact equality with the numpy/torch implementation must be re-checked on a host that has "
-        "numpy before any exactness claim"
+        "the CPU tensor seam compares representative single-image layouts against the published "
+        "NumPy/Torch formulas; other reference layouts and private native runtime equality remain unverified"
     ),
     "condition_dtype_enforcement": (
-        "the FP32 Ref2VA condition dtype is a producer obligation; this module records what is required "
-        "and cannot verify the tensors"
+        "the metadata oracle cannot verify media tensors; the CPU seam requires a pre-encoded FP32 "
+        "single-image latent, not proof that a native producer emits it"
     ),
     "native_ref2va_ready": (
         "the Pika native denoiser implements FL2VA only; nothing here makes it Ref2VA-ready"
@@ -121,28 +120,17 @@ class Ref2VANotPinned(NotImplementedError):
 
 # ------------------------------------------------------------------ positions
 def axis_from_sqrt_area(dim: int, patch: int, sqrt_area: float) -> list[float]:
-    """Native ``_axis_from_sqrt_area``: ``np.linspace(left, right, dim//patch, endpoint=False) * 32``."""
-    count = int(dim) // int(patch)
-    if count <= 0:
+    """The Ref2VA spatial axis uses the same float64 grid as the FL2VA port."""
+    if int(dim) // int(patch) <= 0:
         raise Ref2VAError(f"axis needs at least one cell, got dim={dim} patch={patch}")
-    ratio = float(dim) / float(sqrt_area)
-    left = (1.0 - ratio) * 1.0 / 2.0
-    right = left + ratio * 1.0
-    step = (right - left) / count  # numpy: (stop - start) / num for endpoint=False
-    return [(left + index * step) * INTERP for index in range(count)]
+    return packing.spatial_position_grid(dim, patch, sqrt_area)
 
 
 def video_t_grid(n: int, origin: float) -> list[float]:
-    """Native ``_video_t_grid``: ``origin + [0, cumsum(spans[:-1])]``."""
+    """Published/native grid: accumulate AV frame spans *before* adding the origin."""
     if n <= 0:
         raise Ref2VAError(f"video_t_grid needs n >= 1, got {n}")
-    spans = [FRAME_RESCALE * FRAME_PER_TOKEN[index % T_GROUP] for index in range(n)]
-    grid = [float(origin)]
-    running = float(origin)
-    for span in spans[:-1]:
-        running += span
-        grid.append(running)
-    return grid
+    return packing.temporal_position_grid(n, origin)
 
 
 def video_t_span(n: int) -> float:
@@ -444,14 +432,18 @@ def build_ref2va_plan(
     seq_len: int | None = None,
     temporal_offset: float = 0.0,
     media_time_origin: int | None = None,
+    text_token_tags: Sequence[int] | None = None,
 ) -> Ref2VAPlan:
     """Replicate ``minimax_h3_packed_sequence_ref2va_blocks`` for one request.
 
     ``references`` must already be in **request order**: this function does not
-    reorder them, and the pinned producer that decides that order is a named
-    open gate.
+    reorder them. If supplied, ``text_token_tags`` preserves the presentation's
+    video-tagged vision rows without moving them out of the text prefix.
     """
     text_len = _positive(text_len, "text_len", allow_zero=True)
+    tags = [TAG_TEXT] * text_len if text_token_tags is None else list(text_token_tags)
+    if len(tags) != text_len or any(type(tag) is not int or tag not in (TAG_VIDEO, TAG_TEXT) for tag in tags):
+        raise Ref2VAError("presentation tags must contain one integer VIDEO/TEXT tag per text row")
     latent_t = _positive(latent_t, "latent_t")
     latent_h = _positive(latent_h, "latent_h")
     latent_w = _positive(latent_w, "latent_w")
@@ -564,9 +556,9 @@ def build_ref2va_plan(
     token_tags = [TAG_PADDING] * resolved_seq_len
 
     text_rows = list(range(text_len))
-    for row in text_rows:
+    for row, tag in enumerate(tags):
         input_ids[row] = TEXT_ID
-        token_tags[row] = TAG_TEXT
+        token_tags[row] = tag
         position[row][0] = float(row)
 
     video_spans: list[dict[str, Any]] = []
@@ -759,12 +751,13 @@ class TrunkBinding:
 
 
 def resolve_trunk_binding(task: str) -> TrunkBinding:
-    """Native ``_transformer_for_task`` routing, stated as data.
+    """Historical **combined** native loader's task routing, not a live pin.
 
-    ``transformers_ref`` is a **separate module instance** loaded from the
-    ``transformers_ref.`` weight prefix. It is not a view, alias, or re-use of
-    the FL2VA ``transformer``; a plan that binds FL2VA weights is a different
-    model and must not be reported as Ref2VA.
+    Its ``transformers_ref`` is a separate module instance with its own weight
+    prefix, never a view of FL2VA. The dedicated historical Ref2VA loader
+    instead used ``transformer`` for the sole Ref2VA module. A live integration
+    must verify the private source and Ref2VA asset, not infer either from a
+    Python attribute name.
     """
     if task == "ref2va":
         return TrunkBinding(

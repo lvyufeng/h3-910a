@@ -408,16 +408,16 @@ def audio_external_to_storage(latents: Any) -> Any:
     return _permute(latents.reshape(t, G.AUDIO_CHANNELS, G.AUDIO_LATENT_CHANNELS), (1, 2, 0))
 
 
-def to_torch(layout: PackedLayout, torch_module: Any = None) -> dict[str, Any]:
+def to_torch(layout: PackedLayout, torch_module: Any = None, *, device: Any = None) -> dict[str, Any]:
     """Materialise the layout as the tensors the transformer consumes."""
     if torch_module is None:
         import torch as torch_module  # noqa: PLC0415
     return {
-        "position_ids": torch_module.tensor(layout.position_ids, dtype=torch_module.float64),
-        "token_tags": torch_module.tensor(layout.token_tags, dtype=torch_module.long),
-        "video_indices": torch_module.tensor(layout.video_indices, dtype=torch_module.long),
-        "audio_indices": torch_module.tensor(layout.audio_indices, dtype=torch_module.long),
-        "text_indices": torch_module.tensor(layout.text_indices, dtype=torch_module.long),
+        "position_ids": torch_module.tensor(layout.position_ids, dtype=torch_module.float64, device=device),
+        "token_tags": torch_module.tensor(layout.token_tags, dtype=torch_module.long, device=device),
+        "video_indices": torch_module.tensor(layout.video_indices, dtype=torch_module.long, device=device),
+        "audio_indices": torch_module.tensor(layout.audio_indices, dtype=torch_module.long, device=device),
+        "text_indices": torch_module.tensor(layout.text_indices, dtype=torch_module.long, device=device),
         "num_condition_video_rows": layout.num_condition_video_rows,
         "num_condition_audio_rows": layout.num_condition_audio_rows,
         "num_text_tokens": layout.num_text_tokens,

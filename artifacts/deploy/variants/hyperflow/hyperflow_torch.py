@@ -42,7 +42,9 @@ from hyperflow_fl2va_contract import (
     SUPPORTED_EVALUATIONS,
     UPSTREAM_REPO,
     UPSTREAM_REVISION,
+    build_row_time_pairs,
     dual_time_schedule,
+    f32,
     plan_steps,
 )
 
@@ -461,31 +463,115 @@ def torch_batch(
     video_latents,
     audio_latents,
     encoder_hidden_states,
-    timestep_indices,
     token_tags,
     position_ids,
     video_indices,
     audio_indices,
     text_indices,
     step: int = 0,
+    num_condition_video_rows: int = 0,
+    keyframe_noise_aug: float | None = None,
+    spec=PINNED_ARCH,
 ) -> dict[str, Any]:
-    """Assemble the tensors one forward takes for ``clock``'s ``step``.
+    """Marshal one pinned forward for an unpadded CPU T2VA/FL2VA document.
 
-    This is the bridge between the tested contract (schedule/row plan) and the Torch model's
-    exact call structure: it produces ``timestep``/``endpoint_timestep`` pairs from the pinned
-    grid, never a re-derived or uniform ladder.
+    Consume the caller's native layout and already-packed media, not arbitrary
+    pair indices. MiniMax-H3's layout is [text, keyframe, target audio, target
+    video], with the condition rows first in ``video_latents``. The caller owns
+    RoPE geometry, conditioning noise, and updating only the target rows; this
+    bridge neither changes the inputs nor implements a padded attention backend.
+    CPU-only until target-side layout validation and FP64 positions are proven
+    without per-step readbacks. ``spec`` defaults to the released architecture;
+    small CPU fixtures may supply their own widths.
     """
     torch = require_torch()
-    if not 0 <= step < clock.evaluations:
-        raise ValueError(f"step {step} outside 0..{clock.evaluations - 1}")
-    pairs = torch.tensor(clock.pairs, dtype=torch.float32)
+    if (not isinstance(clock, SplitClock) or type(clock.evaluations) is not int
+            or clock.evaluations not in SUPPORTED_EVALUATIONS
+            or clock != SplitClock.pinned(clock.evaluations)):
+        raise ValueError("clock must match the pinned HyperFlow 4/6/8-step schedule")
+    if type(step) is not int or not 0 <= step < clock.evaluations:
+        raise ValueError(f"step must be an integer in 0..{clock.evaluations - 1}, got {step!r}")
+
+    inputs = {
+        "video_latents": video_latents, "audio_latents": audio_latents,
+        "encoder_hidden_states": encoder_hidden_states, "position_ids": position_ids,
+        "token_tags": token_tags, "video_indices": video_indices,
+        "audio_indices": audio_indices, "text_indices": text_indices,
+    }
+    for name, tensor in inputs.items():
+        if not torch.is_tensor(tensor) or tensor.layout != torch.strided:
+            raise ValueError(f"{name} must be a strided Torch tensor")
+    device = video_latents.device
+    for name, tensor in inputs.items():
+        if tensor.device.type != "cpu" or tensor.device != device:
+            raise ValueError(f"{name} must share the CPU device; the packed-row bridge is CPU-only")
+
+    def row_count(name, width, dtypes):
+        tensor = inputs[name]
+        if (tensor.ndim not in (2, 3) or (tensor.ndim == 3 and tensor.shape[0] != 1)
+                or tensor.shape[-2] < 1 or tensor.shape[-1] != width):
+            raise ValueError(f"{name} must have shape [rows, {width}] or [1, rows, {width}] with nonempty rows")
+        if tensor.dtype not in dtypes:
+            raise ValueError(f"{name} must keep its input dtype in {dtypes}, got {tensor.dtype}")
+        return tensor.shape[-2]
+
+    video_rows = row_count("video_latents", spec.in_channels * math.prod(spec.patch_size), (torch.float32,))
+    audio_rows = row_count("audio_latents", spec.audio_in_channels, (torch.float32,))
+    # The published text encoder supplies its own conditioning dtype. Do not
+    # cast it here or conflate the source's BF16 lane with 910A acceptance.
+    text_rows = row_count("encoder_hidden_states", spec.text_dim, (torch.float16, torch.bfloat16, torch.float32))
+    condition_rows = num_condition_video_rows
+    if type(condition_rows) is not int or not 0 <= condition_rows < video_rows:
+        raise ValueError("num_condition_video_rows must leave at least one target video row")
+    if (condition_rows and keyframe_noise_aug is None) or (
+            keyframe_noise_aug is not None and (
+                type(keyframe_noise_aug) not in (int, float) or not 0 <= keyframe_noise_aug <= 1)):
+        raise ValueError("keyframe_noise_aug must be explicit for anchors and in [0, 1]")
+
+    seq_len = text_rows + video_rows + audio_rows
+    if position_ids.shape != (seq_len, 3) or position_ids.dtype != torch.float64:
+        raise ValueError("position_ids must be the unpadded FP64 [sequence_length, 3] rotary grid")
+    if token_tags.shape != (seq_len,) or token_tags.dtype != torch.int64:
+        raise ValueError("token_tags must be an unpadded int64 row vector")
+
+    audio_start = text_rows + condition_rows
+    video_start = audio_start + audio_rows
+    expected_rows = {
+        "text_indices": list(range(text_rows)),
+        "audio_indices": list(range(audio_start, video_start)),
+        "video_indices": list(range(text_rows, audio_start)) + list(range(video_start, seq_len)),
+    }
+    for name, expected in expected_rows.items():
+        tensor = inputs[name]
+        if tensor.dtype != torch.int64 or tensor.shape != (len(expected),) or tensor.tolist() != expected:
+            raise ValueError(f"{name} must be the int64 positions in [text, keyframe, audio, video] order")
+
+    # Source: MiniMaxH3PrepareLayoutStep and MiniMaxH3FL2VATextEncoderStep
+    # (Diffusers v0.40.0). A vision token in the text prefix keeps its VIDEO
+    # AdaLN tag (0) but still follows the video *target* clock as a text row.
+    tags = token_tags.tolist()
+    allowed_text_tags = (0, 1) if condition_rows else (1,)
+    if (any(tag not in allowed_text_tags for tag in tags[:text_rows])
+            or any(tag != 0 for tag in tags[text_rows:audio_start] + tags[video_start:])
+            or any(tag != 2 for tag in tags[audio_start:video_start])):
+        raise ValueError("token_tags differ from H3 modality tags (VIDEO=0, TEXT=1, AUDIO=2)")
+
+    video_t, video_r, audio_t, audio_r = clock.pairs[step]
+    unique_t, unique_r, row_indices = build_row_time_pairs(
+        video_indices=expected_rows["video_indices"], audio_indices=expected_rows["audio_indices"],
+        num_condition_video_rows=condition_rows, num_condition_audio_rows=0, num_text_tokens=text_rows,
+        video_time=(video_t, video_r), audio_time=(audio_t, audio_r),
+        # The publisher writes FP32 rows before unique(..., dim=0); round the
+        # condition time before pair deduplication as well as at materialization.
+        condition_video_timestep=f32(max(video_t, keyframe_noise_aug or 0.0)),
+    )
     return {
         "hidden_states": video_latents,
         "audio_hidden_states": audio_latents,
         "encoder_hidden_states": encoder_hidden_states,
-        "timestep": pairs[:, 0],
-        "endpoint_timestep": pairs[:, 1],
-        "timestep_indices": timestep_indices,
+        "timestep": torch.tensor(unique_t, dtype=torch.float32, device=device),
+        "endpoint_timestep": torch.tensor(unique_r, dtype=torch.float32, device=device),
+        "timestep_indices": torch.tensor(row_indices, dtype=torch.int64, device=device),
         "token_tags": token_tags,
         "position_ids": position_ids,
         "video_indices": video_indices,
