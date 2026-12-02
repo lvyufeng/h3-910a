@@ -15,7 +15,7 @@
 | `minimax-h3-singularity-v2-ref2va` [#27](https://github.com/lvyufeng/h3-910a/issues/27) | **单图 Ref2VA 首条有声**：13 转换分片，真 910A TP8/USP1、encoder TP8、video VAE patch8，首形状 3,672.556 s；不复用参考条件的同实例热态 668.621 s。两次均有实际 50×8 同步记录，解码像素/PCM 不逐字相同。[客户端 CPU 回归](h3-910a-tp2-ref2va-preflight.md#singularity-27只对照同图与原-job)核对单图请求体与原 job，不改历史结论。 | 先确认端上收到相同表单／参考图、未命中缓存，再定位分歧并盲评参考一致性、声音和语义。保留有界预算；50 次是本次 native 配方，不是作者要求。 |
 | `minimax-h3-larry-v4-600-ema-fl2va` [#28](https://github.com/lvyufeng/h3-910a/issues/28) | 真 910A 小形状已验单 QKV bypass、双 seed RNG；R324 真 TP8 的 8 rank 各绑定 259 个投影与 52 个 AdaLN cache scopes，但首次 T2VA 在 FP32 目标／Half 源行写入处失败（159.334 s），**0 次成功 NFE 回执、无样片**。[四格 CPU 回归](h3-910a-mux-vsa-larry-preflight.md)逐字核对标准尺寸的六步合成轨迹，现有客户端和私有表单仍只允许 864×480／124 帧。 | 先核最终私有双 VAE 的实际输入与参数 dtype，再按旧规格用同制品、独立新实例验证八 rank 六次前向及有声片；标准尺寸另做准入和真机验证。 |
 
-截至 [R324（含历史终态补录）](h3-910a-variant-r324.md)，**4/8 首条 480p 有声结构冒烟；0/8 完整生产资格**。四条是 Turbo v1.0、Turbo v1.2、Pika FL2VA 基座 T2VA 和 Singularity 单图 Ref2VA，均为 864×480／124 帧；已观测到同 seed 的解码差异，不是精度、质量或稳定服务门通过。
+截至 [R324（含历史终态补录）](h3-910a-variant-r324.md)，**4/8 首条 480p 有声结构冒烟；0/8 完整生产资格**。四条是 Turbo v1.0、Turbo v1.2、Pika FL2VA 基座 T2VA 和 Singularity 单图 Ref2VA，均为 864×480／124 帧；已观测到同 seed 的解码差异，不是精度、质量或稳定服务门通过。[R8 私有冒烟与上机交接](h3-910a-smoke-continuation-handoff.md)补上原作业绑定和实际解码音轨长度检查，未新增样片、放开形状或注册任何版本。
 
 ## 什么算达到“可部署”
 

@@ -26,6 +26,13 @@ import time
 from typing import NamedTuple
 from urllib import parse, request
 
+# Also support the source-file import used by the offline Community checks.
+if __package__:
+    from .smoke_audio_extent import audio_extent
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from smoke_audio_extent import audio_extent
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from video_job import JobError, NoRedirect, TERMINAL, fetch_video, json_request, multipart, wait_for_job
 
@@ -278,8 +285,10 @@ def media_census(path, size, seconds):
                   "video_codec": v.codec_context.name, "audio_codec": a.codec_context.name}
     with av.open(str(path)) as c:
         result["audio_samples_per_channel"] = sum(x.samples for x in c.decode(audio=0))
-    if result["audio_samples_per_channel"] <= 0 or abs(result["audio_duration_s"] - FRAMES[seconds] / 24) > .25:
-        raise ValueError("Missing/truncated stereo audio")
+    result["decoded_audio_duration_s"] = audio_extent(
+        frames=n, fps=result["fps"], sample_rate=result["audio_rate"],
+        metadata_seconds=result["audio_duration_s"], decoded_samples=result["audio_samples_per_channel"],
+    )
     with Path(path).open("rb") as handle: result["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
     result["bytes"] = Path(path).stat().st_size
     return result
