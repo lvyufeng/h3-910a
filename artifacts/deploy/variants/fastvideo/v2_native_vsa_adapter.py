@@ -1064,14 +1064,15 @@ def stage_npu_provider(upstream_cls: type) -> type:
 
     The returned subclass carries an **explicit** ``forward_npu`` alias in its own
     class dict, so the base MRO cannot resolve the upstream dense
-    ``FastVideoVSAImpl.forward_npu`` first.  This is the documented production
-    binding::
+    ``FastVideoVSAImpl.forward_npu`` first. This is an impl-only binding::
 
         MiniMaxH3VSAImplNpu = stage_npu_provider(MiniMaxH3VSAImpl)
         # impl_overrides={"FASTVIDEO_VSA": MiniMaxH3VSAImplNpu}
 
     ``forward_cuda``/``forward_xpu``/``forward_musa`` and every other upstream
-    method stay exactly as the pinned release defines them.
+    method stay exactly as the pinned release defines them. The override does
+    not change the effective backend's padding capability or the upstream
+    startup checks. It is not a complete runtime/serving integration.
     """
     if not isinstance(upstream_cls, type):
         raise NpuVsaError(
@@ -1185,8 +1186,8 @@ class MiniMaxH3NpuVSAImpl(NpuVsaProviderMixin):
 def installation_plan() -> dict[str, object]:
     """One-attention provider installation plan with exact anchors and gates."""
     return {
-        "scope": "one attention call only: patch the NPU entry point of "
-                 "MiniMaxH3VSAImpl so FASTVIDEO_VSA stops running dense SDPA",
+        "scope": "one attention call only: replace the NPU entry point of "
+                 "MiniMaxH3VSAImpl, not a complete runtime backend or serving patch",
         "release": {
             "model_id": PINNED_V2_MODEL_ID,
             "revision": PINNED_V2_REVISION,
@@ -1238,12 +1239,18 @@ def installation_plan() -> dict[str, object]:
                 "line": ANCHOR_H3_PREFIX_METADATA,
                 "current": 'extra["vsa_h3_prefix_segments"] = vsa_prefix_segments',
             },
+            "backend_capability_gap": (
+                "impl_overrides changes only the implementation; the effective "
+                "FastVideoVSABackend remains CUDA-only for mask-free packed padding. "
+                "v2_native_backend_proof.py exercises a paired class/impl on CPU "
+                "only. It neither registers a live backend nor clears startup."),
             "recommended_shim": (
+                "# One-attention CPU/diagnostic impl override, not a pipeline patch.\n"
                 "from vllm_omni.diffusion.models.minimax_h3.attention."
                 "fastvideo_h3 import MiniMaxH3VSAImpl\n"
-                "from <staged>/v2_native_vsa_adapter import stage_npu_provider\n\n"
+                "from v2_native_vsa_adapter import stage_npu_provider\n\n"
                 "MiniMaxH3VSAImplNpu = stage_npu_provider(MiniMaxH3VSAImpl)\n\n"
-                "# then pass impl_overrides={'FASTVIDEO_VSA': MiniMaxH3VSAImplNpu}"),
+                "# impl_overrides={'FASTVIDEO_VSA': MiniMaxH3VSAImplNpu}"),
             "explicit_alias_form": (
                 "class MiniMaxH3VSAImplNpu(MiniMaxH3VSAImpl):\n"
                 "    forward_npu = NpuVsaProviderMixin.forward_npu\n"
@@ -1299,15 +1306,14 @@ def installation_plan() -> dict[str, object]:
             "admission, metadata extraction, refusals, ABI parity, MRO safety",
             "2. (lead, CPU Torch) run the adapter torch tests and the existing D128 "
             "parity suite; confirm no dense symbol is imported",
-            "3. (lead, device) copy the lane adapter + engine beside the pinned "
-            "vllm_omni tree and add the shim above; keep the production tree change "
-            "minimal (one shim module + one impl_overrides value)",
-            "4. (lead, device) one-attention smoke: one FASTVIDEO_VSA layer, D128, "
-            "fp16, learned gate present; assert output finite and the receipt's "
-            "strategy/cells; compare against the CPU float64 oracle on the same "
-            "inputs",
-            "5. (lead, device) only then a single-request staged run; record the "
-            "receipt (geometry, budget, cells) with the timing scope stated",
+            "3. (offline) verify the native padding producer and paired backend "
+            "capability/impl against v2_native_backend_proof.py; the impl-only "
+            "shim above is insufficient and cannot clear the CUDA startup gate",
+            "4. (after authorization) verify the private V2 initializer, real "
+            "FP16 single-block padded geometry and learned gate, and compare "
+            "the NPU sparse result/strategy against the fixed precision oracle",
+            "5. (after those gates) verify loaded bindings and TP on all ranks "
+            "before any isolated full eight-evaluation request",
         ],
         "verification_gates": [
             "adapter refuses every row of UNSUPPORTED with a code (CPU tests)",

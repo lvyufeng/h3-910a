@@ -100,7 +100,13 @@ class PinnedEvidenceTests(unittest.TestCase):
                                          "upstream_fastvideo_kernel"})
         vllm = verified["upstream_vllm_omni"]
         self.assertEqual(vllm["commit"], upstream.VLLM_OMNI_COMMIT)
-        self.assertEqual(len(vllm["files"]), 8)
+        paths = {record["path"] for record in vllm["files"]}
+        self.assertEqual(len(paths), 12)
+        for name in (
+            "attention/backends/abstract.py", "attention/layer.py",
+            "models/minimax_h3/packed_sequence.py", "models/minimax_h3/denoise_loop.py",
+        ):
+            self.assertIn(f"vllm_omni/diffusion/{name}", paths)
         kernel = verified["upstream_fastvideo_kernel"]
         self.assertEqual(kernel["version"], upstream.FASTVIDEO_KERNEL_VERSION)
         self.assertEqual(kernel["sdist_sha256"],

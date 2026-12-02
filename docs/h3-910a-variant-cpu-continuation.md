@@ -30,4 +30,4 @@
 | 通用媒体/部署回执 | 179 | 0 | 0 |
 | Turbo 原有全部测试，单列基线问题 | 116 | 3 | 1（原 CPU 合并 exact 断言，见上） |
 
-本轮无 cold/warm/rank-max、HBM、kernel 或 collective 新数据，不替换历史值。GitHub Issues 可追踪，Project #10 活字段仍因凭证缺 `read:project` 未读未写；硬件启动须恢复 Project 读写并取得已获准真 910A live claim。下一条仍可做的离线开发：FastH3 V2 把 gated 主块的 backend 能力与 native packed suffix padding 一起验证，文本 refiner 原路径不动；不能只改 `forward_npu` 类、不传 padding，或放开 dense fallback。Larry 实机复验仍按 [R324 恢复入口](h3-910a-variant-r324.md#2026-12-02-恢复larry-packed-写入修复只做本地验证)。
+本轮无 cold/warm/rank-max、HBM、kernel 或 collective 新数据，不替换历史值。GitHub Issues 可追踪，Project #10 活字段仍因凭证缺 `read:project` 未读未写；硬件启动须恢复 Project 读写并取得已获准真 910A live claim。续跑的 [FastH3 V2 CPU padding/VAE 记录](h3-910a-fasth3-v2-cpu-dispatch.md)验证了 gated 主块的配对 backend/impl，不改变 live 启动门。Larry 实机复验仍按 [R324 恢复入口](h3-910a-variant-r324.md#2026-12-02-恢复larry-packed-写入修复只做本地验证)。

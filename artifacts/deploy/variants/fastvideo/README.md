@@ -19,7 +19,7 @@ pdd_steps 32 / shifts 12-3 / tile 128）。
 
 | 源 | 位置 | 完整性 |
 | --- | --- | --- |
-| vLLM-Omni | `vllm-project/vllm-omni` @ **`8656334235dcd1c034dc61443fbcf6e3c4550ce3`**（路线图 pin 的公开 revision） | 8 个文件逐字节落盘，**重算 git blob SHA-1 与 GitHub contents API 一致**，SHA-256 记录在 [PROVENANCE.json](upstream_vllm_omni/PROVENANCE.json) |
+| vLLM-Omni | `vllm-project/vllm-omni` @ **`8656334235dcd1c034dc61443fbcf6e3c4550ce3`**（路线图 pin 的公开 revision） | 12 个文件逐字节落盘，**重算 git blob SHA-1 与 GitHub contents API 一致**，SHA-256 记录在 [PROVENANCE.json](upstream_vllm_omni/PROVENANCE.json) |
 | VSA 算子 | `.../models/minimax_h3/attention/fastvideo_h3.py`（blob `1c1af46a829f`，15220 B） | 同上，vendored 于 [upstream_vllm_omni/](upstream_vllm_omni/) |
 | 调度实现 | `.../sched/sigma_schedule.py`（blob `7eb3ed38c7ab`）+ `.../models/minimax_h3/time_request.py`（blob `cf7f1ad40d6a`） | 同上 |
 | V2 契约 | `.../models/minimax_h3/fasth3_checkpoint.py`（blob `920297333580`，15222 B） | 同上 |
@@ -138,6 +138,7 @@ shifted_sigmas = [ s*u / (1 + (s-1)*u) for u in base_schedule ]
   `validate_available` 要求 Linux/CUDA 预编译 wheel。
 - pinned 算子的 **`forward_npu` 就是普通稠密 SDPA**，且不会执行 H3 的 gate 残差，因此即使
   绕过启动检查，NPU 上跑出来的也不是 V2 算子。
+- [`v2_native_backend_proof.py`](v2_native_backend_proof.py) 在公开 pin 的实际 packer、branch 和注意力方法上复现 impl-only 仍生成 padding mask；CPU fixture 配对 backend 和 impl 后，实际调用有预算 VSA+gate，切除 Q/K/V/gate 尾部并恢复零行。仅检查 50 个合成 gated 主块的绑定、不改文本 refiner；不是 50 层 forward、真实 TP 或已注册后端。 [本地 VAE resolver](v2_local_vae_handoff.py) 只渲染最小源码 overlay；已用合成资产验证 18+13 路径、摘要和失败不转下载，未安装到真实 worker。
 - 本目录的 `plan_v2_launch(contract, VSA_ON_910A)` 仍抛 `SparseBackendUnavailable`，
   不可被配置升级；`DenseSubstitutionForbidden` 拒绝稠密 backend；`refuse_dense_label()`
   拒绝把 dense 标成 V2。路线图允许的替代是**另立 ID 的 FastH3 V1 Dense 4 步对照**，
@@ -156,7 +157,7 @@ shifted_sigmas = [ s*u / (1 + (s-1)*u) for u in base_schedule ]
 | [upstream_vllm_omni/](upstream_vllm_omni/) [upstream_fastvideo_kernel/](upstream_fastvideo_kernel/) | vendored 精确源 + PROVENANCE |
 | [make_manifest.py](make_manifest.py) → [manifest.json](manifest.json) | 文件 SHA/字节、pin、未验证项、非声明 |
 | [vsa_910a_torch_candidate.py](vsa_910a_torch_candidate.py) | 小形状诊断算子：每 head 独立稀疏 K/V、prefix/video 单独执行、全块 gate 压缩项；语义 pair 与实算 padded cells 分开 |
-| [tests/](tests/) | 180 例，包括 CPU Torch 实际执行和分头回归 |
+| [tests/](tests/) | 公开源绑定、本地 VAE、CPU 算子和逐 head 回归；本轮结果见 [CPU 回执](../../../../docs/h3-910a-fasth3-v2-cpu-dispatch.md) |
 
 ```bash
 python3 -B -m unittest discover -s artifacts/deploy/variants/fastvideo/tests
