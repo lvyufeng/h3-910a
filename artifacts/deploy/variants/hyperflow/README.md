@@ -376,6 +376,48 @@ nothing about longer sequences, TP or the pipeline.
 The [R321 receipt](../../../../docs/h3-910a-variant-r321.md) reports the all-47-block
 one-card forward on 128 synthetic rows, with repeat differences. This is not a full request.
 
+## TP2 three-projection diagnostic: strict receipt, not a deployment gate
+
+[#23 R6 registration](https://github.com/lvyufeng/h3-910a/issues/23#issuecomment-7346678101) ·
+[canary](hyperflow_tp_npu_canary.py) · [CPU regressions](test_hyperflow_tp_npu_canary.py).
+On baseline `6c3987f`, a synthetic split output differed and had no reduce receipt, while a
+low-rank output included NaN and its dense-padding and sharded controls differed. With clean
+replica and reconstruction flags, the verdict was nevertheless `passed=true`. An empty path
+and reconstruction census could also pass; an extra broadcast was ignored. FP16 `+0`/`-0`
+(words `0x0000`/`0x8000`) compared equal, and a false self-check report still exited 0.
+
+- **Keep the receipt fix only.** The device gate checks finite original-dtype words, including
+  signed zero, on each local dense TP1 repeat and the cross-rank replica pair. AdaLN split is
+  compared with its own TP1 output; Q checks unpadded TP1 → dense padded and dense padded → TP2
+  separately. Q shard reconstruction, the preserved original prefixes and positive-zero tails
+  are word checks. Each path requires its expected shape/dtype and collective counts/payloads;
+  operand broadcasts and reconstruction gathers have separate accounting. Stored-value FP64
+  output is informational, not a rounded-weight oracle or a tolerance. There is no change to
+  the projection arithmetic, checkpoint selection, service or dtype policy.
+- **A local gate is not the launcher verdict.** After completed diagnostics, a separate live
+  INT32 status gather (one 4-byte contribution per rank) shares gate codes; either red gate
+  returns 9 on both ranks when the census succeeds. A failed census retains local path evidence
+  with a nonzero process code and no peer verdict. The 600-second process-group timeout is
+  explicit; the INT32 transport/timeout behavior has not been exercised on 910A. Use a **fresh
+  output basename**: the canary never reads another rank's file, and `rank1_participated` reports
+  the live census, not whether the peer wrote JSON or completed teardown. Read both rank files
+  and the actual launcher exit. Timings are per-rank diagnostic wall time with dense controls
+  and TP1 repeats; host audits, reconstruction and the exit census are outside that timer. Do
+  not substitute them for historical R323 timings, cold/warm inference or rank-max data.
+- **CPU evidence only.** `--self-check` uses synthetic FP64 tensors of the real projection
+  shapes; changed summation order may produce different words under split or padding. It tests
+  wiring, not exact sharded FP64 arithmetic or HCCL. Strict negative tests use tiny same-dtype
+  fixtures and cover a signed-zero mismatch, one-ULP changes, non-finite equal words, padding
+  drift, missing/extra or short-payload collective evidence, and restoration of a clean synthetic
+  verdict; the rank census tests use CPU mocks. Full HyperFlow suite: **277 passed, 1 existing
+  skip** (baseline 259/1), including **52/52** in the canary file, with single-thread NumPy 2.3.5
+  and CPU Torch 2.10.0. No hardware, actual weights, HBM, kernel/collective timing, or media was
+  measured in R6. The historical [R323 device receipt](../../../../docs/h3-910a-variant-r323.md#其他路线的真卡证据与边界)
+  remains red: split 110,237/774,144, sharded Q 32,438/57,344 and replica 2/43,008 differing
+  values. R323 used separate `mm` and bias-add; do not conflate it with R321's single-device
+  text linear/fused-bias repeat. Rechecking physical 910A ownership/topology, on-host pins and
+  full TP remains separate from this offline diagnostic.
+
 ## Staging gate usage
 
 Dump `{name: {"shape": [...], "dtype": "..."}}` from the staged shard **headers** and run

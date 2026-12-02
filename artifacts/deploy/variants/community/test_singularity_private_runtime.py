@@ -101,8 +101,9 @@ class WireAndShellTests(unittest.TestCase):
     def test_multipart_reference_list_and_native50_dual_shifts(self):
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp).resolve() / "reference.png"
-            image.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic image")
-            with patch.object(smoke, "reference_file", return_value={"path": str(image), "wire_field": "input_references"}):
+            data = b"\x89PNG\r\n\x1a\nsynthetic image"
+            image.write_bytes(data)
+            with patch.object(smoke, "DATA_ROOT", image.parent):
                 fields, body, kind, ref = smoke.submission("A subject with natural sound.", image)
             self.assertEqual(fields["model"], runtime.ALIAS)
             self.assertEqual(fields["num_inference_steps"], 50)
@@ -111,7 +112,9 @@ class WireAndShellTests(unittest.TestCase):
             self.assertNotIn(b'name="input_reference";', body)
             self.assertNotIn(b"https://", body)
             self.assertTrue(kind.startswith("multipart/form-data; boundary="))
-            self.assertIn(image.read_bytes(), body)
+            self.assertIn(data, body)
+            self.assertEqual(ref, {"path": str(image), "sha256": hashlib.sha256(data).hexdigest(),
+                                   "bytes": len(data), "wire_field": "input_references", "role": smoke.REF_ROLE})
 
     def test_guarded_launcher_exact_private_instance_and_no_offload(self):
         source = (ROOT / "runtime/serve_singularity_variant.sh").read_text()
@@ -127,13 +130,18 @@ class WireAndShellTests(unittest.TestCase):
         self.assertIn('unset VLLM_OMNI_ENABLE_CPU_OFFLOAD', source)
         self.assertIn("No CPU/layerwise/HSDP/LoRA/quant flags", source)
 
-    def test_submit_once_and_get_only_resume(self):
+    def test_smoke_post_is_confined_to_the_async_videos_endpoint(self):
+        # Requests and recovery are exercised via the stubbed transport in
+        # tests.video_variants.test_singularity_smoke_contract. Keep this
+        # static check limited to the endpoint/isolation invariants.
         source = (ROOT / "runtime/smoke_singularity_variant.py").read_text()
-        self.assertEqual(source.count('base + "/videos", timeout=60, data=body'), 1)
+        posts = [node for node in ast.walk(ast.parse(source))
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "json_request"
+                 and any(kw.arg == "data" for kw in node.keywords)]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(ast.unparse(posts[0].args[1]), "base + '/videos'")
         self.assertIn('--after-reflection-failure', source)
         self.assertIn('singularity-submission-attempted.json', source)
-        self.assertIn('if a.wait_id:', source)
-        self.assertIn('"get_only_resume" if a.wait_id', source)
         self.assertNotIn("/videos/sync", source)
         self.assertIn('visual_reference_fidelity_verified', source)
 

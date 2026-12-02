@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CPU tests for the two-rank 910A low-rank canary (no torch, no NPU, no HCCL).
+"""CPU tests for the two-rank 910A canary (NumPy and optional CPU Torch; no NPU/HCCL).
 
     /Users/lvyufeng/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3 \
         -m unittest -v test_hyperflow_tp_npu_canary.py
@@ -22,6 +22,7 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import tempfile
 import unittest
@@ -30,9 +31,46 @@ from unittest import mock
 import numpy as np
 
 import hyperflow_tp_npu_canary as canary
-import numpy as _np
 from hyperflow_tp import COLWISE, REPLICATE, ROWWISE, ROWWISE_SPLIT_INPUT, build_plan
 from run_real_forward import sha256_file
+
+try:
+    import torch
+except ImportError:
+    torch = None
+
+
+def tiny_execution(ops=None):
+    """Dyadic fixture: the dense/shard/padded FP16 outputs are exactly equal."""
+    selection = {
+        "projections": {
+            "replica_control": [{"name": "r.w", "global_shape": [4, 4]},
+                                {"name": "r.b", "global_shape": [4]}],
+            "split_input": [{"name": "s.w", "global_shape": [4, 4]},
+                            {"name": "s.b", "global_shape": [4]}],
+            "lowrank_q": [{"name": "d.w", "global_shape": [2, 4]},
+                          {"name": "u.w", "global_shape": [4, 2]}],
+        }, "padded_rank": 64, "checkpoint_rank": 2, "padding_rows": 62,
+    }
+    weights = {
+        "r.w": np.eye(4, dtype=np.float16), "r.b": np.zeros(4, dtype=np.float16),
+        "s.w": np.eye(4, dtype=np.float16), "s.b": np.array([0, 1, 2, 3], dtype=np.float16),
+        "d.w": np.array([[0, .5, 0, .5], [0, 1, 0, -1]], dtype=np.float16),
+        "u.w": np.array([[0, 0], [1, 0], [0, 1], [.5, .5]], dtype=np.float16),
+    }
+    x = np.array([[0, 1, 2, 3], [0, 2, 3, 4]], dtype=np.float16)
+    operands = {key: x.copy() for key in selection["projections"]}
+    ops = canary.NumpyOps() if ops is None else ops
+    execution = canary.execute_paths(ops, selection, operands, weights)
+    references = canary.reference_arrays(selection, weights, operands)
+    return ops, selection, execution, references
+
+
+def tiny_evidence(ops, selection, execution, references):
+    paths = canary.path_metrics(selection, execution, references, ops, tokens=2, compute_dtype="float16")
+    cross = canary.cross_rank_checks(ops, execution, 2)
+    reconstruction = canary.reconstruction_checks(ops, selection, execution)
+    return {"paths": paths, "cross_rank": cross, "reconstruction": reconstruction}
 
 
 class SelectionTests(unittest.TestCase):
@@ -172,36 +210,23 @@ class WiringRegressionTests(unittest.TestCase):
             self.assertTrue(execution["collectives"][path]["ok"])
 
     def test_gating_runs_after_all_paths_and_reports_failure(self):
-        paths = {"replica_control": {}, "split_input": {}, "lowrank_q": {}}
-        cross_rank = {
-            "guard": "replica_cross_rank_identical", "identical": False,
-            "comparison": {"differing_elements": 1, "numel": 43008,
-                           "first_index": 1234, "max_abs": 0.001953125,
-                           "max_rel": 0.001, "all_finite": True, "identical": False},
-        }
-        reconstruction = {"down_reconstructed_exact": True, "up_reconstructed_exact": True,
-                          "down_zero_padding_exact": True, "up_zero_padding_exact": True}
-        gates = canary.evaluate_gates(paths=paths, cross_rank=cross_rank,
-                                      reconstruction=reconstruction)
+        ops, selection, execution, references = tiny_execution()
+        execution["replica_gathered"][2, 1] += 1
+        evidence = tiny_evidence(ops, selection, execution, references)
+        gates = canary.evaluate_gates(**evidence, strict_device=True)
         self.assertFalse(gates["passed"])
         self.assertFalse(gates["tolerance_authorized"])
-        self.assertEqual(gates["paths_evaluated"],
-                         ["lowrank_q", "replica_control", "split_input"])
-        failure = gates["failures"][0]
+        self.assertEqual(gates["paths_evaluated"], ["lowrank_q", "replica_control", "split_input"])
+        failure, = gates["failures"]
         self.assertEqual(failure["guard"], "replica_cross_rank_identical")
-        self.assertEqual(failure["detail"]["max_abs"], 0.001953125)
+        self.assertEqual(failure["detail"]["comparison"]["max_abs"], 1.0)
 
     def test_reconstruction_failure_is_a_gate_not_an_early_abort(self):
-        reconstruction = {"down_reconstructed_exact": False, "up_reconstructed_exact": True,
-                          "down_zero_padding_exact": True, "up_zero_padding_exact": True}
-        gates = canary.evaluate_gates(
-            paths={"replica_control": {}, "split_input": {}, "lowrank_q": {}},
-            cross_rank={"identical": True},
-            reconstruction=reconstruction)
+        evidence = tiny_evidence(*tiny_execution())
+        evidence["reconstruction"]["down_reconstructed_exact"] = False
+        gates = canary.evaluate_gates(**evidence, strict_device=True)
         self.assertFalse(gates["passed"])
-        self.assertEqual(len(gates["failures"]), 1)
-        self.assertEqual(gates["failures"][0]["guard"],
-                         "reconstruction.down_reconstructed_exact")
+        self.assertEqual([f["guard"] for f in gates["failures"]], ["reconstruction.down_reconstructed_exact"])
 
     def test_self_check_uses_the_shared_wiring(self):
         real_operands = canary.build_operands
@@ -373,13 +398,13 @@ class AlgorithmTests(unittest.TestCase):
         twin = self.ops.replicate_parallel(y)
         np.testing.assert_array_equal(twin[: len(y)], twin[len(y):])
 
-    def test_split_input_is_exact_and_records_one_all_reduce(self):
+    def test_split_input_algebra_and_one_all_reduce(self):
         y, calls = canary.run_split_input(self.ops, self.x, self.w, None)
         np.testing.assert_allclose(y, self.x @ self.w.T, atol=1e-12)
         self.assertEqual(calls["expected_calls"], {"all_reduce": 1, "all_gather": 0})
         self.assertEqual(self.ops.calls.get("all_reduce"), 1)
 
-    def test_lowrank_row_down_column_up_is_exact_with_rank64_padding(self):
+    def test_lowrank_algebra_with_exact_rank64_weight_padding(self):
         y, down_padded, up_padded, calls = canary.run_lowrank(
             self.ops, self.x, self.down, self.up, padded_rank=64)
         dense = (self.x @ self.down.T) @ self.up.T
@@ -419,8 +444,8 @@ class MetricTests(unittest.TestCase):
         dense_padded = tp1.copy()
         tp2 = tp1 + 1e-5
         metrics = canary.metrics_for_path(
-            reference_fp64=reference, tp1_dense_fp16=tp1,
-            tp2_sharded_fp16=tp2, dense_padded_fp16=dense_padded)
+            ops=canary.NumpyOps(), reference_fp64=reference, tp1_dense=tp1, tp1_repeat=tp1.copy(),
+            tp2_sharded=tp2, dense_padded=dense_padded)
         self.assertIn("tp0_fp64_cpu_reference", metrics)
         self.assertEqual(metrics["dtype_error"]["max_abs"], 1e-4)
         self.assertEqual(metrics["padding_error"]["max_abs"], 0.0)
@@ -433,6 +458,238 @@ class MetricTests(unittest.TestCase):
         self.assertIn("all_reduce", report["mismatch"])
         self.assertTrue(canary.expected_call_report(
             {"all_reduce": 2}, {"all_reduce": 2})["ok"])
+
+
+class StrictReceiptTests(unittest.TestCase):
+    def assert_verdict(self, evidence, guards):
+        gates = canary.evaluate_gates(**evidence, strict_device=True)
+        self.assertEqual(gates["passed"], not guards)
+        self.assertEqual(set(gates["paths_evaluated"]), set(canary.PROJECTION_POLICIES))
+        self.assertEqual({f["guard"] for f in gates["failures"]}, set(guards))
+        json.dumps(gates, allow_nan=False)
+
+    def test_clean_all_paths_even_if_stored_fp64_is_different(self):
+        ops, selection, execution, refs = tiny_execution()
+        refs = {key: ref + np.float64(.000001) for key, ref in refs.items()}
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        for path in evidence["paths"].values():
+            self.assertFalse(path["dtype_error"]["identical"])
+            self.assertTrue(path["tp1_repeat"]["identical"])
+            self.assertTrue(path["reduction_or_tiling_error"]["identical"])
+            self.assertTrue(path["collectives"]["ok"])
+        self.assert_verdict(evidence, [])
+
+    def test_tp1_repeat_signed_zero_fails_every_path_then_restores(self):
+        ops, selection, execution, refs = tiny_execution()
+        execution["tp1_repeat"] = {key: t.copy() for key, t in execution["tp1_repeat"].items()}
+        for array in execution["tp1_repeat"].values():
+            self.assertEqual(array[0, 0].view(np.uint16), 0)
+            array[0, 0] = np.float16(-0.)
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        self.assert_verdict(evidence, [f"{key}.tp1_repeat.words" for key in selection["projections"]])
+        for path in evidence["paths"].values():
+            delta = path["tp1_repeat"]
+            self.assertEqual((delta["differing_elements"], delta["differing_words"], delta["first_word_index"]), (0, 1, 0))
+            self.assertEqual(delta["max_abs"], 0.)
+        for array in execution["tp1_repeat"].values():
+            array[0, 0] = np.float16(0.)
+        self.assert_verdict(tiny_evidence(ops, selection, execution, refs), [])
+
+    def test_finite_ulp_changes_in_split_and_reduction_no_longer_pass(self):
+        ops, selection, execution, refs = tiny_execution()
+        for key in ("split_input", "lowrank_q"):
+            arr = execution["outputs"][key]
+            arr[0, 1] = np.nextafter(arr[0, 1], np.float16(np.inf))
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        self.assert_verdict(evidence, ["split_input.reduction_or_tiling_error.words", "lowrank_q.reduction_or_tiling_error.words"])
+        self.assertTrue(evidence["paths"]["lowrank_q"]["padding_error"]["identical"])
+        for key in ("split_input", "lowrank_q"):
+            self.assertEqual(evidence["paths"][key]["reduction_or_tiling_error"]["differing_words"], 1)
+
+    def test_pad_only_error_cannot_hide_in_tp2_vs_padded_match(self):
+        ops, selection, execution, refs = tiny_execution()
+        for array in (execution["dense_padded"], execution["outputs"]["lowrank_q"]):
+            array[0, 0] = np.float16(-0.)
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        self.assert_verdict(evidence, ["lowrank_q.padding_error.words"])
+        self.assertTrue(evidence["paths"]["lowrank_q"]["reduction_or_tiling_error"]["identical"])
+
+    def test_nonfinite_outputs_fail_even_when_raw_words_match(self):
+        ops, selection, execution, refs = tiny_execution()
+        for lane in (execution["tp1"], execution["tp1_repeat"], execution["outputs"]):
+            for key, array in lane.items():
+                array[:] = np.inf if key == "split_input" else np.nan
+        execution["dense_padded"][:] = np.nan
+        execution["replica_gathered"][:] = np.nan
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        guards = [f"{key}.{lane}.finite" for key in selection["projections"]
+                  for lane in (("tp1_repeat",) if key == "replica_control" else
+                               ("tp1_repeat", "reduction_or_tiling_error"))]
+        self.assert_verdict(evidence, [*guards, "lowrank_q.padding_error.finite", "replica_cross_rank_identical"])
+        for path in evidence["paths"].values():
+            metric = path["tp1_repeat"]
+            self.assertTrue(metric["words_identical"])
+            self.assertFalse(metric["identical"])
+            self.assertIsNone(metric["max_abs"])
+        json.dumps(evidence, allow_nan=False)
+
+    def test_finite_stored_reference_does_not_hide_wrong_shape_or_dtype(self):
+        ops, selection, execution, refs = tiny_execution()
+        execution["outputs"]["split_input"] = execution["outputs"]["split_input"][:, :-1]
+        execution["tp1_repeat"]["lowrank_q"] = execution["tp1_repeat"]["lowrank_q"].astype(np.float32)
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        self.assert_verdict(evidence, ["split_input.output_contract", "split_input.reduction_or_tiling_error.finite",
+            "split_input.reduction_or_tiling_error.comparable", "split_input.reduction_or_tiling_error.words",
+            "lowrank_q.output_contract", "lowrank_q.tp1_repeat.comparable", "lowrank_q.tp1_repeat.words"])
+
+    def test_replica_and_rank_padding_raw_words_checked_before_widening(self):
+        ops, selection, execution, refs = tiny_execution()
+        execution["replica_gathered"][2, 0] = np.float16(-0.)
+        execution["padded"]["down"][2, 0] = np.float16(-0.)
+        execution["padded"]["up"][0, 0] = np.float16(-0.)
+        evidence = tiny_evidence(ops, selection, execution, refs)
+        self.assert_verdict(evidence, ["replica_cross_rank_identical", "reconstruction.down_zero_padding_exact",
+                                       "reconstruction.up_original_prefix_exact"])
+        self.assertEqual(evidence["cross_rank"]["comparison"]["differing_words"], 1)
+        self.assertTrue(evidence["reconstruction"]["down_reconstructed_exact"])
+        self.assertTrue(evidence["reconstruction"]["up_reconstructed_exact"])
+
+    def test_missing_unexpected_and_wrong_payload_fail_path_gates(self):
+        class FaultyOps(canary.NumpyOps):
+            def __init__(self):
+                super().__init__()
+                self.events = []
+
+            def _count(self, name, moved=0):
+                self.events.append(name)
+                if len(self.events) == 1:  # replica gather with short byte evidence
+                    super()._count(name, moved-2)
+                elif len(self.events) == 2:  # split-input all_reduce not recorded
+                    super()._count("broadcast", moved)
+                elif len(self.events) != 4:  # low-rank all_gather not recorded
+                    super()._count(name, moved)
+
+        evidence = tiny_evidence(*tiny_execution(FaultyOps()))
+        self.assert_verdict(evidence, [f"{key}.collectives" for key in canary.PROJECTION_POLICIES])
+        p = evidence["paths"]
+        self.assertIn("all_gather", p["replica_control"]["collectives"]["byte_mismatch"])
+        self.assertEqual(set(p["split_input"]["collectives"]["mismatch"]), {"broadcast", "all_reduce"})
+        self.assertIn("all_gather", p["lowrank_q"]["collectives"]["mismatch"])
+        self.assert_verdict(tiny_evidence(*tiny_execution()), [])
+
+    def test_empty_evidence_never_passes(self):
+        gates = canary.evaluate_gates(paths={}, cross_rank={}, reconstruction={}, strict_device=True)
+        self.assertFalse(gates["passed"])
+        self.assertIn("path_census", {f["guard"] for f in gates["failures"]})
+
+    @unittest.skipIf(torch is None, "CPU Torch required for original dtype raw bytes")
+    def test_torch_host_words_fp16_bf16_signed_zero_and_nan(self):
+        ops = canary.TorchOps(torch, None, "cpu")
+        for dtype in (torch.float16, torch.bfloat16):
+            a = torch.tensor([[0., float("nan")]], dtype=dtype).t()
+            b = torch.tensor([[-0., float("nan")]], dtype=dtype).t()
+            delta = canary.compare_words(ops, a, b)
+            self.assertEqual((delta["differing_words"], delta["first_word_index"], delta["nonfinite_elements"]), (1, 0, 1))
+            self.assertFalse(ops.equal(a, b))
+            self.assertTrue(ops.equal(a, a.clone()))
+            self.assertFalse(canary.compare_words(ops, a, a.clone())["identical"])
+
+
+@unittest.skipIf(torch is None, "CPU Torch required for mocked status payload")
+class RankReceiptTests(unittest.TestCase):
+    @staticmethod
+    def census(codes):
+        dist = mock.Mock()
+
+        def gather(output, local):
+            assert local.dtype == torch.int32 and local.shape == (1,) and local.device.type == "cpu"
+            for slot, code in zip(output, codes, strict=True):
+                slot.fill_(code)
+
+        dist.all_gather.side_effect = gather
+        return dist
+
+    def test_rank_verdict_is_common_for_either_peer_failure(self):
+        for codes in ([0, 0], [0, 9], [9, 0], [9, 9]):
+            for rank in (0, 1):
+                with self.subTest(codes=codes, rank=rank):
+                    dist = self.census(codes)
+                    report = {"rank": rank, "gating": {"passed": not codes[rank]}}
+                    exit_code = canary._record_rank_verdict(report, torch, dist, "cpu")
+                    dist.all_gather.assert_called_once()
+                    self.assertEqual(exit_code, max(codes))
+                    self.assertEqual(report["local_exit_code"], codes[rank])
+                    self.assertEqual(report["rank_exit_census"]["local_gate_codes"], codes)
+
+    def test_inconsistent_or_failed_census_never_supplies_peer_receipt(self):
+        for codes in ([9, 0], [0, 999]):
+            report = {"rank": 0, "gating": {"passed": True}}
+            with self.assertRaises(canary.CanaryError) as caught:
+                canary._record_rank_verdict(report, torch, self.census(codes), "cpu")
+            self.assertEqual(caught.exception.code, canary.EXIT_COLLECTIVES)
+            self.assertNotIn("rank_exit_census", report)
+        dist = self.census([0, 0])
+        dist.all_gather.side_effect = RuntimeError("collective failed")
+        with self.assertRaisesRegex(RuntimeError, "collective failed"):
+            canary._record_rank_verdict(report, torch, dist, "cpu")
+        dist.all_gather.assert_called_once()
+        self.assertNotIn("rank_exit_census", report)
+
+    def test_noop_census_detects_missing_writes(self):
+        dist = mock.Mock()
+        with self.assertRaises(canary.CanaryError) as caught:
+            canary._rank_exit_census(torch, dist, "cpu", rank=0, local_code=0)
+        self.assertEqual(caught.exception.details["rank_exit_codes"], [-1, -1])
+        dist.all_gather.assert_called_once()
+
+    def test_aggregate_uses_live_rank_status_not_stale_peer_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "tp2.json"
+            peer = Path(f"{out}.rank1.json")
+            peer.write_text('{"ok": true, "exit_code": 0}')
+            report = {"rank": 0, "gating": {"passed": True}}
+            code = canary._record_rank_verdict(report, torch, self.census([0, 9]), "cpu")
+            report.update(ok=not code, exit_code=code)
+            with contextlib.redirect_stdout(io.StringIO()):
+                canary._emit_receipts(report, str(out))
+            agg = json.loads(out.read_text())
+            self.assertEqual((agg["ok"], agg["exit_code"], agg["rank0_gate_ok"], agg["rank1_gate_ok"]), (False, 9, True, False))
+            self.assertTrue(agg["rank1_participated"])
+            self.assertFalse(agg["peer_receipt_read"])
+            self.assertFalse(agg["peer_process_exit_verified"])
+            self.assertEqual(json.loads(Path(f"{out}.rank0.json").read_text()), report)
+            self.assertEqual(json.loads(peer.read_text()), {"ok": True, "exit_code": 0})
+
+    def test_early_rank_failures_do_not_green_or_clobber_aggregate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = str(Path(directory) / "receipt.json")
+            for rank in (0, 1):
+                with mock.patch.dict(os.environ, {"RANK": str(rank), "WORLD_SIZE": "bad"}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    code = canary.main(["--out", out])
+                local = json.loads(Path(f"{out}.rank{rank}.json").read_text())
+                self.assertEqual((local["ok"], local["exit_code"], code), (False, 2, 2))
+                self.assertEqual(local["stage"], "environment")
+                self.assertIsNone(local["rank_exit_census"])
+            agg = json.loads(Path(out).read_text())
+            self.assertEqual((agg["ok"], agg["exit_code"], agg["rank1_participated"]), (False, 2, False))
+
+
+    def test_failed_aggregate_write_updates_the_confirmed_rank_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "receipt.json"
+            out.mkdir()  # Rank-local sibling is writable, aggregate destination is not.
+            report = {"rank": 0, "gating": {"passed": True}, "paths": {"split_input": {"audit": "retained"}}}
+            code = canary._record_rank_verdict(report, torch, self.census([0, 0]), "cpu")
+            report.update(ok=not code, exit_code=code)
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                canary._emit_receipts(report, str(out))
+            local = json.loads(Path(f"{out}.rank0.json").read_text())
+            self.assertEqual(local, json.loads(stdout.getvalue()))
+            self.assertEqual((local["ok"], local["exit_code"], local["stage"]), (False, 8, "write_receipt"))
+            self.assertEqual(local["rank_exit_census"]["gate_exit_code"], 0)
+            self.assertEqual(local["paths"], {"split_input": {"audit": "retained"}})
 
 
 class SelfCheckTests(unittest.TestCase):
@@ -454,11 +711,35 @@ class SelfCheckTests(unittest.TestCase):
             self.assertTrue(path["collectives"]["ok"])
         self.assertIn("no tolerance", report["statement"].lower())
         self.assertTrue(report["gating"]["passed"])
+        self.assertEqual(report["exit_code"], code)
+        self.assertEqual(report["gating"]["scope"], "numpy_fp64_algebra_wiring_only")
+        self.assertFalse(report["device_parity"])
         self.assertFalse(report["gating"]["tolerance_authorized"])
         self.assertEqual(report["operands"]["replica_control"], [2, 5120])
         self.assertEqual(report["operands"]["split_input"], [2, 16])
         self.assertEqual(report["operands"]["lowrank_q"], [2, 5376])
         self.assertTrue(report["guards"]["replica_cross_rank"]["identical"])
+
+    def test_self_check_failure_exits_nonzero_with_valid_json(self):
+        actual = canary.execute_paths
+
+        def nonfinite(*args):
+            execution = actual(*args)
+            execution["outputs"]["split_input"][:] = np.nan
+            return execution
+
+        with mock.patch.object(canary, "execute_paths", side_effect=nonfinite):
+            code, report = self._run(["--self-check", "--tokens", "2"])
+        self.assertEqual((code, report["exit_code"], report["ok"], report["gating"]["passed"]), (9, 9, False, False))
+        self.assertIn("split_input.reduction_or_tiling_error.finite", {f["guard"] for f in report["gating"]["failures"]})
+        self.assertIn("paths", report)
+        self.assertTrue(all(p["collectives"]["ok"] for p in report["paths"].values()))
+        json.dumps(report, allow_nan=False)
+
+    def test_invalid_tokens_leave_structured_self_check_failure(self):
+        code, report = self._run(["--self-check", "--tokens", "0"])
+        self.assertEqual((code, report["exit_code"], report["ok"]), (2, 2, False))
+        self.assertFalse(report["device_parity"])
 
     def test_self_check_is_deterministic(self):
         _, first = self._run(["--self-check", "--tokens", "2"])
@@ -491,7 +772,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(args.compute_dtype, "float16")
 
     def test_self_check_requires_no_device_arguments(self):
-        self.assertEqual(canary.main(["--self-check", "--tokens", "1"]), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(canary.main(["--self-check", "--tokens", "1"]), 0)
 
 
 if __name__ == "__main__":
