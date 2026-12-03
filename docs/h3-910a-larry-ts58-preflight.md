@@ -35,7 +35,7 @@
 - **六次有序试验：** 原路径、反归一化前扩宽、反归一化前扩宽重复、反归一化后扩宽、反归一化后扩宽重复、原路径再次。每条都记录入参/参数 dtype、实际 NPU AMP 状态、单进程墙钟和本进程 allocator 峰值；试验后核对 Half 样本逐字未变，并把 HF32 与 JIT 进程开关恢复到入场值。
 - **判定只收窄，不放宽：** 只有完整的单行 Half 输入／F32 参数同步类型拒绝才算原假设成立；缺行、带后续 ACL 报错、OOM、kernel 不支持、反向 dtype 报错一律按未判定处理并停。跨 dtype 不做任何 cast 来拼比较，原路径成功与两条扩宽路径只按各自 dtype 逐字比较；重复性要求同状态、同错误种类且输入零字差。方向与拼写已用本仓库既有 CPU 环境（torch 2.10.0+cpu）实测校准：Half 输入配 F32 权重与 F32 bias 报 `Input type (c10::Half) and bias type (float) should be the same`，无 bias 时报 `expected scalar type Half but found Float`（`expected` 是输入 dtype）；反向的 F32 输入配 Half 参数（`expected scalar type Float but found Half` 等）不是证据。上一版正则把方向写反且只认大写 `Float`，真机原路径的拒绝会识别不到而直接中止，已在 `ce9cb19` 修正。
 - **前置条件：** 探针 `--diagnostic-only` 会先核执行交接（已核的 #28 起始评论、Project In Progress、脚本 SHA）与**新鲜** `ts-58`/dormant 租约，再原机重验 checkpoint 全量 SHA、header、源码/config/回执 pins。任何不满足即不执行；`--describe` 是纯 CPU 路径，永不触卡。
-- **本地已验：** 用已有的本地 CPU 环境（无安装）跑通契约 21、探针 18、community 目录全量发现 221 项（1 项为历史上缺私有 source fixture 的既有 skip）。回归曾暴露三处真问题并已修正：租约字段类型异常此前抛 `TypeError` 而非拒绝；类型门只看首行会误收后续 ACL 报错的异步失败；类型门方向写反且只认大写 `Float`，真机原路径拒绝会漏判。真实 torch 文本的方向分类用例在预载 torch 时通过。这不是 NPU 结果，`executed: false`。
+- **本地已验：** 用已有的本地 CPU 环境（无安装）跑通契约 21、探针 21、community 目录全量发现 224 项（1 项为历史上缺私有 source fixture 的既有 skip）。回归曾暴露三处真问题并已修正：租约字段类型异常此前抛 `TypeError` 而非拒绝；类型门只看首行会误收后续 ACL 报错的异步失败；类型门方向写反且只认大写 `Float`，真机原路径拒绝会漏判。另有 `execute()` 曾绕过 JIT 守卫直接调 `torch.npu.set_compile_mode`，API 缺失时会抛 `AttributeError` 而非明确失败，已改为走守卫。新增的六条试验路径用例用**真实 torch conv1d**（合成 FP32 参数、固定 Half 样本）在 CPU 上跑通：原路径两次均以 `input_bias_type_mismatch` 被拒且输入零字差，扩宽前／后各自重复零字差，扩宽前 vs 扩宽后在输入 4992/13248 字、输出 845632/847872 字上均不同（与 R5 合成 VAE 交接记录的"先后扩宽不等价"一致）。这是 CPU 算术，不是本机 checkpoint、不是 910A 结果、也不构成精度批准；`executed: false`。
 
 Project 恢复读写并另获批准后，按下列固定步骤执行；未获批准前不创建 run 根、不领租约、不触卡。
 
