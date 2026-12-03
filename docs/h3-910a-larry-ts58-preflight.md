@@ -25,6 +25,46 @@
 
 ## 下一次实机实验
 
-**Awaiting approval / tracked follow-up.** [Project #10](https://github.com/users/lvyufeng/projects/10) 的现用凭证仍缺 `read:project`，未更改活字段；#21、#28 都 open、执行人 `lvyufeng`、原生阻塞列表为空，[#11](https://github.com/lvyufeng/h3-910a/issues/11) 未改。恢复项目读写后，先将 Larry 音频的 dtype/归一化顺序 A/B 登记成独立数值诊断：用同一组 Half 值和锁定的原机组件，分别观察未改路径的入参／实际 autocast／首个 FP32 投影，和仅在 VAE 边界提前扩宽的候选；报告算子是否真的执行、FP32/FP16 字差、显存与计时，恢复不启用的状态。视频另记，不用一个全局 autocast 盖住两路差异。未经独立精度决策不把该 cast 放进服务。
+**Awaiting approval / tracked follow-up。** [实验登记](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7383857897) 已固定假设和边界；Project #10 的现用凭证仍缺 `read:project`，未更改活字段。#21、#28 都 open、执行人 `lvyufeng`、原生阻塞列表为空，[#11](https://github.com/lvyufeng/h3-910a/issues/11) 未改。
+
+### 可复核的诊断已经就绪，但尚未在卡上运行
+
+[纯标准库契约](../artifacts/deploy/variants/community/larry_audio_probe_contract.py)、[独立探针](../artifacts/deploy/variants/community/larry_audio_projection_probe.py) 与 [探针回归](../artifacts/deploy/variants/community/test_larry_audio_projection_probe.py) 只新增于社区档目录，没有改动 Larry 的 sampler、worker hook、私有启动脚本或服务配置。
+
+- **范围：** 仅取原机音频 VAE 权重里的 `dec_in_proj.weight` F32 `[2048,32,1]` 与 `dec_in_proj.bias` F32 `[2048]`，用固定合成 Half `[2,32,207]`（SHA `1fdadf032c9c6d09e814bd667fedab86a369c57f2936d8db0f1d4d0e8a9dbcdf`，不是真实 Larry 末态）跑单进程、物理卡 0 的 Conv1d。不加载 EMA、FL2VA 其它权重，不建 DiT/TP，不运行完整 VAE 或成片，权重与激活不出机。
+- **六次有序试验：** 原路径、反归一化前扩宽、反归一化前扩宽重复、反归一化后扩宽、反归一化后扩宽重复、原路径再次。每条都记录入参/参数 dtype、实际 NPU AMP 状态、单进程墙钟和本进程 allocator 峰值；试验后核对 Half 样本逐字未变，并把 HF32 与 JIT 进程开关恢复到入场值。
+- **判定只收窄，不放宽：** 只有完整的单行 Half 输入／F32 参数同步类型拒绝才算原假设成立；缺行、带后续 ACL 报错、OOM、kernel 不支持、反向 dtype 报错一律按未判定处理并停。跨 dtype 不做任何 cast 来拼比较，原路径成功与两条扩宽路径只按各自 dtype 逐字比较；重复性要求同状态、同错误种类且输入零字差。
+- **前置条件：** 探针 `--diagnostic-only` 会先核执行交接（已核的 #28 起始评论、Project In Progress、脚本 SHA）与**新鲜** `ts-58`/dormant 租约，再原机重验 checkpoint 全量 SHA、header、源码/config/回执 pins。任何不满足即不执行；`--describe` 是纯 CPU 路径，永不触卡。
+- **本地已验：** 用已有的本地 CPU 环境（无安装）跑通契约 21、探针 16、community 19、Larry Omni 请求 45、Larry CPU 交接 12，共 113 项通过。回归曾暴露两处真问题并已修正：租约字段类型异常此前抛 `TypeError` 而非拒绝；类型门只看首行会误收后续 ACL 报错的异步失败。这不是 NPU 结果，`executed: false`。
+
+Project 恢复读写并另获批准后，按下列固定步骤执行；未获批准前不创建 run 根、不领租约、不触卡。
+
+```bash
+# 仅在已取得新鲜 ts-58 租约、Project 已登记 In Progress 之后：
+root=/home/h3-larry-audio-probe-<new-id>          # 新目录，chmod 700
+install -m 700 -d "$root" "$root"/{home,tmp,cache,cann,log,extensions}
+# 把探针与契约两个文件放入 $root 并在 devbox 记录它们的 SHA
+cat > "$root/execution-gate.json" <<EOF
+{"scope":"larry_first_audio_projection_only",
+ "start_comment":"https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7383857897",
+ "project_in_progress_verified":true,
+ "lease":{"host":"ts-58","pool":"dormant","claimed_at":"<UTC>","expires_at":"<UTC>"},
+ "runner_sha256":"<sha256 larry_audio_projection_probe.py>",
+ "contract_sha256":"<sha256 larry_audio_probe_contract.py>"}
+EOF
+chmod 600 "$root/execution-gate.json"
+cd "$root"
+export HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" \
+       ASCEND_CACHE_PATH="$root/cann" ASCEND_WORK_PATH="$root/cann" \
+       ASCEND_PROCESS_LOG_PATH="$root/log" TORCH_EXTENSIONS_DIR="$root/extensions" \
+       ASCEND_RT_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+       TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1
+unset RANK LOCAL_RANK WORLD_SIZE LD_PRELOAD ASCEND_VISIBLE_DEVICES
+source /usr/local/Ascend/cann-9.2.0/set_env.sh
+exec /home/h3-variants-21-cpython-20261130/venv/bin/python -s -B \
+     "$root/larry_audio_projection_probe.py" --diagnostic-only
+```
+
+回执只证明该次诊断的入参 dtype、实际 AMP、同步行为、逐字比较与状态恢复；不构成六步前向、双 VAE、音画或精度通过。视频另记，不用一个全局 autocast 盖住两路差异；未经独立精度决策不把任何 cast 放进服务。
 
 后续用新授权租约、从既有源树准备独立私有快照，再按**原历史规格** 864×480／124 帧、seed 324/325、六步 12/3 验实测 8 rank TP8/USP1、encoder TP8、259 投影实际命中／52 scopes、六次完整前向、双 VAE 与最终有声 MP4。不重投旧 ID，不绕过私有启动门。标准几何仍按 [八项矩阵](h3-910a-variant-deployments.md) 单独验收，不替换产物或放宽原精度门。
