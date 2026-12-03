@@ -68,12 +68,22 @@ REQUIRED_ENV = {
     "ASCEND_RT_VISIBLE_DEVICES": "0", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
     "TORCH_DEVICE_BACKEND_AUTOLOAD": "0", "TORCH_COMPILE_DISABLE": "1",
 }
+# Only these complete single-line messages mean "Half input against FP32
+# projection parameters". Spellings were taken from real torch 2.10.0+cpu
+# conv1d rejections: the bias form prints lowercase "float", the weight-only
+# form is "expected scalar type Half but found Float" (expected = input dtype,
+# found = weight dtype). Their reverses -- FP32 input against a Half parameter
+# -- are NOT evidence and must never match. Any second line means an async or
+# backend failure. NPU-only spellings below are direction-unambiguous but have
+# not been observed on this host's runtime, so they are accepted, not proven.
+_HALF = r"(?:c10::Half|torch\.npu\.HalfTensor|torch\.HalfTensor|torch\.npu\.Half|torch\.Half|Half|half)"
+_FLOAT = r"(?:float|Float|c10::Float|torch\.npu\.FloatTensor|torch\.FloatTensor|torch\.npu\.Float|torch\.Float)"
 DTYPE_REJECTIONS = {
-    "input_parameter_type_mismatch": re.compile(
-        r"Input type \((?:(?:c10::|torch(?:\.npu)?\.)?Half(?:Tensor)?)\) and (?:bias|weight) type "
-        r"\((?:(?:torch(?:\.npu)?\.)?Float(?:Tensor)?)\) (?:must|should) be the same\.?", re.I,
-    ),
-    "expected_float_found_half": re.compile(r"expected scalar type Float but found Half\.?", re.I),
+    "input_bias_type_mismatch": re.compile(
+        rf"Input type \({_HALF}\) and bias type \({_FLOAT}\) should be the same\.?"),
+    "input_weight_type_mismatch": re.compile(
+        rf"Input type \({_HALF}\) and weight type \({_FLOAT}\) should be the same\.?"),
+    "expected_half_found_float": re.compile(r"expected scalar type Half but found Float\.?"),
 }
 
 

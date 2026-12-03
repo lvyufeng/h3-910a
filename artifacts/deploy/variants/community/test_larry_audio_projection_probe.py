@@ -106,40 +106,84 @@ class ExecutionGateTests(unittest.TestCase):
 
 
 class DtypeRejectionTests(unittest.TestCase):
-    def test_accepts_only_complete_synchronous_half_input_float_parameter_errors(self):
-        accepted = (
-            "Input type (c10::Half) and bias type (torch.FloatTensor) should be the same",
-            "Input type (torch.npu.HalfTensor) and weight type (torch.FloatTensor) should be the same.",
-            "expected scalar type Float but found Half",
-        )
-        for text in accepted:
-            with self.subTest(text=text):
-                self.assertIsNotNone(probe.dtype_rejection_kind(RuntimeError(text)))
+    @classmethod
+    def setUpClass(cls):
+        # Never import a tensor runtime here; only reuse one already present.
+        cls._torch = sys.modules.get("torch")
 
-    def test_rejects_truncated_async_oom_kernel_or_reverse_dtype_errors(self):
+    def test_accepts_only_complete_synchronous_half_input_float_parameter_errors(self):
+        # Every spelling below was raised by real torch 2.10.0+cpu conv1d/conv2d
+        # with a Half input against FP32 parameters, or is a staged NPU variant.
+        accepted = {
+            "Input type (c10::Half) and bias type (float) should be the same": "input_bias_type_mismatch",
+            "Input type (torch.npu.HalfTensor) and bias type (torch.FloatTensor) should be the same.":
+                "input_bias_type_mismatch",
+            "Input type (torch.HalfTensor) and bias type (float) should be the same":
+                "input_bias_type_mismatch",
+            "expected scalar type Half but found Float": "expected_half_found_float",
+            "Input type (torch.HalfTensor) and weight type (torch.FloatTensor) should be the same":
+                "input_weight_type_mismatch",
+        }
+        for text, kind in accepted.items():
+            with self.subTest(text=text):
+                self.assertEqual(probe.dtype_rejection_kind(RuntimeError(text)), kind)
+
+    def test_rejects_reverse_truncated_async_oom_kernel_and_wrong_parameter_errors(self):
         rejected = (
             "Input type (c10::Half) and bias type",
             "Expected all tensors to be on the same device, but found at least two devices, npu:0 and cpu!",
             "NPU out of memory",
-            "expected scalar type Half but found Float",
-            "Input type (c10::Half) and bias type (torch.FloatTensor) should be the same\n"
+            # Real reverse directions: FP32 input against a Half parameter.
+            "expected scalar type Float but found Half",
+            "Input type (float) and bias type (c10::Half) should be the same",
+            "Input type (torch.FloatTensor) and weight type (torch.HalfTensor) should be the same or input "
+            "should be a MKLDNN tensor and weight is a dense tensor",
+            # Wrong operand side or wrong parameter dtype.
+            "Input type (c10::Half) and bias type (c10::Half) should be the same",
+            "Input type (c10::Float) and bias type (float) should be the same",
+            "Input type (c10::Half) and bias type (float) must be the same",
+            # Half input, FP32 weight, but with the MKLDNN tail: an unsupported
+            # path, not the type gate this probe is allowed to conclude from.
+            "Input type (torch.HalfTensor) and weight type (torch.FloatTensor) should be the same or input "
+            "should be a MKLDNN tensor and weight is a dense tensor",
+            # Any second line means an async/backend failure, never the type gate.
+            "Input type (c10::Half) and bias type (float) should be the same\n"
             "ACL error 507008: Aicore kernel execute failed",
             "ACL error 507008: Aicore kernel execute failed\n"
-            "Input type (c10::Half) and bias type (torch.FloatTensor) should be the same",
+            "Input type (c10::Half) and bias type (float) should be the same",
         )
         for text in rejected:
             with self.subTest(text=text):
                 self.assertIsNone(probe.dtype_rejection_kind(RuntimeError(text)))
+
+    def test_real_cpu_torch_texts_classify_in_the_right_direction(self):
+        torch = getattr(self, "_torch", None)
+        if torch is None:
+            self.skipTest("no CPU torch in this interpreter")
+        x = torch.zeros(2, 32, 207)
+        weight, bias = torch.zeros(2048, 32, 1), torch.zeros(2048)
+        cases = (
+            (torch.float16, torch.float32, torch.float32, "input_bias_type_mismatch"),
+            (torch.float16, torch.float32, None, "expected_half_found_float"),
+            (torch.float32, torch.float16, torch.float16, None),
+            (torch.float32, torch.float16, None, None),
+            (torch.float32, torch.float32, torch.float16, None),
+        )
+        for din, dw, db, expected in cases:
+            with self.subTest(input=din, weight=dw, bias=db):
+                with self.assertRaises(RuntimeError) as caught:
+                    torch.nn.functional.conv1d(x.to(din), weight.to(dw), None if db is None else bias.to(db))
+                self.assertEqual(probe.dtype_rejection_kind(caught.exception), expected)
 
 
 class LaneComparisonTests(unittest.TestCase):
     def rows(self, original="explicit_half_float_type_rejection"):
         return {
             "original_first": ({"name": "original_first", "status": original,
-                                "synchronous_error_kind": "input_parameter_type_mismatch",
+                                "synchronous_error_kind": "input_bias_type_mismatch",
                                 "projection_input_dtype": "float16", "projection_output_dtype": None}, b"\x00\x00", None),
             "original_again": ({"name": "original_again", "status": original,
-                                "synchronous_error_kind": "input_parameter_type_mismatch",
+                                "synchronous_error_kind": "input_bias_type_mismatch",
                                 "projection_input_dtype": "float16", "projection_output_dtype": None}, b"\x00\x00", None),
             "early_first": ({"name": "early_first", "status": "completed_and_synchronized",
                              "projection_input_dtype": "float32", "projection_output_dtype": "float32"},
@@ -222,7 +266,14 @@ class FixtureAndDescribedScopeTests(unittest.TestCase):
                          (False, False, False, False))
         self.assertEqual(described["fixture_half_sha256"], "1fdadf032c9c6d09e814bd667fedab86a369c57f2936d8db0f1d4d0e8a9dbcdf")
         self.assertEqual(len(described["ordered_trial_plan"]), 6)
-        self.assertNotIn("torch", sys.modules)
+
+    def test_describe_never_imports_a_tensor_runtime_even_if_one_is_absent(self):
+        # Discover order is not ours to control: other suites may already have
+        # imported torch. Assert the probe itself pulls none in, by checking
+        # its module globals rather than the process-wide module table.
+        self.assertNotIn("torch", vars(probe))
+        self.assertNotIn("torch_npu", vars(probe))
+        self.assertEqual(probe.describe(), probe.describe())
 
     def test_module_source_does_not_open_a_file_in_the_pure_describe_path(self):
         self.assertEqual(probe.main(["--describe"]), 0)
