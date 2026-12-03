@@ -33,9 +33,9 @@
 
 - **范围：** 仅取原机音频 VAE 权重里的 `dec_in_proj.weight` F32 `[2048,32,1]` 与 `dec_in_proj.bias` F32 `[2048]`，用固定合成 Half `[2,32,207]`（SHA `1fdadf032c9c6d09e814bd667fedab86a369c57f2936d8db0f1d4d0e8a9dbcdf`，不是真实 Larry 末态）跑单进程、物理卡 0 的 Conv1d。不加载 EMA、FL2VA 其它权重，不建 DiT/TP，不运行完整 VAE 或成片，权重与激活不出机。
 - **六次有序试验：** 原路径、反归一化前扩宽、反归一化前扩宽重复、反归一化后扩宽、反归一化后扩宽重复、原路径再次。每条都记录入参/参数 dtype、实际 NPU AMP 状态、单进程墙钟和本进程 allocator 峰值；试验后核对 Half 样本逐字未变，并把 HF32 与 JIT 进程开关恢复到入场值。
-- **判定只收窄，不放宽：** 只有完整的单行 Half 输入／F32 参数同步类型拒绝才算原假设成立；缺行、带后续 ACL 报错、OOM、kernel 不支持、反向 dtype 报错一律按未判定处理并停。跨 dtype 不做任何 cast 来拼比较，原路径成功与两条扩宽路径只按各自 dtype 逐字比较；重复性要求同状态、同错误种类且输入零字差。
+- **判定只收窄，不放宽：** 只有完整的单行 Half 输入／F32 参数同步类型拒绝才算原假设成立；缺行、带后续 ACL 报错、OOM、kernel 不支持、反向 dtype 报错一律按未判定处理并停。跨 dtype 不做任何 cast 来拼比较，原路径成功与两条扩宽路径只按各自 dtype 逐字比较；重复性要求同状态、同错误种类且输入零字差。方向与拼写已用本仓库既有 CPU 环境（torch 2.10.0+cpu）实测校准：Half 输入配 F32 权重与 F32 bias 报 `Input type (c10::Half) and bias type (float) should be the same`，无 bias 时报 `expected scalar type Half but found Float`（`expected` 是输入 dtype）；反向的 F32 输入配 Half 参数（`expected scalar type Float but found Half` 等）不是证据。上一版正则把方向写反且只认大写 `Float`，真机原路径的拒绝会识别不到而直接中止，已在 `ce9cb19` 修正。
 - **前置条件：** 探针 `--diagnostic-only` 会先核执行交接（已核的 #28 起始评论、Project In Progress、脚本 SHA）与**新鲜** `ts-58`/dormant 租约，再原机重验 checkpoint 全量 SHA、header、源码/config/回执 pins。任何不满足即不执行；`--describe` 是纯 CPU 路径，永不触卡。
-- **本地已验：** 用已有的本地 CPU 环境（无安装）跑通契约 21、探针 16、community 19、Larry Omni 请求 45、Larry CPU 交接 12，共 113 项通过。回归曾暴露两处真问题并已修正：租约字段类型异常此前抛 `TypeError` 而非拒绝；类型门只看首行会误收后续 ACL 报错的异步失败。这不是 NPU 结果，`executed: false`。
+- **本地已验：** 用已有的本地 CPU 环境（无安装）跑通契约 21、探针 18、community 目录全量发现 221 项（1 项为历史上缺私有 source fixture 的既有 skip）。回归曾暴露三处真问题并已修正：租约字段类型异常此前抛 `TypeError` 而非拒绝；类型门只看首行会误收后续 ACL 报错的异步失败；类型门方向写反且只认大写 `Float`，真机原路径拒绝会漏判。真实 torch 文本的方向分类用例在预载 torch 时通过。这不是 NPU 结果，`executed: false`。
 
 Project 恢复读写并另获批准后，按下列固定步骤执行；未获批准前不创建 run 根、不领租约、不触卡。
 
