@@ -422,9 +422,7 @@ def execute(report, means, stds, projection):
             raise ValueError("cannot establish no-HF32 process-only math")
         report["hf32_disabled_during_comparison"] = True
         # Process-local from here until exit. No warmup builds or runtime/image install.
-        torch.npu.set_compile_mode(jit_compile=False)
-        if jit_compile_disabled(torch) is not True:
-            raise ValueError("cannot confirm the pre-staged non-JIT mode")
+        set_jit_compile_disabled(torch, True)
         report["jit_compile_disabled_during_comparison"] = True
         device = torch.device("npu", 0)
         fixture = contract.fixture_half_bytes()

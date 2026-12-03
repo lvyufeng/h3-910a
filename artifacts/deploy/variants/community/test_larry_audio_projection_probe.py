@@ -331,5 +331,94 @@ class FixtureAndDescribedScopeTests(unittest.TestCase):
                                       header_size=len(header), header_sha=header_sha)
 
 
+class RealCpuLaneTests(unittest.TestCase):
+    """Six ordered lanes on real CPU torch conv1d, synthetic FP32 parameters only.
+
+    This is CPU arithmetic on a fixed Half fixture. It is not the on-host
+    checkpoint, not a 910A result and not a numeric approval; it exists to catch
+    wrong rejection directions and false comparisons before any device run.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls._torch = sys.modules.get("torch")
+
+    def lanes(self):
+        torch = self._torch
+        if torch is None:
+            self.skipTest("no CPU torch in this interpreter")
+        means = [(i - 16) / 128 for i in range(32)]
+        stds = [(i + 17) / 64 for i in range(32)]
+        weight = struct.pack(f"<{2048 * 32}f", *(((11 * i) % 97 - 48) / 256 for i in range(2048 * 32)))
+        bias = struct.pack("<2048f", *(((7 * i) % 89 - 44) / 512 for i in range(2048)))
+
+        class Shim:
+            def synchronize(self):
+                pass
+
+            def reset_peak_memory_stats(self):
+                pass
+
+            def max_memory_allocated(self):
+                return 0
+
+            def max_memory_reserved(self):
+                return 0
+
+        fixture = probe.contract.fixture_half_bytes()
+        with mock.patch.object(torch, "npu", Shim(), create=True), \
+                mock.patch.object(probe, "require_no_amp", lambda _t: False), torch.inference_mode():
+            latent, w, b = probe.make_inputs(torch, fixture, {"dec_in_proj.weight": weight, "dec_in_proj.bias": bias},
+                                             torch.device("cpu"))
+            evidence = {"trials": []}
+            results = {name: probe.trial(torch, name, where, latent, w, b, means, stds, evidence)
+                       for name, where in probe.LANES}
+            terminal = probe.raw_bytes(torch, latent)
+        return results, terminal, fixture, evidence
+
+    def test_original_lane_is_rejected_twice_with_identical_input_and_untouched_fixture(self):
+        results, terminal, fixture, evidence = self.lanes()
+        for name in ("original_first", "original_again"):
+            row = results[name][0]
+            self.assertEqual(row["status"], "explicit_half_float_type_rejection")
+            self.assertEqual(row["synchronous_error_kind"], "input_bias_type_mismatch")
+            self.assertEqual(row["projection_input_dtype"], "float16")
+            self.assertIsNone(results[name][2])
+        self.assertEqual(terminal, fixture)
+        self.assertEqual(len(evidence["trials"]), 6)
+        for row in evidence["trials"]:
+            self.assertIn(row["projection_input_dtype"], ("float16", "float32"))
+            self.assertEqual(row["actual_npu_amp_enabled"], False)
+
+    def test_widened_lanes_are_bit_repeatable_and_differ_from_each_other(self):
+        results, _terminal, _fixture, _evidence = self.lanes()
+        for name in ("early_first", "early_repeat", "late_first", "late_repeat"):
+            row = results[name][0]
+            self.assertEqual(row["status"], "completed_and_synchronized")
+            self.assertEqual((row["projection_input_dtype"], row["projection_output_dtype"]), ("float32", "float32"))
+        report = probe.compare_lanes(results)
+        pairs = {(r["left"], r["right"]): r for r in report["strict_comparisons"]}
+        self.assertEqual(report["original_repeat_same_explicit_rejection"], True)
+        for key in (("original_first", "original_again"), ("early_first", "early_repeat"), ("late_first", "late_repeat")):
+            self.assertEqual(pairs[key]["input"]["word_mismatches"], 0)
+        self.assertEqual(pairs[("early_first", "early_repeat")]["output"]["word_mismatches"], 0)
+        self.assertEqual(pairs[("late_first", "late_repeat")]["output"]["word_mismatches"], 0)
+        # Early and late widening are not the same number, exactly as the R5
+        # synthetic VAE handoff recorded; neither is a promoted precision.
+        early_late = pairs[("early_first", "late_first")]
+        self.assertGreater(early_late["input"]["word_mismatches"], 0)
+        self.assertGreater(early_late["output"]["word_mismatches"], 0)
+        # Different dtypes stay uncomparable: no cast is invented to join them.
+        self.assertIsNone(pairs[("original_first", "early_first")]["input"])
+        self.assertIsNone(pairs[("original_first", "early_first")]["output"])
+
+    def test_untouched_half_fixture_still_reaches_the_type_gate(self):
+        # Guards the whole point of the probe: the lanes share one fixture and
+        # must not mutate it while widening, or the rejection stops being real.
+        _results, terminal, fixture, _evidence = self.lanes()
+        self.assertEqual(terminal, fixture)
+        self.assertEqual(probe.sha(fixture), "1fdadf032c9c6d09e814bd667fedab86a369c57f2936d8db0f1d4d0e8a9dbcdf")
+
+
 if __name__ == "__main__":
     unittest.main()
