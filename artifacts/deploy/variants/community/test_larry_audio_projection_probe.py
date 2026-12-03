@@ -222,6 +222,45 @@ class LaneComparisonTests(unittest.TestCase):
         self.assertEqual(probe.compare_lanes(succeeded)["original_repeat_same_explicit_rejection"], False)
 
 
+class NpuAmpQueryTests(unittest.TestCase):
+    """The AMP query must be answered by the NPU backend, never by a fallback."""
+
+    class FakeTorch:
+        def __init__(self, behaviour):
+            self.behaviour, self.calls = behaviour, []
+
+        def is_autocast_enabled(self, device_type=None):
+            self.calls.append(device_type)
+            if isinstance(self.behaviour, BaseException):
+                raise self.behaviour
+            return self.behaviour
+
+    def test_accepts_only_an_explicit_false_on_the_npu_device(self):
+        torch = self.FakeTorch(False)
+        self.assertIs(probe.require_no_amp(torch), False)
+        self.assertEqual(torch.calls, ["npu"])
+
+    def test_rejects_enabled_true_and_any_non_boolean_state(self):
+        for state in (True, None, 0, 1, "False"):
+            with self.subTest(state=state), self.assertRaises(ValueError):
+                probe.require_no_amp(self.FakeTorch(state))
+
+    def test_rejects_a_runtime_or_signature_error_instead_of_falling_back(self):
+        # torch 2.10.0+cpu really raises RuntimeError for an unregistered 'npu'
+        # device. A TypeError fallback could not tell "AMP off" from "unknown".
+        for error in (RuntimeError("Expected one of cpu, cuda, ... device type at start of device string: npu"),
+                      TypeError("is_autocast_enabled() takes 0 positional arguments but 1 was given")):
+            with self.subTest(error=type(error).__name__), self.assertRaisesRegex(ValueError, "NPU autocast"):
+                probe.require_no_amp(self.FakeTorch(error))
+
+    def test_real_cpu_torch_without_npu_backend_is_rejected(self):
+        torch = sys.modules.get("torch")
+        if torch is None or hasattr(torch, "npu"):
+            self.skipTest("needs a torch without an NPU backend registered")
+        with self.assertRaisesRegex(ValueError, "NPU autocast"):
+            probe.require_no_amp(torch)
+
+
 class JitModeTests(unittest.TestCase):
     class FakeNpu:
         def __init__(self, state=None, fail_setter=False):

@@ -303,7 +303,17 @@ def raw_bytes(torch, tensor):
 
 
 def require_no_amp(torch):
-    enabled = torch.is_autocast_enabled("npu")
+    """Require the staged runtime to answer the NPU AMP query itself.
+
+    A privateuseone/fallback answer cannot distinguish "AMP off" from "AMP state
+    unknown for this backend", and torch 2.10.0+cpu raises RuntimeError for an
+    unregistered 'npu' device. So only an explicit False on 'npu' is accepted;
+    no TypeError fallback is allowed to stand in for the real NPU state.
+    """
+    try:
+        enabled = torch.is_autocast_enabled("npu")
+    except (RuntimeError, TypeError) as exc:
+        raise ValueError("staged runtime cannot report NPU autocast state") from exc
     if enabled is not False:
         raise ValueError("could not verify non-autocast audio path")
     return enabled
