@@ -28,7 +28,8 @@ class LarryAudioLauncherTests(unittest.TestCase):
             (self.root / name).touch(mode=0o600)
         self.runtime = self.stage / "h3-variants-437-copied-runtime"
         self.runtime.mkdir(mode=0o700)
-        (self.runtime / "site").mkdir()
+        for name in ("site", "compiler"):
+            (self.runtime / name).mkdir()
         self.venv = self.stage / "h3-variants-21-cpython-20261130/venv"
         bindir = self.venv / "bin"
         bindir.mkdir(parents=True)
@@ -94,7 +95,18 @@ export PATH="/synthetic-cann/bin:$PATH"
         self.assert_refuses(self.run_fixture(env={"WORLD_SIZE": "8"}), "outside an existing worker")
         (self.runtime / "site").rename(self.runtime / "redirected")
         (self.runtime / "site").symlink_to("redirected", target_is_directory=True)
-        self.assert_refuses(self.run_fixture(), "missing staged site")
+        self.assert_refuses(self.run_fixture(), "missing canonical staged site")
+
+    def test_refuses_absent_or_redirected_compiler_tree(self):
+        compiler = self.runtime / "compiler"
+        displaced = self.runtime / "displaced-compiler"
+        # Both paths are inside this unittest's exact synthetic staged tree.
+        self.assertEqual(compiler.resolve(), compiler)
+        self.assertEqual(displaced.resolve(), displaced)
+        compiler.rename(displaced)
+        self.assert_refuses(self.run_fixture(), "missing canonical staged compiler")
+        compiler.symlink_to(displaced.name, target_is_directory=True)
+        self.assert_refuses(self.run_fixture(), "missing canonical staged compiler")
 
     def test_exact_cli_and_private_offline_environment(self):
         result = self.run_fixture(env={"PYTHONPATH": "/inherited/python", "PYTHONHOME": "/inherited/home",
@@ -108,7 +120,7 @@ export PATH="/synthetic-cann/bin:$PATH"
             "XDG_CACHE_HOME": str(self.root / "cache"), "ASCEND_CACHE_PATH": str(self.root / "cann"),
             "ASCEND_WORK_PATH": str(self.root / "cann"), "ASCEND_PROCESS_LOG_PATH": str(self.root / "log"),
             "TORCH_EXTENSIONS_DIR": str(self.root / "extensions"),
-            "PYTHONPATH": f"{self.runtime}/site:/synthetic-cann/python",
+            "PYTHONPATH": f"{self.runtime}/site:{self.runtime}/compiler:/synthetic-cann/python",
             "PATH": f"{self.venv}/bin:/synthetic-cann/bin:/usr/bin:/bin", "LD_LIBRARY_PATH": "/synthetic-cann/lib",
             "ASCEND_RT_VISIBLE_DEVICES": "0", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
             "TORCH_DEVICE_BACKEND_AUTOLOAD": "0", "TORCH_COMPILE_DISABLE": "1", "PYTHONNOUSERSITE": "1",

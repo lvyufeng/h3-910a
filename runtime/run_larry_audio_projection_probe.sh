@@ -42,7 +42,11 @@ for path in "$root"/{attempt,receipt,private-error}.json; do
   [[ ! -e $path && ! -L $path ]] || refuse 'existing experiment evidence; reconcile instead of replaying'
 done
 [[ -x $py && $(realpath -- "$py") == "$python_stage"/* ]] || refuse 'missing exact staged Python'
-[[ -d $runtime/site && $(realpath -- "$runtime/site") == "$runtime/site" && -f $cann && -r $cann ]] || refuse 'missing staged site or CANN environment'
+for component in site compiler; do
+  path="$runtime/$component"
+  [[ -d $path && -O $path && $(realpath -- "$path") == "$path" ]] || refuse "missing canonical staged $component"
+done
+[[ -f $cann && -r $cann ]] || refuse 'missing fixed CANN environment'
 for name in RANK LOCAL_RANK WORLD_SIZE H3_LARRY_OMNI_STARTUP H3_VARIANT_ID; do
   [[ -z ${!name:-} ]] || refuse 'run outside an existing worker or service environment'
 done
@@ -59,7 +63,9 @@ set +u
 source "$cann"
 set -euo pipefail
 export PATH="$venv/bin:$PATH"
-export PYTHONPATH="$runtime/site${PYTHONPATH:+:$PYTHONPATH}"
+# CANN/GE needs the pre-staged compiler Python dependencies (e.g. decorator)
+# during device initialization, even with no JIT warmup or model import.
+export PYTHONPATH="$runtime/site:$runtime/compiler${PYTHONPATH:+:$PYTHONPATH}"
 unset ASCEND_VISIBLE_DEVICES LD_PRELOAD
 export ASCEND_RT_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1

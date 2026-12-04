@@ -330,6 +330,65 @@ class JitModeTests(unittest.TestCase):
             probe.set_jit_compile_disabled(self.fake(object()), True)
 
 
+class CompilerPreflightTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.runtime = Path(temp.name).resolve()
+        self.compiler = self.runtime / "compiler"
+        self.site = self.runtime / "site"
+        self.compiler.mkdir()
+        self.site.mkdir()
+        self.enterContext(mock.patch.object(probe, "RUNTIME", self.runtime))
+        self.enterContext(mock.patch.object(sys, "path", [str(self.site), str(self.compiler)]))
+        self.enterContext(mock.patch.dict(sys.modules))
+        sys.modules.pop("decorator", None)
+        self.addCleanup(self.clear_fixture_finders)
+
+    def clear_fixture_finders(self):
+        # Reset only these synthetic directories; global invalidation may import
+        # stdlib modules while this test intentionally hides the system paths.
+        for path in (self.site, self.compiler):
+            sys.path_importer_cache.pop(str(path), None)
+
+    def test_resolves_staged_decorator_without_importing_it(self):
+        origin = self.compiler / "decorator.py"
+        origin.write_text('raise AssertionError("this module must not be imported by preflight")\n')
+        self.assertEqual(probe.check_compiler_dependency(), origin)
+        self.assertNotIn("decorator", sys.modules)
+
+    def test_rejects_missing_shadowed_or_redirected_decorator(self):
+        with self.assertRaisesRegex(ValueError, "decorator must resolve"):
+            probe.check_compiler_dependency()
+        shadow = self.site / "decorator.py"
+        shadow.touch()
+        (self.compiler / "decorator.py").symlink_to(shadow)
+        self.clear_fixture_finders()
+        with self.assertRaisesRegex(ValueError, "decorator must resolve"):
+            probe.check_compiler_dependency()
+        # A symlink in the compiler tree must not make an outside package valid.
+        with mock.patch.object(sys, "path", [str(self.compiler)]):
+            with self.assertRaisesRegex(ValueError, "decorator must resolve"):
+                probe.check_compiler_dependency()
+        self.assertNotIn("decorator", sys.modules)
+
+    def test_fails_before_checkpoint_or_device_and_leaves_a_receipt(self):
+        with (mock.patch.object(probe, "gate", return_value=self.runtime),
+              mock.patch.object(probe, "approval", return_value={"start_comment": START}),
+              mock.patch.object(probe, "pinned_assets") as assets,
+              mock.patch.object(probe, "execute") as execute,
+              mock.patch("builtins.print")):
+            self.assertEqual(probe.main(["--diagnostic-only"]), 1)
+        assets.assert_not_called()
+        execute.assert_not_called()
+        self.assertTrue((self.runtime / "attempt.json").is_file())
+        receipt = json.loads((self.runtime / "receipt.json").read_text())
+        self.assertEqual(receipt["phase"], "compiler_dependency_preflight")
+        self.assertFalse(receipt["executed"])
+        self.assertTrue(receipt["execution_incomplete"])
+        self.assertEqual(receipt["trials"], [])
+
+
 class FixtureAndDescribedScopeTests(unittest.TestCase):
     def test_describe_is_stdlib_only_unexecuted_and_not_a_real_latent(self):
         described = probe.describe()

@@ -1,8 +1,8 @@
 # Larry v4：ts-58 恢复后的真机源码与双 VAE 预检
 
-[部署主任务 #21](https://github.com/lvyufeng/h3-910a/issues/21) · [#28 实验登记](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7382714203) · 2026-12-03（北京时间）
+[部署主任务 #21](https://github.com/lvyufeng/h3-910a/issues/21) · [只读预检登记](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7382714203) · 2026-12-03 只读预检／12-04 单算子诊断（北京时间）
 
-基线 `ea7643c03bc0a1a5fbfc46661953c80d35d4ee6f`。用户单独同意本轮使用 dormant `ts-58`；只做预置源树的**原机只读预检**。没有启动 worker、提交模型作业、执行 NPU 算术或解码样片；只回传标量和摘要，没有传回私有源码、权重、激活或媒体。本地 `devbox` 没有编译、下载环境或镜像；原机使用既有 Python 3.12.16，确认 CANN 9.2.0 的环境脚本存在，未启动其运行时。仍是 **4/8 历史真 910A 有声结构冒烟、0/8 生产验收**。
+12 月 3 日的只读预检以 `ea7643c03bc0a1a5fbfc46661953c80d35d4ee6f` 为基线。用户单独同意使用 dormant `ts-58` 查看预置源树；当时未启动 worker、执行 NPU 算术或解码样片。只回传标量和摘要，没有传回私有源码、权重、激活或媒体。`devbox` 未编译或下载环境、镜像；原机使用既有 Python 3.12.16，只核 CANN 9.2.0 环境脚本存在。后续获准的 AB02 启动记录见下文。累计仍为 **4/8 有历史真 910A 有声样片、0/8 完整生产验收**。
 
 ## 主机、旧作业与现有制品
 
@@ -27,7 +27,17 @@
 
 **Project 已恢复；首轮预检因时钟偏差停在启动前。** 2026-12-04，[已授权单算子登记](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7399282895) 后现场回读 Project #10 可写、#21/#28 均 `In Progress`、执行人 `lvyufeng`、无开放的 native blocked-by。首次精确租约在管理机 UTC 02:45:10–03:45:10 有效，但目标机时钟慢约 **1 小时 55 分钟**，预检误判租约尚未开始；[对账](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7399433035)确认未建目录、未启动探针、无本实验残留，租约已释放。未修改主机时钟、Project 字段或 #11。
 
-### 可复核的诊断已经就绪，但尚未在卡上运行
+### AB02 单算子启动失败
+
+**保留租约交接修复；不把这次启动计为 Conv1d 实测。** [登记](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7399939035) · [现场结果](https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7400101530) · [实际执行提交 `d84e3dc`](https://github.com/lvyufeng/h3-910a/commit/d84e3dc14d00f6b2036f9837d970ceed0f14d2f6)。2026-12-04，目标确认 8 张 910A、物理岛 0–3／4–7，诊断仅暴露卡 0。管理机租约 UTC 03:21:06–04:01:06，实际加载前的目标 BOOTTIME 样本已过 8.732374 s，租约保守余量 2,255.279435 s，未改主机时钟。
+
+| 阶段 | 原机回执 |
+| --- | --- |
+| 音频资产 | 在原机重验 605,429,308 B checkpoint 的完整 SHA、header、配置及源码，墙钟 0.470805 s；仅物化两个 F32 投影，共 270,336 B，未出机。 |
+| 启动 | 子进程退出 1（非超时）；launcher 墙钟 20.788466 s，其中诊断 15.245285 s。CANN/GE 初始化报缺 `decorator`；原机只读核到模块已在预置 `compiler`，旧入口只接了 `site`。旧回执的 `phase=conv1d_trials` 只表示进入了执行函数，`trials=[]`；无 AMP、投影音频 dtype/数值、算子时间、显存峰值、kernel/copy/collective 或 rank-max 实测。未运行探针的 HF32/JIT 写入。 |
+| 对账与释放 | 保留私有回执。attempt SHA `eb5517d78f83a84c91107c2d2665af2873a9a438ce697875d743149371f5d0da`，receipt SHA `19d9ef8b08d991e8ef05915cacb8f96ff8ad73d04dc7e14753c510bb98f16f87`。0 个实验进程、socket、FIFO、活动 Unix 路径或 NPU 计算进程，八卡空闲；`ts-58` 租约已释放并回读。 |
+
+### 修复已通过本地回归，真机待新授权
 
 [纯标准库契约](../artifacts/deploy/variants/community/larry_audio_probe_contract.py)、[独立探针](../artifacts/deploy/variants/community/larry_audio_projection_probe.py) 与 [专用启动脚本](../runtime/run_larry_audio_projection_probe.sh) 不接入服务。原 Larry sampler、worker hook、服务启动脚本与精度门保持不变。
 
@@ -36,13 +46,13 @@
 - **判定：** 只把可识别的单行 Half 输入／FP32 参数报错且后续同步成功，计为同步类型拒绝。对缺行、后续 ACL 错误、OOM、kernel 不支持、反向 dtype 报错停止并保留回执。跨 dtype 不强转比较；重复拒绝必须是同错误类型、同输入字。用现有 torch 2.10.0+cpu 校准：有 bias 报 `Input type (c10::Half) and bias type (float) should be the same`，无 bias 报 `expected scalar type Half but found Float`。`ce9cb19` 修正了旧版漏收小写 `float`、把无 bias 的方向写反两处问题；NPU 报错文字尚未现场观测。
 - **前置条件：** `execution-gate.json` 绑定有效 #28 登记、实时 `In Progress`、脚本 SHA、原始 `ts-58`/dormant 租约 UTC、管理机校验 UTC 和目标机的 boot ID／`CLOCK_BOOTTIME` 样本。管理机读共享租约记录的时间必须在目标采样之后；探针从「到期 UTC 减管理机校验 UTC」再扣掉目标样本的**全部**已过时间，不依赖目标机墙钟，不延长租约。目标重启、样本是未来／超过 90 秒、保守余量不足 300 秒或原 TTL 超过一小时，均拒绝。交接不是授予租约，执行者仍须实时读回实际持有记录。之后才在原机校验音频 checkpoint 全量 SHA、header、源码、配置和回执。`--describe` 不读私有制品、不触卡。
 - **本地 CPU 算术：** 同一合成样本的原路径两次均被 FP32 bias 类型门拒绝，输入零字差；前扩宽和后扩宽各自重复的输入、输出均零字差。前／后扩宽之间，输入不同 **4,992/13,248** 字，Conv1d 输出不同 **845,632/847,872** 字。不是 910A 数据，不构成精度批准。JIT 进程内写入和还原都要求读回；真实预置 torch_npu 的接口响应仍待现场核实。AMP 只接受 `torch.is_autocast_enabled("npu")` 明确返回 `False`；查询报错、返回 `True` 或未知状态均停，不用无参或 CPU 状态替代。
-- **启动验证：** [启动器回归](../artifacts/deploy/variants/community/test_larry_audio_probe_launcher.py) 用合成目录和 stub 校验预置 `site`、私有日志／缓存、单卡环境、错主机／继承 worker／重投拒绝；真实 `devbox` 也被入口拒绝。[租约回归](../artifacts/deploy/variants/community/test_larry_audio_projection_probe.py) 覆盖旧格式、过期、时区、boot ID、过时／未来样本和精确五分钟边界。现有 CPU 环境 Community 全套 235 项，234 通过、1 项因缺私有 fixture 的历史 skip；未加载私有权重或执行 NPU 算术。
+- **启动验证：** 入口接上同一预置运行树的 `site:compiler`，不安装包、不引入服务 overlay。探针在读 checkpoint 或导入 `torch_npu` 前，只解析 `decorator` 的导入位置并核它确实在 `compiler` 下；模块缺失、被其它 `site` 遮盖或链接到外部都停止。回执区分依赖、制品、后端导入、设备初始化、进程精度守卫、操作数传输和 Conv1d 试验。[启动器回归](../artifacts/deploy/variants/community/test_larry_audio_probe_launcher.py) 5/5、[依赖回归](../artifacts/deploy/variants/community/test_larry_audio_projection_probe.py) 3/3；既有 CPU 环境 Community 全套 **239 项，238 通过、1 项既有 skip**。依赖回归首跑有两项因测试隐藏系统路径后全局刷新导入缓存、误触标准库 `csv` 而失败；改为只刷新合成目录的缓存后通过。修复后的 CANN 初始化仍须获准上机验证。
 
 ### 获准后的执行顺序
 
 1. **先核 Project 和授权。** 查 Project #10 的实时字段和 #28 项，确认执行人及 native blocked-by，登记本次范围并回读 `In Progress`。缺 `read:project` 时不要由本地旧回执填写状态。单独取得这次单算子 A/B 的 `ts-58` 授权，再实时只领取 `ts-58`，确认是 `ascend58`／8×910A、卡 0 空闲、无当期 CI 命中。其他 dormant/CI 机器不算替代。
 2. **新建独立目录。** 原机使用 `/home/h3-larry-audio-probe-` 加 8–32 位小写字母数字的新名称，根目录及 `home,tmp,cache,cann,log,extensions` 都为当前用户所有、权限 `0700`。只复制评审分支上的启动脚本、探针和契约三个源码文件；分别在两端对比 SHA-256。不复制权重、环境、激活或媒体。
-3. **先取目标时钟样本，再回读共享租约。** 目标端在验完拓扑和目录后取 boot ID 与 `time.clock_gettime_ns(time.CLOCK_BOOTTIME)`；管理机收到后立即从共享租约存储回读本次精确记录，再取 UTC 校验时刻。将两端样本并入 [探针规定的交接字段](../artifacts/deploy/variants/community/larry_audio_projection_probe.py#L167-L237)，在原机以 `0600` 新建 `execution-gate.json`。不得从目标墙钟换算、改写原 UTC 时间或为凑窗口手工挪动样本。只调用一次 `bash ./run_larry_audio_projection_probe.sh`。它从预置 CANN 和运行树的 `site` 启动，清掉继承的 Python／动态库路径；探针限 180 秒，另有 10 秒终止宽限。
+3. **先取目标时钟样本，再回读共享租约。** 目标端在验完拓扑和目录后取 boot ID 与 `time.clock_gettime_ns(time.CLOCK_BOOTTIME)`；管理机收到后立即从共享租约存储回读本次精确记录，再取 UTC 校验时刻。将两端样本并入 [探针规定的交接字段](../artifacts/deploy/variants/community/larry_audio_projection_probe.py#L167-L237)，在原机以 `0600` 新建 `execution-gate.json`。不得改写原租约 UTC 或手工挪动样本。只调用一次 `bash ./run_larry_audio_projection_probe.sh`。它复用 CANN、`site` 和 `compiler`，清掉继承的 Python／动态库路径；探针限 180 秒，另有 10 秒终止宽限。
 4. **对账后释放。** 退出、超时、SSH 回包丢失都先在原机对账 `attempt.json`、`receipt.json` 以及仅属该实验的进程、设备占用和 IPC。无终态不重投，也不用另建目录来掩盖未确认结果。只保留可公开的标量和摘要，私有报错、权重和激活不出机；核对无残留后释放该次租约，把结论回填 #28/#21 与 Project #10。
 
 回执只证明该次诊断的入参 dtype、实际 AMP、同步行为、逐字比较与状态恢复；不构成六步前向、双 VAE、音画或精度通过。视频另记，不用一个全局 autocast 盖住两路差异；未经独立精度决策不把任何 cast 放进服务。

@@ -273,12 +273,19 @@ def pinned_assets():
     return means, stds, read_projection(AUDIO / "model.safetensors")
 
 
-def check_module_origin(name):
+def check_module_origin(name, roots):
+    """Resolve a top-level module without importing it, and reject fallback paths."""
     spec = importlib.util.find_spec(name)
-    roots = (RUNTIME / "site", PYTHON / "lib/python3.12/site-packages")
-    if spec is None or spec.origin is None or not any(Path(spec.origin).resolve().is_relative_to(p) for p in roots):
-        raise ValueError(f"{name} must be from the pre-staged runtime")
-    return Path(spec.origin).resolve()
+    origin = None if spec is None or spec.origin is None else Path(spec.origin).resolve()
+    if origin is None or not origin.is_file() or not any(origin.is_relative_to(p) for p in roots):
+        raise ValueError(f"{name} must resolve to a file from the pre-staged runtime")
+    return origin
+
+
+def check_compiler_dependency():
+    # CANN/GE hit this dependency during AB02 initialization, before a trial.
+    # Do not import it here or fall back to a global or user-site installation.
+    return check_module_origin("decorator", (RUNTIME / "compiler",))
 
 
 def jit_compile_disabled(torch):
@@ -438,12 +445,15 @@ def compare_lanes(results):
 
 
 def execute(report, means, stds, projection):
-    origins = {name: check_module_origin(name) for name in ("torch", "torch_npu")}
+    report["phase"] = "tensor_runtime_import"
+    roots = (RUNTIME / "site", PYTHON / "lib/python3.12/site-packages")
+    origins = {name: check_module_origin(name, roots) for name in ("torch", "torch_npu")}
     import torch
     import torch_npu
 
     if (Path(torch.__file__).resolve(), Path(torch_npu.__file__).resolve()) != tuple(origins.values()):
         raise ValueError("loaded module provenance differs")
+    report["phase"] = "device_initialization"
     if torch.npu.device_count() != 1:
         raise ValueError("exactly one device should be visible")
     torch.npu.set_device(0)
@@ -452,6 +462,7 @@ def execute(report, means, stds, projection):
     if torch.distributed.is_initialized():
         raise ValueError("no distributed process group in this diagnostic")
     report.update(device="Ascend910A", torch=str(torch.__version__), torch_npu=str(torch_npu.__version__))
+    report["phase"] = "process_math_guard"
     report["npu_amp_at_entry"] = require_no_amp(torch)
     matmul, conv = torch.npu.matmul, torch.npu.conv
     old_modes = (matmul.allow_hf32, conv.allow_hf32)
@@ -471,6 +482,7 @@ def execute(report, means, stds, projection):
         report["jit_compile_disabled_during_comparison"] = True
         device = torch.device("npu", 0)
         fixture = contract.fixture_half_bytes()
+        report["phase"] = "operand_transfer"
         with torch.inference_mode():
             start = perf_counter()
             latent, weight, bias = make_inputs(torch, fixture, projection, device)
@@ -478,6 +490,7 @@ def execute(report, means, stds, projection):
             report["initial_three_transfers_and_sync_wall_ms"] = (perf_counter() - start) * 1_000
             if any(x.device != device for x in (latent, weight, bias)) or dtype_name(latent) != "float16":
                 raise ValueError("not the exact half fixture / three device operands")
+            report["phase"] = "conv1d_trials"
             results = {name: trial(torch, name, where, latent, weight, bias, means, stds, report) for name, where in LANES}
             report["same_terminal_half_bytes_verified"] = raw_bytes(torch, latent) == fixture
             if not report["same_terminal_half_bytes_verified"]:
@@ -516,15 +529,18 @@ def main(argv=None):
         raise FileExistsError("do not overwrite a past result")
     attestation = {"host": HOST, "pid": os.getpid(), "fixture_half_sha256": plan["fixture_half_sha256"], **approval(root)}
     write_new(root / "attempt.json", attestation)
-    report = {**plan, "attempt": attestation, "trials": [], "phase": "pinned_assets",
+    report = {**plan, "attempt": attestation, "trials": [], "phase": "compiler_dependency_preflight",
               "full_vae_or_av_executed": False, "dit_forwards": 0, "weights_or_activations_exported": False,
               "scope_limits": {"rank_max": None, "actual_kernel_or_copy_trace": None, "distributed_group": False,
                                "timings_are_single_process_wall_not_cuda_or_acl_event_times": True}}
     t0 = perf_counter()
     try:
+        check_compiler_dependency()
+        report.update(staged_decorator_origin_verified=True, phase="pinned_assets")
+        asset_start = perf_counter()
         means, stds, projection = pinned_assets()
-        report.update(asset_verification_wall_s=perf_counter() - t0, on_host_checkpoint_sha256_verified=True,
-                      materialized_projection_bytes=sum(map(len, projection.values())), phase="conv1d_trials")
+        report.update(asset_verification_wall_s=perf_counter() - asset_start, on_host_checkpoint_sha256_verified=True,
+                      materialized_projection_bytes=sum(map(len, projection.values())))
         execute(report, means, stds, projection)
         report.update(executed=True, phase="completed_awaiting_review")
         rc = 0  # Receipt collection is success, not parity, adoption or deployability.
