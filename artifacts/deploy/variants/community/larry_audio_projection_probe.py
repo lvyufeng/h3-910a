@@ -8,7 +8,7 @@ here enables a new cast in Larry, imports model code, or starts a service.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import hashlib
 import importlib.util
 import json
@@ -20,6 +20,7 @@ import socket
 import stat
 import struct
 import sys
+import time
 from time import perf_counter
 
 if __package__:
@@ -36,6 +37,9 @@ RUNTIME = HOME / "h3-variants-437-copied-runtime"
 PYTHON = HOME / "h3-variants-21-cpython-20261130/venv"
 MODEL = HOME / "h3-variants-437-fl2va-source"
 AUDIO = MODEL / "FL2VA/audio_vae"
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+MIN_REMAINING_NS = 300 * 10**9
+MAX_HANDOFF_AGE_NS = 90 * 10**9
 TREE_REVISION = "0919fb684102ef115126612f3fbb84d1027e7317"
 TREE_MANIFEST_SHA = "27505a455257e52ba4d56757ab849e8480a4f21b1cfeaa1ffae4035ed6859eb9"
 MODEL_BYTES = 605_429_308
@@ -160,9 +164,20 @@ def small_pin(path, expected):
     return data
 
 
-def check_execution_gate(value, *, now, runner_sha, contract_sha):
-    """Check a controller's attestation, not a substitute for the real lease."""
-    fields = {"scope", "start_comment", "project_in_progress_verified", "lease", "runner_sha256", "contract_sha256"}
+def read_boot_clock():
+    """Sample elapsed time including suspend; never consult the host wall clock."""
+    return BOOT_ID.read_text(encoding="ascii").strip(), time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+def check_execution_gate(value, *, boot_id, boottime_ns, runner_sha, contract_sha):
+    """Check the attestation, not the authority to take a lease.
+
+    The target samples BOOTTIME *before* the controller verifies the live
+    lease. Subtracting the full sample age thus conservatively bounds the
+    remaining time without comparing the machines' wall clocks.
+    """
+    fields = {"scope", "start_comment", "project_in_progress_verified", "lease", "lease_clock",
+              "runner_sha256", "contract_sha256"}
     if type(value) is not dict or set(value) != fields:
         raise ValueError("missing exact execution handoff fields")
     comment = value["start_comment"]
@@ -171,32 +186,52 @@ def check_execution_gate(value, *, now, runner_sha, contract_sha):
             or not re.fullmatch(r"https://github\.com/lvyufeng/h3-910a/issues/28#issuecomment-[1-9][0-9]{0,15}", comment)
             or value["runner_sha256"] != runner_sha or value["contract_sha256"] != contract_sha):
         raise ValueError("need the verified start comment, Project status and script pins")
-    lease = value["lease"]
+    lease, clock = value["lease"], value["lease_clock"]
     if (type(lease) is not dict or set(lease) != {"host", "pool", "claimed_at", "expires_at"}
             or (lease["host"], lease["pool"]) != ("ts-58", "dormant")
             or any(type(lease[k]) is not str for k in ("claimed_at", "expires_at"))):
         raise ValueError("need the exact freshly granted ts-58 lease")
+    if (type(clock) is not dict or set(clock) != {"controller_verified_at", "target_boot_id", "target_boottime_ns"}
+            or type(clock["controller_verified_at"]) is not str
+            or type(boot_id) is not str
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot_id)
+            or clock["target_boot_id"] != boot_id
+            or type(clock["target_boottime_ns"]) is not int or type(boottime_ns) is not int):
+        raise ValueError("need a controller UTC handoff bound to this target boot")
+    anchor = clock["target_boottime_ns"]
+    age = boottime_ns - anchor
+    if anchor < 0 or not 0 <= age <= MAX_HANDOFF_AGE_NS:
+        raise ValueError("target BOOTTIME sample is future or stale; do not launch")
     try:
-        start, end = (datetime.fromisoformat(lease[k]) for k in ("claimed_at", "expires_at"))
+        start, end, verified = map(datetime.fromisoformat, (
+            lease["claimed_at"], lease["expires_at"], clock["controller_verified_at"],
+        ))
     except ValueError as exc:
-        raise ValueError("lease timestamps must be ISO-8601") from exc
-    if (any(t.utcoffset() != timedelta(0) for t in (now, start, end)) or start > now
-            or end - now < timedelta(minutes=5) or end - start > timedelta(hours=1)):
-        raise ValueError("lease must be active UTC with at least five minutes and a bounded TTL")
-    return {"start_comment": comment, "lease_claimed_at": lease["claimed_at"], "lease_expires_at": lease["expires_at"]}
+        raise ValueError("lease and verification timestamps must be ISO-8601") from exc
+    if (any(t.utcoffset() != timedelta(0) for t in (verified, start, end)) or start > verified
+            or end - start > timedelta(hours=1)):
+        raise ValueError("controller must verify an active UTC lease with a bounded TTL")
+    remaining = ((end - verified) // timedelta(microseconds=1)) * 1000 - age
+    if remaining < MIN_REMAINING_NS:
+        raise ValueError("lease must have at least five minutes after elapsed handoff time")
+    return {"start_comment": comment, "lease_claimed_at": lease["claimed_at"], "lease_expires_at": lease["expires_at"],
+            "lease_clock_basis": "controller_utc_minus_target_boottime_age",
+            "lease_controller_verified_at": clock["controller_verified_at"],
+            "lease_handoff_age_ns": age, "lease_remaining_lower_bound_ns": remaining}
 
 
 def approval(root):
     with regular(root / "execution-gate.json") as f:
         st = os.fstat(f.fileno())
-        fingerprint(st)
+        before = fingerprint(st)
         if st.st_mode & 0o077 or not 0 < st.st_size <= 4096:
             raise ValueError("execution handoff must be owner-private and bounded")
         raw = f.read(4097)
-        if len(raw) != st.st_size:
+        if len(raw) != st.st_size or before != fingerprint(os.fstat(f.fileno())):
             raise ValueError("execution handoff changed while reading")
     runner_sha, contract_sha = sha(Path(__file__).read_bytes()), sha(Path(contract.__file__).read_bytes())
-    return check_execution_gate(json.loads(raw), now=datetime.now(timezone.utc),
+    boot_id, boottime_ns = read_boot_clock()
+    return check_execution_gate(json.loads(raw), boot_id=boot_id, boottime_ns=boottime_ns,
                                 runner_sha=runner_sha, contract_sha=contract_sha) | {
         "runner_sha256": runner_sha, "contract_sha256": contract_sha,
     }

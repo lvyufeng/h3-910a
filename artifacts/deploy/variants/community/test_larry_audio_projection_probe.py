@@ -24,6 +24,9 @@ sys.modules[spec.name] = probe
 spec.loader.exec_module(probe)
 
 NOW = datetime(2026, 12, 4, 0, 30, tzinfo=timezone.utc)
+BOOT = "13ef8ef0-5f4a-4f6a-86a6-5102e9c2aa8f"
+SECOND = 10**9
+ANCHOR = 123_000 * SECOND
 RUNNER = "a" * 64
 CONTRACT = "b" * 64
 START = "https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7383857897"
@@ -35,20 +38,55 @@ def lease(**changes):
     return value | changes
 
 
+def clock(**changes):
+    return {"controller_verified_at": NOW.isoformat(), "target_boot_id": BOOT,
+            "target_boottime_ns": ANCHOR} | changes
+
+
 def handoff(**changes):
     return {"scope": probe.SCOPE, "start_comment": START, "project_in_progress_verified": True,
-            "lease": lease(), "runner_sha256": RUNNER, "contract_sha256": CONTRACT} | changes
+            "lease": lease(), "lease_clock": clock(), "runner_sha256": RUNNER, "contract_sha256": CONTRACT} | changes
 
 
 class ExecutionGateTests(unittest.TestCase):
     def accept(self, value, **kw):
-        return probe.check_execution_gate(value, now=NOW, runner_sha=RUNNER, contract_sha=CONTRACT, **kw)
+        args = {"boot_id": BOOT, "boottime_ns": ANCHOR + 7 * SECOND, "runner_sha": RUNNER, "contract_sha": CONTRACT}
+        return probe.check_execution_gate(value, **(args | kw))
 
     def test_exact_active_ts58_dormant_handoff_is_accepted_and_summarized(self):
         self.assertEqual(self.accept(handoff()), {
             "start_comment": START, "lease_claimed_at": lease()["claimed_at"],
-            "lease_expires_at": lease()["expires_at"],
+            "lease_expires_at": lease()["expires_at"], "lease_controller_verified_at": NOW.isoformat(),
+            "lease_clock_basis": "controller_utc_minus_target_boottime_age",
+            "lease_handoff_age_ns": 7 * SECOND, "lease_remaining_lower_bound_ns": 2993 * SECOND,
         })
+
+    def test_no_expiry_extension_and_five_minute_boundary(self):
+        value = handoff(lease=lease(expires_at=(NOW + timedelta(seconds=307)).isoformat()))
+        self.assertEqual(self.accept(value)["lease_remaining_lower_bound_ns"], 300 * SECOND)
+        with self.assertRaisesRegex(ValueError, "at least five minutes"):
+            self.accept(value, boottime_ns=ANCHOR + 7 * SECOND + 1)
+
+    def test_rejects_stale_samples_and_other_boots(self):
+        for kw in ({"boottime_ns": ANCHOR - 1}, {"boottime_ns": ANCHOR + 90 * SECOND + 1},
+                   {"boot_id": "13ef8ef0-5f4a-4f6a-86a6-5102e9c2aa90"}, {"boottime_ns": True}):
+            with self.subTest(kw=kw), self.assertRaises(ValueError):
+                self.accept(handoff(), **kw)
+        for values in (None, {}, clock(target_boottime_ns=True), clock(target_boottime_ns=-1),
+                       clock(controller_verified_at=1), clock(controller_verified_at="2026-12-04T08:30:00+08:00"),
+                       clock(controller_verified_at=(NOW - timedelta(hours=1)).isoformat())):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                self.accept(handoff(lease_clock=values))
+        legacy = handoff()
+        legacy.pop("lease_clock")
+        with self.assertRaises(ValueError):
+            self.accept(legacy)
+
+    def test_target_clock_queries_only_boot_identity_and_boottime(self):
+        with mock.patch.object(probe, "BOOT_ID") as path, mock.patch.object(probe.time, "clock_gettime_ns", return_value=ANCHOR) as read_time:
+            path.read_text.return_value = BOOT + "\n"
+            self.assertEqual(probe.read_boot_clock(), (BOOT, ANCHOR))
+            read_time.assert_called_once_with(probe.time.CLOCK_BOOTTIME)
 
     def test_rejects_unverified_project_wrong_comment_and_stale_script_pins(self):
         for changes in ({"project_in_progress_verified": False}, {"project_in_progress_verified": 1},
@@ -84,12 +122,8 @@ class ExecutionGateTests(unittest.TestCase):
             root.chmod(0o700)
             path = root / "execution-gate.json"
             path.write_text(json.dumps(handoff()))
-            live = datetime.now(timezone.utc)
-            fresh = handoff(lease={"host": "ts-58", "pool": "dormant",
-                                   "claimed_at": (live - timedelta(minutes=10)).isoformat(),
-                                   "expires_at": (live + timedelta(minutes=50)).isoformat()})
-            path.write_text(json.dumps(fresh))
-            with mock.patch.object(probe, "sha", side_effect=(RUNNER, CONTRACT) * 2):
+            with (mock.patch.object(probe, "sha", side_effect=(RUNNER, CONTRACT) * 2),
+                  mock.patch.object(probe, "read_boot_clock", return_value=(BOOT, ANCHOR + 7 * SECOND))):
                 for mode in (0o600, 0o400):
                     path.chmod(mode)
                     self.assertEqual(probe.approval(root)["runner_sha256"], RUNNER)
