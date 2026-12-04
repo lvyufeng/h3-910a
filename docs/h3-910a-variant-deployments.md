@@ -25,7 +25,7 @@
 
 ## 续跑顺序
 
-- **Larry [#28](https://github.com/lvyufeng/h3-910a/issues/28)**：[ts-58 只读预检](h3-910a-larry-ts58-preflight.md)已核最终预置解包、两路 VAE 调用和首个音频投影的 FP32 文件头。下一次获准租约下先对照实际张量 dtype、autocast 与首个音频算子；终态扩宽需要单列对照和精度决策。再用新作业验修复后的 FP32 indexed write、八 rank 六次真实前向、双 VAE 与完整有声片；标准尺寸按[四格回执](h3-910a-mux-vsa-larry-preflight.md)另行审查准入、实际 padding 和显存。旧失败请求不重投。
+- **Larry [#28](https://github.com/lvyufeng/h3-910a/issues/28)**：[ts-58 只读预检与执行交接](h3-910a-larry-ts58-preflight.md)已核最终解包、两路 VAE 接线和首个音频投影的 FP32 文件头。下一步是在 Project #10 恢复读写、另获明确授权并拿到有效租约后，先跑[独立音频 Conv1d 诊断](../runtime/run_larry_audio_projection_probe.sh)，验证原路径的 dtype／autocast、同步行为和扩宽顺序的字差；不把单算子结果视为 VAE／精度通过。经独立精度决定后，再用新作业验 FP32 indexed write、八 rank 六次真实前向、双 VAE 与完整有声片。标准尺寸按[四格回执](h3-910a-mux-vsa-larry-preflight.md)另验，旧失败请求不重投。
 - **Pika [#24](https://github.com/lvyufeng/h3-910a/issues/24)**：公开 Omni 的 [FL2VA 首末帧](../artifacts/deploy/variants/pika/pika_fl2va_native_cpu.py)和 [Ref2VA 单图](../artifacts/deploy/variants/pika/pika_ref2va_native_cpu.py)均有独立 CPU 接线，保留各自的条件精度和 Pika 加噪。下一步分别核对私有首末帧 producer、单图 FP32 producer、独立 trunk 和各自 adapter 命中；不借用 Pika T2VA 或 Singularity 的回执。
 - **LightX2V [#22](https://github.com/lvyufeng/h3-910a/issues/22)**：v1.0 [文本探针](../artifacts/deploy/variants/lightx2v/runtime_overlay/text_repeat_probe.py#L194)已修正对 `VLLM_OMNI_910A_TEXT_HF_MATH` 的误拒绝。下次实测核对实际绑定、输入和 stream，再分开验证同条件的 DiT、VAE。v1.2 独立定位，不照搬 v1.0 结论。
 - **HyperFlow [#23](https://github.com/lvyufeng/h3-910a/issues/23)**：[六步 CPU 轨迹](../artifacts/deploy/variants/hyperflow/hyperflow_cpu_trajectory.py#L77)核对 `(t,r)`、双路 Euler 和只更新目标行；[同形状归因与 TP2 复验门](h3-910a-tp2-ref2va-preflight.md)区分重复、padding、局部舍入和上投影。实机仍须核对实际 scheduler、padding、输入生产者和双 VAE，不能从 CPU 差值推断 HCCL 根因。

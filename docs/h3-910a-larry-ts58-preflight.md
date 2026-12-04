@@ -29,41 +29,21 @@
 
 ### 可复核的诊断已经就绪，但尚未在卡上运行
 
-[纯标准库契约](../artifacts/deploy/variants/community/larry_audio_probe_contract.py)、[独立探针](../artifacts/deploy/variants/community/larry_audio_projection_probe.py) 与 [探针回归](../artifacts/deploy/variants/community/test_larry_audio_projection_probe.py) 只新增于社区档目录，没有改动 Larry 的 sampler、worker hook、私有启动脚本或服务配置。
+[纯标准库契约](../artifacts/deploy/variants/community/larry_audio_probe_contract.py)、[独立探针](../artifacts/deploy/variants/community/larry_audio_projection_probe.py) 与 [专用启动脚本](../runtime/run_larry_audio_projection_probe.sh) 不接入服务。原 Larry sampler、worker hook、服务启动脚本与精度门保持不变。
 
 - **范围：** 仅取原机音频 VAE 权重里的 `dec_in_proj.weight` F32 `[2048,32,1]` 与 `dec_in_proj.bias` F32 `[2048]`，用固定合成 Half `[2,32,207]`（SHA `1fdadf032c9c6d09e814bd667fedab86a369c57f2936d8db0f1d4d0e8a9dbcdf`，不是真实 Larry 末态）跑单进程、物理卡 0 的 Conv1d。不加载 EMA、FL2VA 其它权重，不建 DiT/TP，不运行完整 VAE 或成片，权重与激活不出机。
 - **六次有序试验：** 原路径、反归一化前扩宽、反归一化前扩宽重复、反归一化后扩宽、反归一化后扩宽重复、原路径再次。每条都记录入参/参数 dtype、实际 NPU AMP 状态、单进程墙钟和本进程 allocator 峰值；试验后核对 Half 样本逐字未变，并把 HF32 与 JIT 进程开关恢复到入场值。
-- **判定只收窄，不放宽：** 只有完整的单行 Half 输入／F32 参数同步类型拒绝才算原假设成立；缺行、带后续 ACL 报错、OOM、kernel 不支持、反向 dtype 报错一律按未判定处理并停。跨 dtype 不做任何 cast 来拼比较，原路径成功与两条扩宽路径只按各自 dtype 逐字比较；重复性要求同状态、同错误种类且输入零字差。方向与拼写已用本仓库既有 CPU 环境（torch 2.10.0+cpu）实测校准：Half 输入配 F32 权重与 F32 bias 报 `Input type (c10::Half) and bias type (float) should be the same`，无 bias 时报 `expected scalar type Half but found Float`（`expected` 是输入 dtype）；反向的 F32 输入配 Half 参数（`expected scalar type Float but found Half` 等）不是证据。上一版正则把方向写反且只认大写 `Float`，真机原路径的拒绝会识别不到而直接中止，已在 `ce9cb19` 修正。
-- **前置条件：** 探针 `--diagnostic-only` 会先核执行交接（已核的 #28 起始评论、Project In Progress、脚本 SHA）与**新鲜** `ts-58`/dormant 租约，再原机重验 checkpoint 全量 SHA、header、源码/config/回执 pins。任何不满足即不执行；`--describe` 是纯 CPU 路径，永不触卡。
-- **本地已验：** 用已有的本地 CPU 环境（无安装）跑通契约 21、探针 21、community 目录全量发现 224 项（1 项为历史上缺私有 source fixture 的既有 skip）。回归曾暴露三处真问题并已修正：租约字段类型异常此前抛 `TypeError` 而非拒绝；类型门只看首行会误收后续 ACL 报错的异步失败；类型门方向写反且只认大写 `Float`，真机原路径拒绝会漏判。另有 `execute()` 曾绕过 JIT 守卫直接调 `torch.npu.set_compile_mode`，API 缺失时会抛 `AttributeError` 而非明确失败，已改为走守卫。新增的六条试验路径用例用**真实 torch conv1d**（合成 FP32 参数、固定 Half 样本）在 CPU 上跑通：原路径两次均以 `input_bias_type_mismatch` 被拒且输入零字差，扩宽前／后各自重复零字差，扩宽前 vs 扩宽后在输入 4992/13248 字、输出 845632/847872 字上均不同（与 R5 合成 VAE 交接记录的"先后扩宽不等价"一致）。这是 CPU 算术，不是本机 checkpoint、不是 910A 结果、也不构成精度批准；`executed: false`。
+- **判定：** 只把可识别的单行 Half 输入／FP32 参数报错且后续同步成功，计为同步类型拒绝。对缺行、后续 ACL 错误、OOM、kernel 不支持、反向 dtype 报错停止并保留回执。跨 dtype 不强转比较；重复拒绝必须是同错误类型、同输入字。用现有 torch 2.10.0+cpu 校准：有 bias 报 `Input type (c10::Half) and bias type (float) should be the same`，无 bias 报 `expected scalar type Half but found Float`。`ce9cb19` 修正了旧版漏收小写 `float`、把无 bias 的方向写反两处问题；NPU 报错文字尚未现场观测。
+- **前置条件：** 探针从 `execution-gate.json` 校验 #28 实验登记、已回读的 Project 状态、两个脚本的 SHA 与 `ts-58`/dormant 租约时间；这是执行方出具的交接，不代替独立查核授权、Project 或实时租约。随后才在原机校验音频 checkpoint 全量 SHA、header、源码、配置和回执。`--describe` 仅输出计划，不读私有制品、不触卡。
+- **本地 CPU 算术：** 同一合成样本的原路径两次均被 FP32 bias 类型门拒绝，输入零字差；前扩宽和后扩宽各自重复的输入、输出均零字差。前／后扩宽之间，输入不同 **4,992/13,248** 字，Conv1d 输出不同 **845,632/847,872** 字。不是 910A 数据，不构成精度批准。JIT 进程内写入和还原都要求读回；真实预置 torch_npu 的接口响应仍待现场核实。AMP 只接受 `torch.is_autocast_enabled("npu")` 明确返回 `False`；查询报错、返回 `True` 或未知状态均停，不用无参或 CPU 状态替代。
+- **启动验证：** [专用回归](../artifacts/deploy/variants/community/test_larry_audio_probe_launcher.py) 用合成目录和 stub 校验预置 `site` 接线、私有日志／缓存、单卡环境、错主机／继承 worker／重投拒绝。第一次回归的测试外壳误把 launcher 路径传成参数，按正确 argv 复测 **4/4**。在现有 CPU 环境跑 Community 全套：**232 项，231 通过、1 历史 skip**；真实 `devbox` 也在阶段入口被拒绝。没有加载私有权重，没有 NPU 执行、实测时延、HBM、collective 或媒体，`executed: false`。
 
-Project 恢复读写并另获批准后，按下列固定步骤执行；未获批准前不创建 run 根、不领租约、不触卡。
+### 获准后的执行顺序
 
-```bash
-# 仅在已取得新鲜 ts-58 租约、Project 已登记 In Progress 之后：
-root=/home/h3-larry-audio-probe-<new-id>          # 新目录，chmod 700
-install -m 700 -d "$root" "$root"/{home,tmp,cache,cann,log,extensions}
-# 把探针与契约两个文件放入 $root 并在 devbox 记录它们的 SHA
-cat > "$root/execution-gate.json" <<EOF
-{"scope":"larry_first_audio_projection_only",
- "start_comment":"https://github.com/lvyufeng/h3-910a/issues/28#issuecomment-7383857897",
- "project_in_progress_verified":true,
- "lease":{"host":"ts-58","pool":"dormant","claimed_at":"<UTC>","expires_at":"<UTC>"},
- "runner_sha256":"<sha256 larry_audio_projection_probe.py>",
- "contract_sha256":"<sha256 larry_audio_probe_contract.py>"}
-EOF
-chmod 600 "$root/execution-gate.json"
-cd "$root"
-export HOME="$root/home" TMPDIR="$root/tmp" XDG_CACHE_HOME="$root/cache" \
-       ASCEND_CACHE_PATH="$root/cann" ASCEND_WORK_PATH="$root/cann" \
-       ASCEND_PROCESS_LOG_PATH="$root/log" TORCH_EXTENSIONS_DIR="$root/extensions" \
-       ASCEND_RT_VISIBLE_DEVICES=0 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
-       TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1
-unset RANK LOCAL_RANK WORLD_SIZE LD_PRELOAD ASCEND_VISIBLE_DEVICES
-source /usr/local/Ascend/cann-9.2.0/set_env.sh
-exec /home/h3-variants-21-cpython-20261130/venv/bin/python -s -B \
-     "$root/larry_audio_projection_probe.py" --diagnostic-only
-```
+1. **先核 Project 和授权。** 查 Project #10 的实时字段和 #28 项，确认执行人及 native blocked-by，登记本次范围并回读 `In Progress`。缺 `read:project` 时不要由本地旧回执填写状态。单独取得这次单算子 A/B 的 `ts-58` 授权，再实时只领取 `ts-58`，确认是 `ascend58`／8×910A、卡 0 空闲、无当期 CI 命中。其他 dormant/CI 机器不算替代。
+2. **新建独立目录。** 原机使用 `/home/h3-larry-audio-probe-` 加 8–32 位小写字母数字的新名称，根目录及 `home,tmp,cache,cann,log,extensions` 都为当前用户所有、权限 `0700`。只复制评审分支上的启动脚本、探针和契约三个源码文件；分别在两端对比 SHA-256。不复制权重、环境、激活或媒体。
+3. **写入实测交接再启动。** 用本次真实 #28 登记 URL、实时租约、刚核的 Project 状态和脚本 SHA 生成 [探针规定的交接字段](../artifacts/deploy/variants/community/larry_audio_projection_probe.py#L163-L202)，保存为目录内权限 `0600` 的 `execution-gate.json`。租约用 UTC，期限不超过一小时，开始时至少余五分钟。进入该新目录，仅调用 `bash ./run_larry_audio_projection_probe.sh` 一次。它从已有 CANN 环境启动并显式接入既有运行树的 `site`，不会读入继承的 Python／动态库路径；探针限 180 秒，另留 10 秒终止宽限。
+4. **对账后释放。** 退出、超时、SSH 回包丢失都先在原机对账 `attempt.json`、`receipt.json` 以及仅属该实验的进程、设备占用和 IPC。无终态不重投，也不用另建目录来掩盖未确认结果。只保留可公开的标量和摘要，私有报错、权重和激活不出机；核对无残留后释放该次租约，把结论回填 #28/#21 与 Project #10。
 
 回执只证明该次诊断的入参 dtype、实际 AMP、同步行为、逐字比较与状态恢复；不构成六步前向、双 VAE、音画或精度通过。视频另记，不用一个全局 autocast 盖住两路差异；未经独立精度决策不把任何 cast 放进服务。
 
