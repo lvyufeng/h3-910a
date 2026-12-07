@@ -244,18 +244,21 @@ INT_FIELDS = frozenset("""
     handoff_age_ns lease_remaining_lower_bound_ns model_forwards collectives
     format bytes sequence sentinel launch_rc sync_rc sentinel_words_remaining words mismatching_i32_words
     max_abs_i32_difference staging_h2d_payload_bytes sentinel_h2d_bytes readback_d2h_bytes
-    input_audit_d2h_bytes peak_allocated_bytes peak_reserved_bytes
-    writeback_instruction_lines mmad_instruction_lines error_code timeout_marker
+    input_prelaunch_d2h_bytes input_audit_d2h_bytes peak_allocated_bytes peak_reserved_bytes sentinel_prelaunch_d2h_bytes
+    writeback_instruction_lines ub_to_gm_instruction_lines elf_kernel_text_bytes
+    witness_positive_i32 witness_negative_i32 mmad_instruction_lines error_code timeout_marker
 """.split())
 BOOL_FIELDS = frozenset("""
     ok passed completed exact_accumulator_match timeout_marker timed_out no_replay launched compiled executed
     compare_ok kernel_dispatched precision_accepted model_asset_loaded service_started amp_enabled
     tik_matmul_s8s8s32_capability process_math_modes_restored build_cce_returned explicit_five_gm_abi_verified registration_nonnull
-    repeat_i32_words_identical operands_unchanged signed_witness_match
+    repeat_i32_words_identical operands_unchanged signed_witness_match registered_from_sealed_bytes
+    input_prelaunch_exact sentinel_prelaunch_exact
 """.split())
 TIME_FIELDS = frozenset("""
     wall_s elapsed_s build_s launch_s compile_s run_s kernel_s diagnostic_wall_s build_wall_s registration_wall_s
     staging_h2d_wall_s sentinel_h2d_and_sync_wall_s launch_and_sync_wall_s readback_wall_s
+    input_prelaunch_d2h_wall_s sentinel_prelaunch_d2h_wall_s input_audit_d2h_wall_s
 """.split())
 TOKEN_FIELDS = frozenset("""
     phase scope status error_type error_code dtype stage torch torch_npu tbe_initial_full_soc actual_compile_full_soc actual_compile_arch

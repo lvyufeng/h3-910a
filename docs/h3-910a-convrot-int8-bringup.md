@@ -23,7 +23,7 @@
 ## 离线交付与第一道真机门
 
 1. [标量 oracle](../artifacts/deploy/variants/convrot/quant_oracle.py#L48-L124)在 `M=8,K=256,N=32` 用 Python 精确整数累加，独立检查 FP32 每行/每输出通道 scale 与小端 FP16 字；[旋转/量化助手](../artifacts/deploy/variants/convrot/quant_oracle.py#L132-L208)采用合成舍入规则，不是生产契约。[TIK emitter](../artifacts/deploy/variants/convrot/tik_i8_micro.py)只描述固定 `16×256×32` 和 `16×2048×32` 的 I8→I32 核及打包/回读比较，**没有 BuildCCE、SDK 导入或执行入口**。后一形状有 `±33,032,065` 两个奇数见证；若 INT32 中途经浮点单精度，至少会出现字差。`--describe` 只返回形状与合成摘要。
-2. **执行边界。** `ts-58` (`ascend58`) 物理卡 0，40 分钟新租约、90 s 只读预检、一次私有构建/执行总预算 300 s + 10 s 终止宽限。每次都需单独授权、登记、live `FREE` 租约与 BOOTTIME 交接；核实真 910A、预置 Python/`site:compiler`/CANN 9.2.0、编译目标、卡可见性及 [五 GM 启动器](../runtime/run_convrot_i8_micro.sh)所复用的 bridge SHA。不改时钟、SoC 表或共享 SDK；没有可核 ABI 即停，不换机、不下载环境。A01 已用完其一次性授权，不能重跑。
+2. **执行边界。** 按 [2026-12-07 常设授权](https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7476045052)，仅同一 `ts-58`（`ascend58`，dormant）物理卡 0、同一对合成整数形状无需逐次询问。仍需新实验 ID、GitHub 登记、40 分钟 live `FREE` 租约、90 s 只读预检和 BOOTTIME 交接；私有构建/执行限一次 300 s + 10 s 终止宽限。核实真 910A、预置 Python/`site:compiler`/CANN 9.2.0、卡可见性及 [五 GM 启动器](../runtime/run_convrot_i8_micro.sh)所复用的 bridge SHA。不改时钟、SoC 表或共享 SDK，不换机、不下载环境，不重放不确定的尝试。这个授权不含其他主机或卡、真实权重、整模、并发、现网及精度变更。
 3. **通过条件。** 先检查实际 device ELF 与 MMAD/写回、参数顺序确为两个 I8 输入、两个有界未使用参数、I32 输出；不假定编译器保留未用形参。再判同步结果、两次各 512 个累加 I32 字全等与两枚奇数见证，无 FP16/BF16/CPU GEMM 或 residual/bias。原机保留对象 SHA、kernel/copy 命中、冷/重复墙钟、allocator、失败分类和退出清理结果。差一字或无法证明整数核就停，不按成片进度记分，不重启或重放不确定的尝试。
 4. 仅整数诊断过门后，再规划**同一 SHA 的 QKV/FFN 单个真形状**对照，包括 4090/NPU 旋转、q、scale、整数输出和 epilogue；真实摄入的量化文件不能在控制机中继。之后同输入、同有效 NFE 比一条有声片，确认运动、首尾帧控制和语音，再做 `1/2/4/8` 副本的合格出片/小时及 P95。硬件/精度可行性不代表音画通过，端到端胜负也不由微型 GEMM 决定。
 
@@ -40,7 +40,9 @@
 
 [离线修正](../artifacts/deploy/variants/convrot/run_i8_micro.py#L79-L121)只给**新生成的**对象／JSON／CCE 使用有界读取：固定 `0700`、同一属主的根，逐级拒绝符号链接、跨文件系统及组／他人可写路径；文件须同属主、单硬链接、常规文件，读前后 inode/大小/时间戳稳定。因此允许根内 `0644` 的编译产物；源码和交接仍独立要求 `0600`，五槽签名、设备指令和 I32 逐字门槛仍在。`0644` 是回归用例，不是 A01 实测文件权限。定向离线 **47/47**、既有视频评测 **230/230**，包含合成 CCE 验证通过／拒绝错误输出 dtype；未在卡上复验修正。
 
-**下一关仍待单独授权。** 若批准 A02，可先只读查 A01 留在原机的产物属性；用新实验 ID、独立登记和新租约验证读取/签名，再做同两块整数对照。失败依然不自动重试，不进入真实 H3 权重、模型音画或八卡吞吐。
+**A01 事后只读查实。** [静态回执](../artifacts/deploy/variants/convrot/ts58_a01_static_readback.json)表明 `.o`、`.json`、`.cce` 都是执行用户持有的 `0640`，且在 `0700` 根内；原 A01 首次读取的是 `.o`，因此是诊断器的权限规则拒绝，不是 SDK 构建失败。留存对象是 `elf64-hiipu` 的 `ET_EXEC`，sidecar SHA 匹配；真实设备入口的 `.text` 范围 448 B，包含两条 `MMAD.s8`、一条 `MOV_L0C32_TO_UB` 和一条 `MOV_UB_TO_OUT`。生成 CCE 明确为两个精确 I8 输入、两个未使用的辅助指针，最后一个为 I32 输出。只读核验期间没有初始化 NPU、注册或发射内核。
+
+**A02 的改动。** 新运行使用独立 ID `i820261207a02`。不依赖反汇编器显示的入口标签：按 ELF 符号表绑定唯一入口区间，核对该范围的签名、实际 `MMAD.s8` 和两段写回；反汇编和运行时注册读取同一份封印字节。发射前回读 I8 操作数、每次回读 512 字 I32 哨兵，防止把失败的覆盖或上一次残留输出当成通过。该门已用 A01 留存产物只读验过；A02 仍须分别验证两种实际构建和四次执行。离线 **50/50**、既有视频评测 **230/230**。不进入真实 H3 权重、模型音画或八卡吞吐。
 
 ```bash
 python3 -B -S -m unittest discover -s artifacts/deploy/variants/convrot -v

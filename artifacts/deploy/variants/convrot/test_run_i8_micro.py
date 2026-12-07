@@ -21,9 +21,43 @@ BOOT = "12345678-1234-1234-1234-123456789abc"
 NAME = "h3_convrot_i8_m16_k256_n32"
 SYMBOL = NAME + "__kernel0"
 CCE = (f'extern "C" __global__ __aicore__ void {SYMBOL}(' +
-       ", ".join(f'__gm__ {dt}* __restrict__ {name}' for name, dt in zip(p.ENTRY_NAMES, ("int8_t",) * 4 + ("int32_t",))) + ') { }')
-DIS = (f'k.o: file format elf64-hiipu\nDisassembly of section .text:\n00000000 <{SYMBOL}>:\n'
-       '       0:    00 00 00 00   MMAD x0 x1\n       4:    00 00 00 00   MOV_L0C32_TO_UB x0 x1\n')
+       ", ".join(f'__gm__ {dt}* __restrict__ {name}' for name, dt in zip(p.ENTRY_NAMES, ("int8_t",) * 4 + ("int32_t",))) + ''' ) {
+  copy_gm_to_cbuf(l1a, (__gm__ int8_t *) x_gm, 0, 1, 128, 0, 0);
+  copy_gm_to_cbuf(l1b, (__gm__ int8_t *) w_gm, 0, 1, 256, 0, 0);
+  mad((__cc__ int32_t *) c, (__ca__ int8_t *) a, (__cb__ int8_t *) b, 16, 256, 32, 0);
+  copy_matrix_cc_to_ubuf((__ubuf__ int32_t *) ub, (__cc__ int32_t *) c, 0, 1, 2);
+  copy_ubuf_to_gm((__gm__ int32_t *) y_gm, (__ubuf__ int32_t *) ub, 0, 1, 64, 0, 0);
+}''')
+WORDS = (0x01020304, 0x05060708, 0x0A0B0C0D, 0x0E0F1011)
+DIS = ('k.o: file format elf64-hiipu\nDisassembly of section .text:\n00000000 <LOCAL_ALIAS_AT_ENTRY>:\n'
+       '       0:    01020304   MMAD.s8 x0 x1\n       4:    05060708   MOV_L0C32_TO_UB x0 x1\n'
+       '       8:    0a0b0c0d   MOV_UB_TO_OUT x0 x1\n       c:    0e0f1011   NOP\n')
+EXPECTED_INSTRUCTIONS = {"mmad_instruction_lines": 1, "writeback_instruction_lines": 1,
+                         "ub_to_gm_instruction_lines": 1, "elf_kernel_text_bytes": 16}
+
+
+def device_fixture():
+    # Synthetic layout with real section/symbol structure, not instructions
+    # from a deployed binary. No native tools are used by these tests.
+    names = b"\0.text\0.symtab\0.shstrtab\0.strtab\0"
+    function = b"\0" + SYMBOL.encode("ascii") + b"\0"
+    sections = [
+        (0,) * 10,
+        (names.index(b".text"), 1, 6, 0, 176, 16, 0, 0, 4, 0),
+        (names.index(b".symtab"), 2, 0, 0, 192, 48, 4, 1, 8, 24),
+        (names.index(b".shstrtab"), 3, 0, 0, 240, len(names), 0, 0, 1, 0),
+        (names.index(b".strtab"), 3, 0, 0, 280, len(function), 0, 0, 1, 0),
+    ]
+    obj = bytearray(384 + 64 * len(sections))
+    obj[:7] = b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<HHIQQQIHHHHHH", obj, 16, 2, 0x1029, 1, 0, 64, 384, 0x860000, 64, 56, 2, 64, len(sections), 3)
+    struct.pack_into("<4I", obj, 176, *WORDS)
+    struct.pack_into("<IBBHQQ", obj, 216, 1, 0x12, 0, 1, 0, 16)
+    obj[240:240 + len(names)] = names
+    obj[280:280 + len(function)] = function
+    for i, section in enumerate(sections):
+        struct.pack_into("<IIQQQQIIQQ", obj, 384 + 64 * i, *section)
+    return bytes(obj)
 
 
 class Gate(unittest.TestCase):
@@ -80,22 +114,26 @@ class Gate(unittest.TestCase):
 
 class KernelABI(unittest.TestCase):
     def setUp(self):
-        obj = bytearray(64)
-        obj[:6] = b"\x7fELF\x02\x01"
-        struct.pack_into("<HH", obj, 16, 1, 0x1029)
-        self.obj = bytes(obj)
+        self.obj = device_fixture()
         self.metadata = dict(binFileName=NAME, binFileSuffix=".o", kernelName=SYMBOL, coreType="AiCore", blockDim=1,
                              magic="RT_DEV_BINARY_MAGIC_ELF", opParaSize=0, sha256=p.digest(self.obj), parameters=[None] * 5)
 
-    def test_object_identity_host_stub_and_workspace_rejection(self):
+    def test_object_identity_and_workspace_rejection(self):
         self.assertEqual(p.prove_metadata(self.obj, self.metadata, NAME), SYMBOL)
         for fields in ({"blockDim": True}, {"kernelName": "other"}, {"sha256": "a" * 64}, {"opParaSize": 32},
                        {"parameters": [None] * 4}, {"workspace": {"num": 1, "size": [64]}}):
             with self.subTest(fields=fields), self.assertRaises(p.Stop):
                 p.prove_metadata(self.obj, self.metadata | fields, NAME)
-        stub = self.obj[:18] + struct.pack("<H", 183) + self.obj[20:]
-        with self.assertRaises(p.Stop):
-            p.prove_metadata(stub, self.metadata | {"sha256": p.digest(stub)}, NAME)
+
+    def test_elf_proves_exact_device_executable_and_unique_bounded_entry(self):
+        self.assertEqual(p.device_kernel_span(self.obj, SYMBOL), p.KernelSpan(0, 176, 16))
+        for offset, size, replacement in ((16, 2, 1), (18, 2, 183), (48, 4, 0), (40, 8, 1024),
+                                           (220, 1, 0x02), (222, 2, 2), (224, 8, 4), (232, 8, 15)):
+            altered = self.obj[:offset] + replacement.to_bytes(size, "little") + self.obj[offset + size:]
+            with self.subTest(offset=offset), self.assertRaises(p.Stop):
+                p.device_kernel_span(altered, SYMBOL)
+        with self.assertRaisesRegex(p.Stop, "elf_kernel_entry_not_proven"):
+            p.device_kernel_span(self.obj, "wrong_kernel__kernel0")
 
     def test_signature_requires_the_real_entry_and_typed_fifth_slot(self):
         self.assertTrue(p.prove_generated_signature(CCE, SYMBOL))
@@ -106,13 +144,39 @@ class KernelABI(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertFalse(p.prove_generated_signature(bad, SYMBOL))
 
-    def test_only_instructions_in_the_named_device_entry(self):
-        self.assertEqual(p.instruction_evidence(DIS, SYMBOL), {"mmad_instruction_lines": 1, "writeback_instruction_lines": 1})
-        for bad in (DIS.replace("elf64-hiipu", "elf64-littleaarch64"), DIS.replace(SYMBOL, "other"),
-                    DIS.replace("0:    00", "not an instruction: 00"), DIS.replace("MOV_L0C32_TO_UB", "MOV_OUT_TO_L1"),
-                    DIS.replace("       0:", "00000000 <other>:\n       0:")):
+    def test_signed_source_cube_full_writeback_and_unused_aux(self):
+        self.assertTrue(p.prove_generated_integer_flow(CCE, SYMBOL))
+        for bad in (CCE.replace("__ca__ int8_t", "__ca__ uint8_t"),
+                    CCE.replace("copy_ubuf_to_gm(", "drop_output("),
+                    CCE.replace("(__gm__ int8_t *) w_gm", "(__gm__ int8_t *) abi_aux0_gm"),
+                    CCE.replace("__ubuf__ int32_t *) ub", "__ubuf__ float *) ub")):
+            with self.subTest(bad=bad):
+                self.assertTrue(p.prove_generated_signature(bad, SYMBOL))
+                self.assertFalse(p.prove_generated_integer_flow(bad, SYMBOL))
+
+    def test_disassembly_uses_elf_span_and_exact_signed_instruction_tokens(self):
+        span = p.device_kernel_span(self.obj, SYMBOL)
+        self.assertEqual(p.instruction_evidence(DIS, span, self.obj), EXPECTED_INSTRUCTIONS)
+        for bad in (DIS.replace("elf64-hiipu", "elf64-littleaarch64"), DIS.replace(".text:", ".data:"),
+                    DIS.replace("MMAD.s8", "MMAD.f16"), DIS.replace("MMAD.s8", "MMAD"),
+                    DIS.replace("0:    01020304", "10:    01020304"),
+                    DIS.replace("01020304", "00000000"), DIS.replace("MMAD.s8", "NOP // MMAD.s8"),
+                    DIS.replace("MOV_L0C32_TO_UB", "MOV_OUT_TO_L1"), DIS.replace("MOV_UB_TO_OUT", "NOP"),
+                    DIS.replace("MOV_UB_TO_OUT", "MOV_UB_TO_OUTSIDE"),
+                    DIS.replace("c:    0e0f1011   NOP", "c:    0e0f1011   MMAD.s8")):
             with self.subTest(bad=bad), self.assertRaises(p.Stop):
-                p.instruction_evidence(bad, SYMBOL)
+                p.instruction_evidence(bad, span, self.obj)
+
+    @unittest.skipUnless(hasattr(os, "memfd_create"), "Linux memfd required")
+    def test_sealed_object_binds_inspection_and_registration_bytes(self):
+        with p.sealed_kernel_object(self.obj) as (fd, path):
+            self.assertEqual(Path(path).read_bytes(), self.obj)
+            with self.assertRaises(PermissionError):
+                os.pwrite(fd, b"x", 0)
+            with self.assertRaises(PermissionError):
+                os.ftruncate(fd, len(self.obj) - 1)
+        with self.assertRaises(OSError):
+            os.fstat(fd)
 
     def test_exclusive_outputs_and_symlinks_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -132,10 +196,10 @@ class KernelABI(unittest.TestCase):
             work = root / "kernel_meta"
             work.mkdir(mode=0o755)
             obj = work / "tile.o"
-            obj.write_bytes(self.obj)
-            obj.chmod(0o644)
-            # A generated 0644 object with a 0700 ancestor is private.
-            self.assertEqual(p.read_generated(obj, 64, root=root), self.obj)
+            obj.write_bytes(b"compiled elf fixture")
+            obj.chmod(0o640)
+            # Observed CANN mode: still private under the 0700 run root.
+            self.assertEqual(p.read_generated(obj, 64, root=root), b"compiled elf fixture")
             # The same permission bits are still refused for a staged source/gate.
             with self.assertRaisesRegex(p.Stop, "nonprivate_input"):
                 p.read_small(obj, 64, private=True)
@@ -154,14 +218,15 @@ class KernelABI(unittest.TestCase):
             root.mkdir(mode=0o700)
             actual = parent / "tile.o"
             actual.write_bytes(self.obj)
+            size = len(self.obj)
             with self.assertRaisesRegex(p.Stop, "invalid_generated_path"):
-                p.read_generated(root / ".." / actual.name, 64, root=root)
+                p.read_generated(root / ".." / actual.name, size, root=root)
             with self.assertRaisesRegex(p.Stop, "invalid_generated_path"):
-                p.read_generated(actual, 64, root=root)
+                p.read_generated(actual, size, root=root)
             alias = root / "alias"
             alias.symlink_to(parent, target_is_directory=True)
             with self.assertRaises(OSError):
-                p.read_generated(alias / actual.name, 64, root=root)
+                p.read_generated(alias / actual.name, size, root=root)
             symlink = root / "symlink.o"
             symlink.symlink_to(actual)
             hard = root / "hard.o"
@@ -169,12 +234,12 @@ class KernelABI(unittest.TestCase):
             writable = root / "writable.o"
             writable.write_bytes(self.obj)
             writable.chmod(0o666)
-            for path, cap in ((symlink, 64), (hard, 64), (writable, 64), (writable, 63)):
-                with self.subTest(path=path.name, cap=cap), self.assertRaisesRegex(p.Stop, "uncontrolled_or_unbounded_generated_file"):
-                    p.read_generated(path, cap, root=root)
+            for path in (symlink, hard, writable):
+                with self.subTest(path=path.name), self.assertRaisesRegex(p.Stop, "uncontrolled_or_unbounded_generated_file"):
+                    p.read_generated(path, size, root=root)
             writable.chmod(0o644)
             with self.assertRaisesRegex(p.Stop, "uncontrolled_or_unbounded_generated_file"):
-                p.read_generated(writable, 63, root=root)
+                p.read_generated(writable, size - 1, root=root)
 
     def test_cce_artifacts_in_private_root_still_require_typed_abi_and_device_evidence(self):
         # Pure fixture: the emitter and disassembler are both fakes, and no
@@ -202,15 +267,21 @@ class KernelABI(unittest.TestCase):
                     with patch.object(p, "ROOT", root), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
                             returncode=0, stdout=DIS.encode())) as mock_dump:
                         if not good:
-                            with self.assertRaisesRegex(p.Stop, "generated_five_gm_signature_not_proven"):
-                                p.build_kernel(emitter, None, 256, "/not-an-executable", row)
+                            with self.assertRaisesRegex(p.Stop, "generated_five_gm_or_integer_flow_not_proven"):
+                                with p.build_kernel(emitter, None, 256, "/not-an-executable", row):
+                                    self.fail("must not yield an object for registration")
                             mock_dump.assert_not_called()
                             self.assertNotIn("explicit_five_gm_abi_verified", row)
                         else:
-                            path, sym = p.build_kernel(emitter, None, 256, "/not-an-executable", row)
-                            self.assertEqual((path.name, sym), (NAME + ".o", SYMBOL))
-                            mock_dump.assert_called_once()
-                            self.assertTrue(row["explicit_five_gm_abi_verified"])
+                            with p.build_kernel(emitter, None, 256, "/not-an-executable", row) as (path, sym):
+                                self.assertEqual(sym, SYMBOL)
+                                self.assertEqual(Path(path).read_bytes(), self.obj)
+                                mock_dump.assert_called_once()
+                                fd, = mock_dump.call_args.kwargs["pass_fds"]
+                                self.assertEqual(path, f"/proc/self/fd/{fd}")
+                                self.assertEqual(mock_dump.call_args.args[0][-1], path)
+                                self.assertTrue(row["explicit_five_gm_abi_verified"])
+                                self.assertFalse(row["registered_from_sealed_bytes"])
                         self.assertTrue(row["build_cce_returned"])
                         self.assertEqual(row["object_sha256"], p.digest(self.obj))
                         self.assertEqual(row["launches"], [])

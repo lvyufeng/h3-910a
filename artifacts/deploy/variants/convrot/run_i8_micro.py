@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import ctypes
 from datetime import datetime, timedelta
+import fcntl
 from hashlib import sha256
 import importlib.util
 import json
@@ -21,13 +22,15 @@ import struct
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
-RUN_ID = "i820261207a01"
+RUN_ID = "i820261207a02"
 HOST = "ascend58"
 ROOT = Path("/home/h3-convrot-i8-" + RUN_ID)
 RUNTIME = Path("/home/h3-variants-437-copied-runtime")
 VENV = Path("/home/h3-variants-21-cpython-20261130/venv")
 SDK = Path("/usr/local/Ascend/cann-9.2.0")
+OBJDUMP_SHA = "1c5c3632e8168ee23e443d5047102e525928b45b34b689161487540ff8534409"
 BRIDGE = RUNTIME / "fa/libfa910a.so"
 BRIDGE_SHA = "bd50d7005bf48e9a9a853c01750eaea4eefbb3e0f69abb2e7153aa7139e8b043"
 SCOPE = "convrot_ts58_card0_i8_i32_synthetic_only"
@@ -205,20 +208,75 @@ def resolve_objdump(sdk):
 
 
 def prove_metadata(obj, metadata, name):
-    """The TIK JSON only proves arity and object identity, not pointer order."""
+    """The TIK JSON binds this object and arity, not pointer order or its entry."""
     keys = ("binFileName", "binFileSuffix", "kernelName", "coreType", "blockDim", "magic", "opParaSize", "sha256")
     require(type(metadata) is dict, "invalid_kernel_metadata")
     got = tuple(metadata.get(k) for k in keys)
     expected = (name, ".o", name + "__kernel0", "AiCore", 1, "RT_DEV_BINARY_MAGIC_ELF", 0, digest(obj))
-    require(got == expected and type(got[4]) is int and type(got[6]) is int and len(obj) >= 64
-            and obj[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", obj, 16) == (1, 0x1029),
-            "metadata_object_identity_or_abi")
+    require(got == expected and type(got[4]) is int and type(got[6]) is int, "metadata_object_identity_or_abi")
     params = metadata.get("parameters")
     require(type(params) is list and len(params) == 5 and all(p is None for p in params), "unexpected_metadata_parameters")
     workspace = metadata.get("workspace")
     require(workspace is None or (type(workspace) is dict and workspace.get("num") == 0 and not workspace.get("size")),
             "unexpected_workspace")
     return got[2]
+
+
+class KernelSpan(NamedTuple):
+    address: int
+    offset: int
+    size: int
+
+
+def device_kernel_span(obj, symbol):
+    """Validate the observed dav-c100 device ET_EXEC, not an aarch64 wrapper.
+
+    The vendor disassembler labels by address and can pick a local alias at 0.
+    Bind the expected entry to the ELF's static symbol table and executable
+    section instead. Only this fixed one-function object layout is accepted.
+    """
+    require(64 <= len(obj) <= 2 * 1024 * 1024 and obj[:7] == b"\x7fELF\x02\x01\x01", "not_hiipu_elf64_le")
+    typ, mach, ver, entry, phoff, shoff, flags, hsz, phsz, phn, shsz, shn, names = struct.unpack_from("<HHIQQQIHHHHHH", obj, 16)
+    require((typ, mach, ver, flags, hsz, phsz, shsz) == (2, 0x1029, 1, 0x860000, 64, 56, 64)
+            and 1 <= phn <= 16 and 4 <= shn <= 32 and 0 < names < shn
+            and 64 <= phoff <= phoff + phsz * phn <= len(obj) and 64 <= shoff <= shoff + shsz * shn <= len(obj), "unexpected_device_elf_header")
+    sections = [struct.unpack_from("<IIQQQQIIQQ", obj, shoff + i * shsz) for i in range(shn)]
+
+    def data(section):
+        off, n = section[4:6]
+        require(64 <= off <= off + n <= len(obj), "elf_section_out_of_bounds")
+        return obj[off:off + n]
+
+    def read_name(strtab, offset):
+        require(0 <= offset < len(strtab), "elf_bad_name_offset")
+        end = strtab.find(b"\0", offset, min(len(strtab), offset + 256))
+        require(end >= 0, "elf_unterminated_name")
+        return strtab[offset:end]
+
+    require(sections[names][1] == 3, "elf_missing_section_names")
+    shnames = data(sections[names]); data_names = [read_name(shnames, s[0]) for s in sections]
+    exec_indices = [i for i, s in enumerate(sections) if s[2] & 4]
+    require(len(exec_indices) == 1, "elf_expected_one_executable_section")
+    i = exec_indices[0]; text = sections[i]
+    require(data_names[i] == b".text" and text[1:3] == (1, 6) and 4 <= len(data(text)) <= 256 * 1024
+            and text[3] % 4 == text[5] % 4 == 0, "elf_bad_text_section")
+    symtabs = [s for s in sections if s[1] == 2]
+    require(len(symtabs) == 1 and not any(s[1] == 11 for s in sections), "elf_expected_single_static_symbol_table")
+    table = symtabs[0]; syms = data(table); link = table[6]
+    require(0 < link < shn and sections[link][1] == 3 and table[9] == 24 and 24 <= len(syms) <= 24 * 128
+            and len(syms) % 24 == 0, "elf_bad_symbol_table")
+    symnames = data(sections[link]); candidate = []
+    other_text_functions = 0
+    expected_name = symbol.encode("ascii")
+    for name, info, other, index, value, size in struct.iter_unpack("<IBBHQQ", syms):
+        nm = read_name(symnames, name)
+        if nm == expected_name:
+            candidate.append((info, other, index, value, size))
+        elif index == i and (info & 15) == 2:
+            other_text_functions += 1
+    require(candidate == [(0x12, 0, i, text[3], text[5])] and entry == text[3], "elf_kernel_entry_not_proven")
+    require(not other_text_functions, "elf_unexpected_second_function")
+    return KernelSpan(text[3], text[4], text[5])
 
 
 def prove_generated_signature(src, symbol):
@@ -249,6 +307,43 @@ def prove_generated_signature(src, symbol):
     return True
 
 
+def prove_generated_integer_flow(src, symbol):
+    if not prove_generated_signature(src, symbol):
+        return False
+    clean = re.sub(r"/\*[\s\S]*?\*/|//[^\n]*", "", src)
+    start = re.search(rf"\bvoid\s+{re.escape(symbol)}\s*\([^(){{}}]{{1,1600}}\)\s*\{{", clean)
+    body = clean[start.end():]
+    if re.search(r"\b(?:half|float|float16_t|float32_t|bfloat16_t)\b", body):
+        return False
+
+    def calls(name):
+        return re.findall(rf"\b{name}\s*\(([^;]{{1,2048}})\)\s*;", body)
+
+    def typed(call, *cast_types):
+        for space, dt in cast_types:
+            if not re.search(rf"\(\s*{space}\s+{dt}\s*\*\s*\)", call):
+                return False
+        return True
+
+    def names(call):
+        return re.findall(r"\b(?:x_gm|w_gm|y_gm|abi_aux[01]_gm)(?:_[0-9]+)?\b", call)
+
+    def narrow_names(call):
+        return [re.sub(r"_[0-9]+$", "", name) for name in names(call)]
+
+    copies = calls("copy_gm_to_cbuf")
+    cubes = calls("mad")
+    from_l0c = calls("copy_matrix_cc_to_ubuf")
+    to_gm = calls("copy_ubuf_to_gm")
+    return (len(copies) == 2 and sorted(narrow_names(c) for c in copies) == [["w_gm"], ["x_gm"]]
+            and all(typed(c, ("__gm__", "int8_t")) for c in copies)
+            and 1 <= len(cubes) <= 128 and all(typed(c, ("__cc__", "int32_t"), ("__ca__", "int8_t"),
+                                                      ("__cb__", "int8_t")) for c in cubes)
+            and len(from_l0c) == 1 and typed(from_l0c[0], ("__ubuf__", "int32_t"), ("__cc__", "int32_t"))
+            and len(to_gm) == 1 and typed(to_gm[0], ("__gm__", "int32_t"), ("__ubuf__", "int32_t"))
+            and narrow_names(to_gm[0]) == ["y_gm"] and sorted(narrow_names(body)) == ["w_gm", "x_gm", "y_gm"])
+
+
 def candidate_cce_hash(build_dir, symbol):
     candidates = []
     examined = 0
@@ -260,25 +355,63 @@ def candidate_cce_hash(build_dir, symbol):
                 if name.endswith(".cce"):
                     p = Path(cur) / name
                     raw = read_generated(p, 2 * 1024 * 1024, root=ROOT)
-                    if prove_generated_signature(raw.decode(errors="strict"), symbol):
+                    if prove_generated_integer_flow(raw.decode(errors="strict"), symbol):
                         candidates.append(digest(raw))
-    require(len(set(candidates)) == 1, "generated_five_gm_signature_not_proven")
+    require(len(set(candidates)) == 1, "generated_five_gm_or_integer_flow_not_proven")
     return candidates[0]
 
 
-def instruction_evidence(text, symbol):
-    require(re.search(r"\bfile format elf64-hiipu\b", text, re.I), "not_device_elf_or_missing_entry")
-    entry = rf"^\s*[0-9a-fA-F]+\s+<{re.escape(symbol)}>:\s*$"
-    matches = list(re.finditer(entry, text, re.M))
-    require(len(matches) == 1, "not_device_elf_or_missing_entry")
-    body = re.split(r"^\s*[0-9a-fA-F]+\s+<[^>]+>:\s*$|^Disassembly of section", text[matches[0].end():], maxsplit=1, flags=re.M)[0]
-    lines = [line for line in body.splitlines() if re.match(r"^\s*[0-9a-fA-F]+:\s", line)]
-    cube = sum(bool(re.search(r"\bMMAD(?:[._][A-Z0-9]+)*\b", s, re.I)) for s in lines)
-    writeback = sum(bool(re.search(r"\b(?:MOV_L0C32_TO_UB|MOV_L0C32_TO_UBUF|COPY_MATRIX_CC_TO_UBUF)\b", s, re.I)) for s in lines)
-    require(cube > 0 and writeback > 0, "cube_or_writeback_not_proven_in_device_elf")
-    return {"mmad_instruction_lines": cube, "writeback_instruction_lines": writeback}
+def instruction_evidence(text, span, obj):
+    require(re.search(r"\bfile format elf64-hiipu\b", text, re.I), "not_hiipu_disassembly")
+    section = None
+    key = {"MMAD.S8": [], "MOV_L0C32_TO_UB": [], "MOV_UB_TO_OUT": []}
+    other_mmads = 0
+    addresses = []
+    for line in text.splitlines():
+        if match := re.fullmatch(r"Disassembly of section ([A-Za-z0-9_.$]+):", line.strip()):
+            section = match[1]
+            continue
+        if section != ".text":
+            continue
+        match = re.fullmatch(r"\s*([0-9a-fA-F]{1,16}):\s*([0-9a-fA-F]{8})\s+([A-Za-z][A-Za-z0-9_.]*)(?:[ \t]+.*)?", line)
+        if not match:
+            continue
+        address, word, op = int(match[1], 16), int(match[2], 16), match[3].upper()
+        if address < span.address or address + 4 > span.address + span.size or address % 4:
+            continue
+        if op in key or op.startswith("MMAD"):
+            pos = span.offset + address - span.address
+            raw = obj[pos:pos + 4]
+            require(len(raw) == 4 and word in {int.from_bytes(raw, "little"), int.from_bytes(raw, "big")}, "decoded_word_does_not_match_elf")
+            addresses.append(address)
+            if op in key:
+                key[op].append(address)
+            else:
+                other_mmads += 1
+    cube, wb, dma = (key[name] for name in ("MMAD.S8", "MOV_L0C32_TO_UB", "MOV_UB_TO_OUT"))
+    require(len(set(addresses)) == len(addresses) and other_mmads == 0 and cube and wb and dma
+            and max(cube) < min(wb) and max(wb) < min(dma), "signed_cube_or_complete_writeback_not_proven")
+    return {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb), "ub_to_gm_instruction_lines": len(dma),
+            "elf_kernel_text_bytes": span.size}
 
 
+@contextmanager
+def sealed_kernel_object(obj):
+    """Bind the inspected bytes to llvm-objdump and to the legacy fopen bridge."""
+    fd = os.memfd_create("h3-convrot-i8-object", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        with os.fdopen(os.dup(fd), "wb") as f:
+            f.write(obj)
+        seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
+        require(fcntl.fcntl(fd, fcntl.F_GET_SEALS) == seals and os.fstat(fd).st_size == len(obj)
+                and os.pread(fd, len(obj), 0) == obj, "verified_object_cannot_be_sealed")
+        yield fd, f"/proc/self/fd/{fd}"
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def build_kernel(micro, tik, k, llvm, row):
     row["phase"] = "tik_emit_and_build"
     work = ROOT / f"build-k{k}"
@@ -302,15 +435,18 @@ def build_kernel(micro, tik, k, llvm, row):
     row.update(phase="device_binary_abi_gate", metadata_sha256=digest(raw_meta))
     symbol = prove_metadata(obj, json.loads(raw_meta), name)
     row["kernel_symbol"] = symbol
+    span = device_kernel_span(obj, symbol)
     row["generated_signature_cce_sha256"] = candidate_cce_hash(work, symbol)
-    dump = subprocess.run([str(llvm), "-f", "-d", "-t", str(obj_path)], cwd=work, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, timeout=20, check=False)
-    require(dump.returncode == 0 and 0 < len(dump.stdout) <= 2 * 1024 * 1024, "device_disassembly_failed")
-    write_new(work / "device-disassembly.txt", dump.stdout)
-    row["disassembly_sha256"] = digest(dump.stdout)
-    row.update(instruction_evidence(dump.stdout.decode(errors="replace"), symbol), explicit_five_gm_abi_verified=True)
-    require(read_generated(obj_path, 2 * 1024 * 1024, root=ROOT) == obj, "generated_object_changed")
-    return obj_path, symbol
+    with sealed_kernel_object(obj) as (fd, sealed_path):
+        dump = subprocess.run([str(llvm), "-f", "-d", "-t", sealed_path], cwd=work, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, pass_fds=(fd,), timeout=20, check=False)
+        require(dump.returncode == 0 and 0 < len(dump.stdout) <= 2 * 1024 * 1024, "device_disassembly_failed")
+        write_new(work / "device-disassembly.txt", dump.stdout)
+        row["disassembly_sha256"] = digest(dump.stdout)
+        row.update(instruction_evidence(dump.stdout.decode(errors="strict"), span, obj),
+                   explicit_five_gm_abi_verified=True, registered_from_sealed_bytes=False)
+        require(read_generated(obj_path, 2 * 1024 * 1024, root=ROOT) == obj, "generated_object_changed")
+        yield sealed_path, symbol
 
 
 def native_bridge():
@@ -330,7 +466,15 @@ def native_bridge():
 
 
 def raw_i8(value):
-    return bytes(v & 0xFF for v in value.cpu().reshape(-1).tolist())
+    cpu = value.cpu().reshape(-1)
+    require(cpu.device.type == "cpu" and cpu.dtype == value.dtype, "synthetic_int8_readback_dtype_changed")
+    return bytes(v & 0xFF for v in cpu.tolist())
+
+
+def read_i32_words(value):
+    cpu = value.cpu().reshape(-1)
+    require(cpu.device.type == "cpu" and cpu.dtype == value.dtype and cpu.numel() == 512, "synthetic_int32_readback_dtype_changed")
+    return cpu.tolist()
 
 
 def validate_operands(torch, torch_npu, tensors, k):
@@ -349,26 +493,34 @@ def validate_operands(torch, torch_npu, tensors, k):
 
 
 def execute_case(torch, torch_npu, micro, lib, obj, symbol, k, row):
+    require(row.get("explicit_five_gm_abi_verified") is True, "device_object_gate_missing")
     row["phase"] = "register_kernel"
     t0 = time.perf_counter()
     handle = lib.fa910a_register(os.fsencode(obj), symbol.encode("ascii"))
     row["registration_wall_s"] = time.perf_counter() - t0
     require(bool(handle), "device_object_registration_failed")
-    row.update(phase="synthetic_operand_transfer", registration_nonnull=True)
+    row.update(phase="synthetic_operand_transfer", registration_nonnull=True, registered_from_sealed_bytes=True)
     f = micro.make_tile_fixture(k)
     aback, bback = f["a_k1_m_k0"], f["b_k1_n_k0"]
+    expected_inputs = aback, bback, bytes([17]) * 32, bytes([(-19) & 255]) * 32
     dev = torch.device("npu", 0)
     torch.npu.reset_peak_memory_stats(0)
     t0 = time.perf_counter()
     a = torch.frombuffer(bytearray(aback), dtype=torch.int8).reshape(k // 32, 16, 32).to(dev)
     b = torch.frombuffer(bytearray(bback), dtype=torch.int8).reshape(k // 32, 32, 32).to(dev)
-    aux0 = torch.tensor([17] * 32, dtype=torch.int8).to(dev)
-    aux1 = torch.tensor([-19] * 32, dtype=torch.int8).to(dev)
+    aux0 = torch.tensor([17] * 32, dtype=torch.int8, device="cpu").to(dev)
+    aux1 = torch.tensor([-19] * 32, dtype=torch.int8, device="cpu").to(dev)
     out = torch.empty((2, 16, 16), dtype=torch.int32, device=dev)
     torch.npu.synchronize()
     tensors = (a, b, aux0, aux1, out)
-    row.update(staging_h2d_wall_s=time.perf_counter() - t0, staging_h2d_payload_bytes=len(aback) + len(bback) + 64,
-               operands=validate_operands(torch, torch_npu, tensors, k), phase="integer_launches")
+    payload_bytes = len(aback) + len(bback) + 64
+    row.update(staging_h2d_wall_s=time.perf_counter() - t0, staging_h2d_payload_bytes=payload_bytes,
+               operands=validate_operands(torch, torch_npu, tensors, k), phase="verify_input_copy")
+    t0 = time.perf_counter()
+    row["input_prelaunch_exact"] = tuple(raw_i8(t) for t in tensors[:4]) == expected_inputs
+    row.update(input_prelaunch_d2h_bytes=payload_bytes, input_prelaunch_d2h_wall_s=time.perf_counter() - t0)
+    require(row["input_prelaunch_exact"], "signed_operand_roundtrip_mismatch_before_launch")
+    row["phase"] = "integer_launches"
     stream = ctypes.c_void_p(torch.npu.current_stream().npu_stream)
     require(bool(stream.value), "no_current_npu_stream")
     hashes = []
@@ -381,6 +533,10 @@ def execute_case(torch, torch_npu, micro, lib, obj, symbol, k, row):
         torch.npu.synchronize()
         trace.update(sentinel_h2d_bytes=2048, sentinel_h2d_and_sync_wall_s=time.perf_counter() - t0)
         t0 = time.perf_counter()
+        trace["sentinel_prelaunch_exact"] = read_i32_words(out) == [mark] * 512
+        trace.update(sentinel_prelaunch_d2h_bytes=2048, sentinel_prelaunch_d2h_wall_s=time.perf_counter() - t0)
+        require(trace["sentinel_prelaunch_exact"], "int32_sentinel_not_present_before_launch")
+        t0 = time.perf_counter()
         rc = lib.fa910a_launch(handle, symbol.encode("ascii"), 1, *(t.data_ptr() for t in tensors), stream)
         trace["launch_rc"] = rc
         require(rc == 0, "rt_integer_kernel_launch_failed")
@@ -388,17 +544,22 @@ def execute_case(torch, torch_npu, micro, lib, obj, symbol, k, row):
         trace.update(sync_rc=sync_rc, launch_and_sync_wall_s=time.perf_counter() - t0)
         require(sync_rc == 0, "rt_integer_kernel_sync_failed")
         t0 = time.perf_counter()
-        words = out.cpu().reshape(-1).tolist()
+        words = read_i32_words(out)
         trace.update(readback_wall_s=time.perf_counter() - t0, readback_d2h_bytes=2048)
         raw = struct.pack("<512i", *words)
         trace.update(micro.compare_acc(f, raw), sentinel_words_remaining=words.count(mark))
+        if k == 2048:
+            # Only two fixed synthetic scalar witnesses are included in the receipt.
+            logical = micro.decode_acc_n1_m_n0(raw)
+            trace.update(witness_positive_i32=logical[8 * micro.N + 16], witness_negative_i32=logical[9 * micro.N + 16])
         hashes.append(digest(raw))
         require(trace["exact_accumulator_match"] and not trace["sentinel_words_remaining"]
                 and trace.get("signed_witness_match", True), "integer_accumulator_mismatch")
     row.update(repeat_i32_words_identical=hashes[0] == hashes[1],
                peak_allocated_bytes=torch.npu.max_memory_allocated(0), peak_reserved_bytes=torch.npu.max_memory_reserved(0))
-    row["operands_unchanged"] = (raw_i8(a), raw_i8(b), raw_i8(aux0), raw_i8(aux1)) == (aback, bback, bytes([17]) * 32, bytes([(-19) & 255]) * 32)
-    row["input_audit_d2h_bytes"] = len(aback) + len(bback) + 64
+    t0 = time.perf_counter()
+    row["operands_unchanged"] = tuple(raw_i8(t) for t in tensors[:4]) == expected_inputs
+    row.update(input_audit_d2h_bytes=payload_bytes, input_audit_d2h_wall_s=time.perf_counter() - t0)
     require(row["repeat_i32_words_identical"] and row["operands_unchanged"], "repeat_or_operand_integrity_failure")
     row["phase"] = "complete"
 
@@ -411,6 +572,7 @@ def perform(report, sdk_path):
     tbe_origin = module_origin("tbe", (sdk_path,))
     llvm = resolve_objdump(sdk_path)
     report["compiler_tool_sha256"] = digest(read_small(llvm, 256 * 1024 * 1024))
+    require(report["compiler_tool_sha256"] == OBJDUMP_SHA, "device_disassembler_identity_changed")
     import torch
     import torch_npu
     require({m.__name__: Path(m.__file__).resolve() for m in (torch, torch_npu)} == origins, "loaded_torch_origin_changed")
@@ -459,8 +621,8 @@ def perform(report, sdk_path):
                 report["phase"] = f"case_k{k}"
                 row = {"shape_mkn": [16, k, 32], "launches": []}
                 report["trials"].append(row)
-                obj, sym = build_kernel(micro, tik, k, llvm, row)
-                execute_case(torch, torch_npu, micro, lib, obj, sym, k, row)
+                with build_kernel(micro, tik, k, llvm, row) as (obj, sym):
+                    execute_case(torch, torch_npu, micro, lib, obj, sym, k, row)
     finally:
         matmul.allow_hf32, conv.allow_hf32 = original[:2]
         torch.npu.set_compile_mode(jit_compile=not original[2])
