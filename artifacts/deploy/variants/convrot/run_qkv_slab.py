@@ -22,7 +22,7 @@ else:
     import qkv_i8_fixture as fx
     import qkv_i8_slab as slab
 
-RUN_ID = 'qkv20261207b01'
+RUN_ID = 'qkv20261208b02'
 SCOPE = 'convrot_ts58_card0_qkv_synthetic_only'
 ROOT = Path('/home/h3-convrot-i8-' + RUN_ID)
 SOURCES = ('run_convrot_qkv.sh', 'run_qkv_slab.py', 'run_i8_micro.py', 'qkv_i8_fixture.py', 'qkv_i8_slab.py')
