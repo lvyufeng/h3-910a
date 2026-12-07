@@ -246,7 +246,8 @@ INT_FIELDS = frozenset("""
     max_abs_i32_difference staging_h2d_payload_bytes sentinel_h2d_bytes readback_d2h_bytes
     input_prelaunch_d2h_bytes input_audit_d2h_bytes peak_allocated_bytes peak_reserved_bytes sentinel_prelaunch_d2h_bytes
     writeback_instruction_lines ub_to_gm_instruction_lines elf_kernel_text_bytes
-    witness_positive_i32 witness_negative_i32 mmad_instruction_lines error_code timeout_marker
+    witness_positive_i32 witness_negative_i32
+    compiler_core_count l1_bytes l0c_bytes ub_bytes block_dim mmad_instruction_lines error_code timeout_marker
 """.split())
 BOOL_FIELDS = frozenset("""
     ok passed completed exact_accumulator_match timeout_marker timed_out no_replay launched compiled executed
@@ -258,7 +259,7 @@ BOOL_FIELDS = frozenset("""
 TIME_FIELDS = frozenset("""
     wall_s elapsed_s build_s launch_s compile_s run_s kernel_s diagnostic_wall_s build_wall_s registration_wall_s
     staging_h2d_wall_s sentinel_h2d_and_sync_wall_s launch_and_sync_wall_s readback_wall_s
-    input_prelaunch_d2h_wall_s sentinel_prelaunch_d2h_wall_s input_audit_d2h_wall_s
+    input_prelaunch_d2h_wall_s sentinel_prelaunch_d2h_wall_s input_audit_d2h_wall_s fixture_prepare_wall_s
 """.split())
 TOKEN_FIELDS = frozenset("""
     phase scope status error_type error_code dtype stage torch torch_npu tbe_initial_full_soc actual_compile_full_soc actual_compile_arch
@@ -269,7 +270,8 @@ SHA_FIELDS = frozenset("""
     generated_signature_cce_sha256 disassembly_sha256 compiler_tool_sha256 fixture_sha256 expected_sha256
     actual_sha256 input_sha256 output_sha256 got_i32_mn_sha256 expected_i32_mn_sha256
 """.split())
-SOURCE_NAMES = ("run_convrot_i8_micro.sh", "run_i8_micro.py", "tik_i8_micro.py", "quant_oracle.py")
+SOURCE_NAMES = ("run_convrot_i8_micro.sh", "run_i8_micro.py", "tik_i8_micro.py", "quant_oracle.py",
+                "run_convrot_qkv.sh", "run_qkv_slab.py", "qkv_i8_slab.py", "qkv_i8_fixture.py")
 VECTOR_FIELDS = {"shape", "shape_mkn", "device_ids", "physical_devices", "visible_devices"}
 MAP_FIELDS = {"comparison", "compare", "result", "device_scope", "timings", "summary", "witness"}
 LIST_FIELDS = {"trials": (0, 2), "launches": (1, 2), "operands": (1, 5)}
@@ -299,7 +301,8 @@ def project_object(body, depth=0):
                     (key == "device_scope" and value == "Ascend910A/physical0") or
                     (key == "timing_scope" and value ==
                      "host wall incl sync; explicit copies separately; no profiler or kernel event time") or
-                    (key == "kernel_symbol" and re.fullmatch(r"h3_convrot_i8_m16_k(?:256|2048)_n32__kernel0", value)) or
+                    (key == "kernel_symbol" and (re.fullmatch(r"h3_convrot_i8_m16_k(?:256|2048)_n32__kernel0", value)
+                                                  or value == "h3_convrot_qkv_i8_m16_k5376_n21504_b24__kernel0")) or
                     (key == "schema" and value in SCHEMAS) or
                     (key == "run_id" and RUN_ID.fullmatch(value)) or
                     (key == "boot_id" and BOOT_UUID.fullmatch(value)) or
@@ -307,6 +310,9 @@ def project_object(body, depth=0):
                 result[key] = value
         elif key in VECTOR_FIELDS and isinstance(value, list) and len(value) <= 16 and all(
                 type(n) is int and -(2**63) <= n < 2**63 for n in value):
+            result[key] = value
+        elif key == "first_mismatch_mn" and isinstance(value, list) and len(value) == 2 and all(
+                type(n) is int and 0 <= n < limit for n, limit in zip(value, (16, 21504))):
             result[key] = value
         elif key == "original_modes" and isinstance(value, list) and len(value) == 3 and all(type(x) is bool for x in value):
             result[key] = value

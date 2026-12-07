@@ -142,17 +142,22 @@ def private_dir(path):
 
 
 def check_execution_gate(value, *, boot_id, now_ns, source_hashes):
+    return checked_handoff(value, boot_id=boot_id, now_ns=now_ns, source_hashes=source_hashes,
+                           scope=SCOPE, run_id=RUN_ID, sources=SOURCES)
+
+
+def checked_handoff(value, *, boot_id, now_ns, source_hashes, scope, run_id, sources):
     keys = {"scope", "run_id", "start_comment", "project_in_progress_verified", "lease", "clock", "sources", "cann_env_sha256", "bridge_sha256"}
     require(type(value) is dict and set(value) == keys, "bad_gate_keys")
-    require((value["scope"], value["run_id"]) == (SCOPE, RUN_ID) and value["project_in_progress_verified"] is True,
+    require((value["scope"], value["run_id"]) == (scope, run_id) and value["project_in_progress_verified"] is True,
             "wrong_scope_or_project")
     require(isinstance(value["start_comment"], str) and ISSUE_COMMENT.fullmatch(value["start_comment"]), "wrong_issue_binding")
-    require(set(source_hashes) == set(SOURCES) and value["sources"] == source_hashes, "source_pin_mismatch")
+    require(set(source_hashes) == set(sources) and value["sources"] == source_hashes, "source_pin_mismatch")
     require(value["bridge_sha256"] == BRIDGE_SHA and isinstance(value["cann_env_sha256"], str)
             and HEX.fullmatch(value["cann_env_sha256"]), "bad_sdk_or_bridge_pin")
     lease, clock = value["lease"], value["clock"]
     require(type(lease) is dict and set(lease) == {"host", "pool", "claimed_at", "expires_at", "note"}
-            and (lease["host"], lease["pool"], lease["note"]) == ("ts-58", "dormant", "#30:" + RUN_ID), "wrong_lease")
+            and (lease["host"], lease["pool"], lease["note"]) == ("ts-58", "dormant", "#30:" + run_id), "wrong_lease")
     require(type(clock) is dict and set(clock) == {"controller_verified_at", "target_boot_id", "target_boottime_ns"}
             and type(boot_id) is str and BOOT_ID.fullmatch(boot_id) and clock["target_boot_id"] == boot_id
             and type(now_ns) is int and type(clock["target_boottime_ns"]) is int, "wrong_target_clock")
@@ -172,15 +177,19 @@ def check_execution_gate(value, *, boot_id, now_ns, source_hashes):
 
 
 def require_run_root():
+    check_private_runtime_root(ROOT, __file__)
+
+
+def check_private_runtime_root(root, entry_file):
     require((platform.system(), platform.machine(), socket.gethostname(), sys.byteorder) == ("Linux", "aarch64", HOST, "little"),
             "wrong_host")
-    require(Path.cwd() == ROOT and Path(__file__).resolve().parent == ROOT and private_dir(ROOT), "wrong_run_root")
+    require(Path.cwd() == root and Path(entry_file).resolve().parent == root and private_dir(root), "wrong_run_root")
     require(Path(sys.prefix) == VENV and sys.dont_write_bytecode and sys.flags.no_user_site, "wrong_python")
     require(all(os.environ.get(k) == v for k, v in GUARDS.items()), "missing_isolation_env")
     require(not any(os.environ.get(k) for k in ("WORLD_SIZE", "RANK", "LOCAL_RANK", "LD_PRELOAD", "ASCEND_VISIBLE_DEVICES", "ASCEND_CUSTOM_OPP_PATH")),
             "inherited_worker_or_sdk")
-    require(all(os.environ.get(k) == str(ROOT / v) and private_dir(ROOT / v) for k, v in DIRECTORIES.items()), "nonprivate_cache")
-    require((ROOT / "launcher-started").is_file() and not any(os.path.lexists(ROOT / x) for x in ("attempt.json", "receipt.json", "private-error.txt")),
+    require(all(os.environ.get(k) == str(root / v) and private_dir(root / v) for k, v in DIRECTORIES.items()), "nonprivate_cache")
+    require((root / "launcher-started").is_file() and not any(os.path.lexists(root / x) for x in ("attempt.json", "receipt.json", "private-error.txt")),
             "launch_intent_missing_or_already_consumed")
 
 
@@ -208,11 +217,15 @@ def resolve_objdump(sdk):
 
 
 def prove_metadata(obj, metadata, name):
+    return exact_kernel_metadata(obj, metadata, name, block_dim=1)
+
+
+def exact_kernel_metadata(obj, metadata, name, *, block_dim):
     """The TIK JSON binds this object and arity, not pointer order or its entry."""
     keys = ("binFileName", "binFileSuffix", "kernelName", "coreType", "blockDim", "magic", "opParaSize", "sha256")
     require(type(metadata) is dict, "invalid_kernel_metadata")
     got = tuple(metadata.get(k) for k in keys)
-    expected = (name, ".o", name + "__kernel0", "AiCore", 1, "RT_DEV_BINARY_MAGIC_ELF", 0, digest(obj))
+    expected = (name, ".o", name + "__kernel0", "AiCore", block_dim, "RT_DEV_BINARY_MAGIC_ELF", 0, digest(obj))
     require(got == expected and type(got[4]) is int and type(got[6]) is int, "metadata_object_identity_or_abi")
     params = metadata.get("parameters")
     require(type(params) is list and len(params) == 5 and all(p is None for p in params), "unexpected_metadata_parameters")
@@ -344,17 +357,18 @@ def prove_generated_integer_flow(src, symbol):
             and narrow_names(to_gm[0]) == ["y_gm"] and sorted(narrow_names(body)) == ["w_gm", "x_gm", "y_gm"])
 
 
-def candidate_cce_hash(build_dir, symbol):
+def candidate_cce_hash(build_dir, symbol, *, run_root=None):
+    run_root = ROOT if run_root is None else run_root
     candidates = []
     examined = 0
-    for root in (build_dir, ROOT / "tmp", ROOT / "cann"):
+    for root in (build_dir, run_root / "tmp", run_root / "cann"):
         for cur, dirs, files in os.walk(root, followlinks=False):
             examined += len(dirs) + len(files) + 1
             require(examined <= 4096, "unbounded_compiler_outputs")
             for name in files:
                 if name.endswith(".cce"):
                     p = Path(cur) / name
-                    raw = read_generated(p, 2 * 1024 * 1024, root=ROOT)
+                    raw = read_generated(p, 2 * 1024 * 1024, root=run_root)
                     if prove_generated_integer_flow(raw.decode(errors="strict"), symbol):
                         candidates.append(digest(raw))
     require(len(set(candidates)) == 1, "generated_five_gm_or_integer_flow_not_proven")
@@ -478,9 +492,13 @@ def read_i32_words(value):
 
 
 def validate_operands(torch, torch_npu, tensors, k):
+    return exact_gm_operands(torch, torch_npu, tensors,
+                             ((k // 32, 16, 32), (k // 32, 32, 32), (32,), (32,), (2, 16, 16)))
+
+
+def exact_gm_operands(torch, torch_npu, tensors, shapes):
     report, extents = [], []
-    for x, dt, shape in zip(tensors, (torch.int8,) * 4 + (torch.int32,),
-                            ((k // 32, 16, 32), (k // 32, 32, 32), (32,), (32,), (2, 16, 16)), strict=True):
+    for x, dt, shape in zip(tensors, (torch.int8,) * 4 + (torch.int32,), shapes, strict=True):
         require(x.device.type in ("npu", "privateuseone") and x.device.index == 0 and x.dtype == dt and tuple(x.shape) == shape
                 and x.is_contiguous() and x.storage_offset() == 0, "invalid_gm_operand_layout_or_dtype")
         fmt = torch_npu.get_npu_format(x)
@@ -565,6 +583,19 @@ def execute_case(torch, torch_npu, micro, lib, obj, symbol, k, row):
 
 
 def perform(report, sdk_path):
+    def run_cases(torch, torch_npu, plat, tik, llvm, lib):
+        import tik_i8_micro as micro
+        require(Path(micro.__file__).resolve() == ROOT / "tik_i8_micro.py", "emitter_origin_changed")
+        for k in micro.K_VALUES:
+            report["phase"] = f"case_k{k}"
+            row = {"shape_mkn": [16, k, 32], "launches": []}
+            report["trials"].append(row)
+            with build_kernel(micro, tik, k, llvm, row) as (obj, sym):
+                execute_case(torch, torch_npu, micro, lib, obj, sym, k, row)
+    with_checked_runtime(report, sdk_path, run_cases)
+
+
+def with_checked_runtime(report, sdk_path, run_cases):
     report["phase"] = "pinned_runtime_import"
     roots = (RUNTIME / "site", VENV / "lib/python3.12/site-packages")
     origins = {k: module_origin(k, roots) for k in ("torch", "torch_npu")}
@@ -609,20 +640,12 @@ def perform(report, sdk_path):
         require(report["actual_compile_full_soc"] == "Ascend910A" and report["actual_compile_arch"] == "dav-c100", "tbe_target_mismatch")
         report["tik_matmul_s8s8s32_capability"] = plat.api_check_support("tik.matmul", "s8s8s32") is True
         require(report["tik_matmul_s8s8s32_capability"], "sdk_does_not_accept_integer_cube_path")
-        import tik_i8_micro as micro
-        require(Path(micro.__file__).resolve() == ROOT / "tik_i8_micro.py", "emitter_origin_changed")
         with torch.inference_mode():
             # Establish the already selected Torch stream before using fa910a_init(0).
             context = torch.empty((32,), dtype=torch.int8, device="npu:0")
             torch.npu.synchronize()
             require(context.device.index == 0, "failed_torch_npu_context")
-            lib = native_bridge()
-            for k in micro.K_VALUES:
-                report["phase"] = f"case_k{k}"
-                row = {"shape_mkn": [16, k, 32], "launches": []}
-                report["trials"].append(row)
-                with build_kernel(micro, tik, k, llvm, row) as (obj, sym):
-                    execute_case(torch, torch_npu, micro, lib, obj, sym, k, row)
+            run_cases(torch, torch_npu, plat, tik, llvm, native_bridge())
     finally:
         matmul.allow_hf32, conv.allow_hf32 = original[:2]
         torch.npu.set_compile_mode(jit_compile=not original[2])
