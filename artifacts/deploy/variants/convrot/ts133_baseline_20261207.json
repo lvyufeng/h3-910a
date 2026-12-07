@@ -1,0 +1,82 @@
+{
+  "schema": "h3.convrot.4090_baseline/v1",
+  "observed_date_beijing": "2026-12-07",
+  "source_host": "ts-133",
+  "scope": "Read-only inspection of existing workers, startup/request logs, and installed metadata; one bounded original-host DiT SHA-256. No new generation or accelerator job.",
+  "tracking_start": "https://github.com/lvyufeng/h3-910a/issues/25#issuecomment-7472742655",
+  "worker_snapshot": {
+    "matched_live_workers_at_end": 8,
+    "listener_count": 8,
+    "gpus_per_worker": 1,
+    "partition": "fl2va",
+    "model_root": "/data/MiniMax-H3",
+    "dit_override": "/data/h3-int8/transformer.safetensors",
+    "launch_script_sha256": "7f75b2a86f9e2f5db313a7d7b068ca6e9208312b7dce33154522daa869e88ef9",
+    "attention_flag": "fa",
+    "dit_offload": true,
+    "dit_permanent_resident_layers_flag": 10,
+    "other_offload_components": ["text_encoder", "vae"],
+    "other_prefetch": {"text_encoder": 1, "vae": 1},
+    "other_weight_or_lora_override_cli_observed": false
+  },
+  "dit": {
+    "publisher": "Comfy-Org/MiniMax-H3",
+    "publisher_revision": "4b53a35191437de05370da548e59aeabe2a5a09a",
+    "publisher_path": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "original_host_full_sha256": "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a",
+    "original_host_hashed_bytes": 20970379616,
+    "original_host_hash_wall_s": 193.635,
+    "original_host_file_identity_stable": true,
+    "matches_published_lfs_sha256": true,
+    "header_bytes": 95416,
+    "header_sha256": "c1a65ff59085cbed8a6ea7c935ae7e58b1d2f870239df54c58a68fb7989e1cd8",
+    "header_tensor_counts_by_dtype": {"BF16": 220, "F16": 102, "F32": 210, "I8": 200, "U8": 200},
+    "payload_bytes_by_dtype": {"BF16": 1597634048, "F16": 87284736, "F32": 17767008, "I8": 19267584000, "U8": 14400},
+    "quant_marker": "int8_tensorwise",
+    "observed_convrot_group_size": 256,
+    "quantized_projection_copies_per_kind": 50,
+    "weight_dtype": "I8",
+    "per_output_channel_weight_scale_dtype": "F32",
+    "projection_weight_shapes_nk": {"attn.qkv_proj": [21504, 5376], "attn.out_proj": [5376, 7168], "mlp.fc1": [28672, 5376], "mlp.fc2": [5376, 14336]},
+    "adaln_table": {"dtype": "F32", "shape": [1025, 8]},
+    "adaln_block0_weight": {"dtype": "F16", "shape": [96768, 8]}
+  },
+  "runtime": {
+    "sglang": "0.5.23",
+    "comfy_kitchen": "0.2.42",
+    "torch": "2.14.1+cu130",
+    "safetensors": "0.8.0",
+    "sglang_quant_config_sha256": "6d1d319cd4a46c6b62893b28301f1d8f7d310d4467ca2d5101b50b828797de7f",
+    "sglang_kitchen_dispatch_sha256": "9c299c8a593ab8d5d82effa2c0ad0096ab189ed8956253c1faba53d2256e24f1",
+    "sglang_default_pipeline_config_sha256": "3d3c60eb7fd51aab94c85db86d66edbe4de548b25f7cd006729527c98f6beb6c",
+    "installed_kitchen_cuda_adapter_sha256": "d4cb1f927496ca92fe1a88a98e35d67246f9a9a9c2b571b966779af381279909",
+    "provider_evidence_level": "two existing startup summaries plus installed source, not a per-request GPU kernel trace",
+    "startup_log_samples": [
+      {"worker_index": 0, "log_sha256": "758157cd45e9e9ac6da95df9aad2926e963be934d2166246effbbcbadd14c312", "provider_line_sha256": "94c990ddaa971782fec5b5186ecb28d352a4885d53a4cca3f0b471e1268d4389", "serialized_layers": 200, "comfy_kitchen": 200, "jit": 0},
+      {"worker_index": 1, "log_sha256": "0889b5b8dd15eeeb32051b098abb46502cad7387a96da56c4c870967641699ae", "provider_line_sha256": "50536ba68d69aa8f4822aa55f856286eef5ff745b00ca9bcfbba25c98f90e3fc", "serialized_layers": 200, "comfy_kitchen": 200, "jit": 0}
+    ]
+  },
+  "sampler": {
+    "observed_completed_denoise_iteration_counter": 50,
+    "seen_in_logs_with_geometry": {"width": 800, "height": 448, "frames": 107, "fps": 24},
+    "logged_counter_not_unique_request_count_or_kernel_trace": true,
+    "installed_denoise_loop_sha256": "c887dfd5da1c41d088f28373971e56816cad9bb5c8f5481c1e1b9fc65aac67cb",
+    "installed_denoising_stage_sha256": "4dedf63d2e679c9e28f345defbad991ae284f760815b05c1f516ac72a1b98f5a",
+    "installed_task_profiles_sha256": "f9ea3335aecf628271b14bab6ea8b93024a288eb7cbf3d004728df4efa314117",
+    "compiled_kernel_forward_count_not_proven": true,
+    "installed_default_video_audio_flow_shift": [12.0, 3.0],
+    "historical_150s_request_identity_not_reconciled": true
+  },
+  "other_components": {
+    "scope": "Static selected FL2VA tree, paths/config and file sizes only; not full tensor SHA for these components or precision verification in a live request.",
+    "text_encoder": {"model_type": "qwen3_vl", "shards": 14, "bytes": 66714912872, "config_git_blob": "29e925092dee9f14278c53e7e7d876cea8a997bc"},
+    "video_vae": {"config_git_blob": "20f91e40ea9bc24c21a0e757715f93acf49eb841", "nested_weight_payload_not_hashed": true},
+    "audio_vae": {"bytes": 605429308, "config_git_blob": "bc2a8dc3bfe9037e1f0e82e97f309019b6a398e6", "sample_rate_hz": 32000},
+    "installed_static_precision_defaults": {"unquantized_dit": "bf16", "text_encoder": "bf16", "video_vae": "fp32", "video_decode_autocast": "fp16", "audio_vae": "fp32"}
+  },
+  "new_gpu_work": false,
+  "new_npu_work": false,
+  "model_weight_media_or_activation_relay": false,
+  "changes_to_online_workers": false,
+  "quality_or_production_accepted": false
+}
