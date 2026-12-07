@@ -1,13 +1,16 @@
 """Standard-library checks only; never import a device backend or a compiler."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 import os
 import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 if __package__:
     from . import run_i8_micro as p
@@ -122,6 +125,97 @@ class KernelABI(unittest.TestCase):
             b.symlink_to(a)
             with self.assertRaisesRegex(p.Stop, "noncanonical_input"):
                 p.read_small(b, 20)
+
+    def test_generated_read_bits_are_safe_only_inside_owned_private_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            work = root / "kernel_meta"
+            work.mkdir(mode=0o755)
+            obj = work / "tile.o"
+            obj.write_bytes(self.obj)
+            obj.chmod(0o644)
+            # A generated 0644 object with a 0700 ancestor is private.
+            self.assertEqual(p.read_generated(obj, 64, root=root), self.obj)
+            # The same permission bits are still refused for a staged source/gate.
+            with self.assertRaisesRegex(p.Stop, "nonprivate_input"):
+                p.read_small(obj, 64, private=True)
+            root.chmod(0o755)
+            with self.assertRaisesRegex(p.Stop, "nonprivate_generated_root"):
+                p.read_generated(obj, 64, root=root)
+            root.chmod(0o700)
+            work.chmod(0o775)
+            with self.assertRaisesRegex(p.Stop, "uncontrolled_generated_directory"):
+                p.read_generated(obj, 64, root=root)
+
+    def test_generated_reads_refuse_links_writable_and_unbounded_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            parent = Path(d).resolve()
+            root = parent / "private"
+            root.mkdir(mode=0o700)
+            actual = parent / "tile.o"
+            actual.write_bytes(self.obj)
+            with self.assertRaisesRegex(p.Stop, "invalid_generated_path"):
+                p.read_generated(root / ".." / actual.name, 64, root=root)
+            with self.assertRaisesRegex(p.Stop, "invalid_generated_path"):
+                p.read_generated(actual, 64, root=root)
+            alias = root / "alias"
+            alias.symlink_to(parent, target_is_directory=True)
+            with self.assertRaises(OSError):
+                p.read_generated(alias / actual.name, 64, root=root)
+            symlink = root / "symlink.o"
+            symlink.symlink_to(actual)
+            hard = root / "hard.o"
+            os.link(actual, hard)
+            writable = root / "writable.o"
+            writable.write_bytes(self.obj)
+            writable.chmod(0o666)
+            for path, cap in ((symlink, 64), (hard, 64), (writable, 64), (writable, 63)):
+                with self.subTest(path=path.name, cap=cap), self.assertRaisesRegex(p.Stop, "uncontrolled_or_unbounded_generated_file"):
+                    p.read_generated(path, cap, root=root)
+            writable.chmod(0o644)
+            with self.assertRaisesRegex(p.Stop, "uncontrolled_or_unbounded_generated_file"):
+                p.read_generated(writable, 63, root=root)
+
+    def test_cce_artifacts_in_private_root_still_require_typed_abi_and_device_evidence(self):
+        # Pure fixture: the emitter and disassembler are both fakes, and no
+        # production SDK, native object, or device backend is loaded.
+        for good in (True, False):
+            with self.subTest(good=good), tempfile.TemporaryDirectory() as d:
+                root = Path(d).resolve()
+                prior_cwd = Path.cwd()
+
+                def fake_build(**kwargs):
+                    self.assertEqual(kwargs["kernel_name"], NAME)
+                    self.assertTrue(kwargs["config"]["save_temp_cce_file"])
+                    meta = Path.cwd() / "kernel_meta"
+                    meta.mkdir(mode=0o755)
+                    contents = {NAME + ".o": self.obj, NAME + ".json": json.dumps(self.metadata).encode(),
+                                NAME + ".cce": (CCE if good else CCE.replace("int32_t", "float")).encode()}
+                    for name, raw in contents.items():
+                        path = meta / name
+                        path.write_bytes(raw)
+                        path.chmod(0o644)
+
+                emitter = SimpleNamespace(emit_kernel=lambda tik, k: (SimpleNamespace(BuildCCE=fake_build), NAME, (0,) * 4, (0,)))
+                row = {"launches": []}
+                try:
+                    with patch.object(p, "ROOT", root), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
+                            returncode=0, stdout=DIS.encode())) as mock_dump:
+                        if not good:
+                            with self.assertRaisesRegex(p.Stop, "generated_five_gm_signature_not_proven"):
+                                p.build_kernel(emitter, None, 256, "/not-an-executable", row)
+                            mock_dump.assert_not_called()
+                            self.assertNotIn("explicit_five_gm_abi_verified", row)
+                        else:
+                            path, sym = p.build_kernel(emitter, None, 256, "/not-an-executable", row)
+                            self.assertEqual((path.name, sym), (NAME + ".o", SYMBOL))
+                            mock_dump.assert_called_once()
+                            self.assertTrue(row["explicit_five_gm_abi_verified"])
+                        self.assertTrue(row["build_cce_returned"])
+                        self.assertEqual(row["object_sha256"], p.digest(self.obj))
+                        self.assertEqual(row["launches"], [])
+                finally:
+                    os.chdir(prior_cwd)
 
     def test_describe_and_wrong_host_do_not_load_native_runtime(self):
         args = [sys.executable, "-B", "-S", str(Path(p.__file__).resolve())]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import ctypes
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -58,7 +59,7 @@ def digest(data):
 
 
 def stamp(s):
-    return s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+    return s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
 def read_small(path, maximum, *, private=False):
@@ -72,6 +73,51 @@ def read_small(path, maximum, *, private=False):
         raw = f.read(maximum + 1)
         require(len(raw) == before.st_size and stamp(before) == stamp(os.fstat(f.fileno())) == stamp(path.stat()),
                 "changed_input")
+    return raw
+
+
+def read_generated(path, maximum, *, root):
+    """Read compiler output only under an owner-private experiment directory.
+
+    Some compiler stages choose file modes explicitly. The enclosing 0700 root
+    supplies privacy even for 0644 output. This is not used for staged sources
+    or the execution gate, which must still be owner-private files themselves.
+    """
+    require(path.is_absolute() and path.is_relative_to(root), "invalid_generated_path")
+    relative = path.relative_to(root)
+    require(root.is_absolute() and root.resolve(strict=True) == root and relative.parts
+            and ".." not in relative.parts, "invalid_generated_path")
+    owner = os.geteuid()
+    dirs = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        def open_dir(p, *, parent=None):
+            fd = os.open(p, dirs, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd, os.fstat(fd)
+
+        fd, first = open_dir(root)
+        require(first.st_uid == owner and stat.S_IMODE(first.st_mode) == 0o700, "nonprivate_generated_root")
+        anchors = [(None, root, stamp(first))]
+        for name in relative.parts[:-1]:
+            parent = fd
+            fd, s = open_dir(name, parent=parent)
+            require(s.st_dev == first.st_dev and s.st_uid == owner and not s.st_mode & 0o022,
+                    "uncontrolled_generated_directory")
+            anchors.append((parent, name, stamp(s)))
+        name = relative.name
+        initial = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        require(stat.S_ISREG(initial.st_mode) and initial.st_dev == first.st_dev and initial.st_uid == owner
+                and initial.st_nlink == 1 and not initial.st_mode & 0o022 and 0 < initial.st_size <= maximum,
+                "uncontrolled_or_unbounded_generated_file")
+        handle = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=fd)
+        with os.fdopen(handle, "rb") as f:
+            before = os.fstat(f.fileno())
+            require(stamp(before) == stamp(initial), "generated_file_changed")
+            raw = f.read(maximum + 1)
+            require(len(raw) == before.st_size and stamp(before) == stamp(os.fstat(f.fileno()))
+                    == stamp(os.stat(name, dir_fd=fd, follow_symlinks=False)), "generated_file_changed")
+            for parent, name, expected in reversed(anchors):
+                require(stamp(os.stat(name, dir_fd=parent, follow_symlinks=False)) == expected, "generated_directory_changed")
     return raw
 
 
@@ -213,7 +259,7 @@ def candidate_cce_hash(build_dir, symbol):
             for name in files:
                 if name.endswith(".cce"):
                     p = Path(cur) / name
-                    raw = read_small(p, 2 * 1024 * 1024, private=True)
+                    raw = read_generated(p, 2 * 1024 * 1024, root=ROOT)
                     if prove_generated_signature(raw.decode(errors="strict"), symbol):
                         candidates.append(digest(raw))
     require(len(set(candidates)) == 1, "generated_five_gm_signature_not_proven")
@@ -244,13 +290,16 @@ def build_kernel(micro, tik, k, llvm, row):
         require(len(inputs) == 4 and len(outputs) == 1, "emitter_interface_changed")
         instance.BuildCCE(kernel_name=name, inputs=list(inputs), outputs=list(outputs),
                           config={"dump_cce_code": False, "save_temp_cce_file": True})
+        row["build_cce_returned"] = True
     finally:
         os.chdir(ROOT)
         row["build_wall_s"] = time.perf_counter() - t0
+    row["phase"] = "compiler_output_read"
     obj_path = work / "kernel_meta" / (name + ".o")
-    obj = read_small(obj_path, 2 * 1024 * 1024, private=True)
-    raw_meta = read_small(obj_path.with_suffix(".json"), 65_536, private=True)
-    row.update(phase="device_binary_abi_gate", object_sha256=digest(obj), metadata_sha256=digest(raw_meta))
+    obj = read_generated(obj_path, 2 * 1024 * 1024, root=ROOT)
+    row["object_sha256"] = digest(obj)
+    raw_meta = read_generated(obj_path.with_suffix(".json"), 65_536, root=ROOT)
+    row.update(phase="device_binary_abi_gate", metadata_sha256=digest(raw_meta))
     symbol = prove_metadata(obj, json.loads(raw_meta), name)
     row["kernel_symbol"] = symbol
     row["generated_signature_cce_sha256"] = candidate_cce_hash(work, symbol)
@@ -260,7 +309,7 @@ def build_kernel(micro, tik, k, llvm, row):
     write_new(work / "device-disassembly.txt", dump.stdout)
     row["disassembly_sha256"] = digest(dump.stdout)
     row.update(instruction_evidence(dump.stdout.decode(errors="replace"), symbol), explicit_five_gm_abi_verified=True)
-    require(read_small(obj_path, 2 * 1024 * 1024, private=True) == obj, "generated_object_changed")
+    require(read_generated(obj_path, 2 * 1024 * 1024, root=ROOT) == obj, "generated_object_changed")
     return obj_path, symbol
 
 

@@ -250,7 +250,7 @@ INT_FIELDS = frozenset("""
 BOOL_FIELDS = frozenset("""
     ok passed completed exact_accumulator_match timeout_marker timed_out no_replay launched compiled executed
     compare_ok kernel_dispatched precision_accepted model_asset_loaded service_started amp_enabled
-    tik_matmul_s8s8s32_capability process_math_modes_restored explicit_five_gm_abi_verified registration_nonnull
+    tik_matmul_s8s8s32_capability process_math_modes_restored build_cce_returned explicit_five_gm_abi_verified registration_nonnull
     repeat_i32_words_identical operands_unchanged signed_witness_match
 """.split())
 TIME_FIELDS = frozenset("""

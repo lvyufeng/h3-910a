@@ -1,8 +1,8 @@
 # 4090 同制品 INT8 ConvRot → 真 910A：首轮验收
 
-[吞吐验收 #25](https://github.com/lvyufeng/h3-910a/issues/25#issuecomment-7472742655) · [部署主任务 #21](https://github.com/lvyufeng/h3-910a/issues/21) · [Project #10](https://github.com/users/lvyufeng/projects/10) · 2026-12-07 北京时间。
+[同制品适配 #30](https://github.com/lvyufeng/h3-910a/issues/30) · [吞吐验收 #25](https://github.com/lvyufeng/h3-910a/issues/25#issuecomment-7472742655) · [部署主任务 #21](https://github.com/lvyufeng/h3-910a/issues/21) · [Project #10](https://github.com/users/lvyufeng/projects/10) · 2026-12-07 北京时间。
 
-**保留：已经锁定 4090 线上同一份 DiT，并准备了首个 910A 整数累加的离线对照。** 尚未在 910A 构建或运行新核；不拿近似画质、FP16 回落、CPU 合成或外代昇腾证明通过。原生 TP、#11、Larry 和八个既有独立交付项不变。
+**已锁定 4090 线上同一份 DiT。真 910A 首轮在读取生成物时停止，没有发射 INT8 核。** 保留当前编译目标、能力查询和终态证据，不拿近似画质、FP16 回落、CPU 合成或外代昇腾证明通过。原生 TP、#11、Larry 和八个既有独立交付项不变。
 
 ## ts-133：权重身份和真实配方
 
@@ -23,15 +23,28 @@
 ## 离线交付与第一道真机门
 
 1. [标量 oracle](../artifacts/deploy/variants/convrot/quant_oracle.py#L48-L124)在 `M=8,K=256,N=32` 用 Python 精确整数累加，独立检查 FP32 每行/每输出通道 scale 与小端 FP16 字；[旋转/量化助手](../artifacts/deploy/variants/convrot/quant_oracle.py#L132-L208)采用合成舍入规则，不是生产契约。[TIK emitter](../artifacts/deploy/variants/convrot/tik_i8_micro.py)只描述固定 `16×256×32` 和 `16×2048×32` 的 I8→I32 核及打包/回读比较，**没有 BuildCCE、SDK 导入或执行入口**。后一形状有 `±33,032,065` 两个奇数见证；若 INT32 中途经浮点单精度，至少会出现字差。`--describe` 只返回形状与合成摘要。
-2. **待授权，仅一次整数算子验证。** 建议 dormant `ts-58` (`ascend58`) 物理卡 0，40 分钟新租约、90 s 只读预检、一次私有构建/执行总预算 300 s + 10 s 终止宽限。此页不是授权或启动器。取得明确同意、开跑前已审核的 launcher 和 live `FREE` 租约后，再以本次登记和 BOOTTIME 交接证明剩余预算，核实真 910A、现有 Python/`site:compiler`/CANN 9.2.0 来源、真实编译目标、卡可见性和预置私有 launcher SHA；不修改目标机时钟、SoC 表或共享 SDK。没有可核 ABI/launcher 即停，不换机、不重新下载或编译环境。只有目标机私有目录可生成这两个诊断核的对象。
+2. **执行边界。** `ts-58` (`ascend58`) 物理卡 0，40 分钟新租约、90 s 只读预检、一次私有构建/执行总预算 300 s + 10 s 终止宽限。每次都需单独授权、登记、live `FREE` 租约与 BOOTTIME 交接；核实真 910A、预置 Python/`site:compiler`/CANN 9.2.0、编译目标、卡可见性及 [五 GM 启动器](../runtime/run_convrot_i8_micro.sh)所复用的 bridge SHA。不改时钟、SoC 表或共享 SDK；没有可核 ABI 即停，不换机、不下载环境。A01 已用完其一次性授权，不能重跑。
 3. **通过条件。** 先检查实际 device ELF 与 MMAD/写回、参数顺序确为两个 I8 输入、两个有界未使用参数、I32 输出；不假定编译器保留未用形参。再判同步结果、两次各 512 个累加 I32 字全等与两枚奇数见证，无 FP16/BF16/CPU GEMM 或 residual/bias。原机保留对象 SHA、kernel/copy 命中、冷/重复墙钟、allocator、失败分类和退出清理结果。差一字或无法证明整数核就停，不按成片进度记分，不重启或重放不确定的尝试。
 4. 仅整数诊断过门后，再规划**同一 SHA 的 QKV/FFN 单个真形状**对照，包括 4090/NPU 旋转、q、scale、整数输出和 epilogue；真实摄入的量化文件不能在控制机中继。之后同输入、同有效 NFE 比一条有声片，确认运动、首尾帧控制和语音，再做 `1/2/4/8` 副本的合格出片/小时及 P95。硬件/精度可行性不代表音画通过，端到端胜负也不由微型 GEMM 决定。
 
-定向离线回归 **14/14**，既有视频评测契约 **230/230**。这些只检验参考、布局、拒绝错误输入和报表逻辑，不是 NPU 指标。
+## A01：编译调用返回，发射前停在产物读取
+
+[授权与登记](https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7475170820) · [实跑提交 `2416481`](https://github.com/lvyufeng/h3-910a/commit/24164813bef342908224aa24fd9ae87b886c14b3) · [脱敏现场回执](../artifacts/deploy/variants/convrot/ts58_i820261207a01.json)。
+
+| 核验项 | A01 结果 |
+| --- | --- |
+| 卡和工具链 | 实机 `ts-58` 8 张真 910A 均健康空闲；只暴露物理卡 0。原机 Torch `2.10.0+cpu`／Torch-NPU `2.10.0.post7`，实际 TBE 目标 `Ascend910A`／`dav-c100`，`tik.matmul(s8s8s32)` 能力查询为 `true`。能力查询不等于核发射。 |
+| `16×256×32` | TIK 发射器到 `BuildCCE` 的墙钟 **0.265 s**。从执行源码和 `nonprivate_input` 报错位置可知 `BuildCCE` 已返回，诊断器在打开构建的对象或元数据后，因属主／权限门禁停止，未核出具体文件及其 mode，未取得设备 ELF／ABI 或候选对象 SHA。不是 CANN 的 INT8 算术拒绝。 |
+| `16×2048×32` 和比较 | 未进入 K=2048。两个形状共 **0 次候选核发射、0 个实机 INT32 对照字**，无实机精度、kernel/copy 时间、显存峰值、同卡/多卡基准或样片。 |
+| 进程和租约 | 包装器退出 1、未超时，原机记录整数秒 **29 s**；探针 **25.093 s**，均非算子时延。入场保守余量 **2,343.348 s**。HF32（matmul 关、conv 开）和 JIT（开）均复位并读回；0 个本实验进程、私有 socket/FIFO、活动 Unix socket 和设备计算进程。共享租约已释放并回读，A01 不重放。 |
+
+[离线修正](../artifacts/deploy/variants/convrot/run_i8_micro.py#L79-L121)只给**新生成的**对象／JSON／CCE 使用有界读取：固定 `0700`、同一属主的根，逐级拒绝符号链接、跨文件系统及组／他人可写路径；文件须同属主、单硬链接、常规文件，读前后 inode/大小/时间戳稳定。因此允许根内 `0644` 的编译产物；源码和交接仍独立要求 `0600`，五槽签名、设备指令和 I32 逐字门槛仍在。`0644` 是回归用例，不是 A01 实测文件权限。定向离线 **47/47**、既有视频评测 **230/230**，包含合成 CCE 验证通过／拒绝错误输出 dtype；未在卡上复验修正。
+
+**下一关仍待单独授权。** 若批准 A02，可先只读查 A01 留在原机的产物属性；用新实验 ID、独立登记和新租约验证读取/签名，再做同两块整数对照。失败依然不自动重试，不进入真实 H3 权重、模型音画或八卡吞吐。
 
 ```bash
 python3 -B -S -m unittest discover -s artifacts/deploy/variants/convrot -v
 python3 -B -S -m artifacts.deploy.variants.convrot.tik_i8_micro --describe
 ```
 
-本轮只读访问 `ts-133`，没有发生成请求、修改任何进程或占用新卡；没有编译、下载或传输本地环境、镜像、权重、激活或媒体。完整真 910A kernel、时延、峰值、copy/collective 和音画证据均未产生。
+阶段 0 原机只读 `ts-133`。A01 仅在隔离远端尝试两个固定合成核中的第一个，未起服务、未发生成请求、未改共享工具链或原生 TP，未在本地编译或下载环境/镜像，未中继任何权重、激活、媒体、设备对象或原始日志。
