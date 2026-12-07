@@ -25,6 +25,8 @@
 
 ## 续跑顺序
 
+当前第一优先是单独的 [4090 同款 INT8 八路单卡方案](<h3-910a-int8-dp8-parity.md>)：真 910A 每卡一条完整生成链，逐层 offload，音画质量不降且八路吞吐与 P95 均至少追平 8×4090。它不占上述八个原选型的完成名额；Larry 不再是这条主线的前置。以下既有版本各自保留原精度、驻留及真机门槛。
+
 - **Larry [#28](https://github.com/lvyufeng/h3-910a/issues/28)**：[AB03 真机对照](h3-910a-larry-ts58-preflight.md#ab03-真-910a-首个音频投影对照)已证实无 AMP 时的首投影类型拒绝，且前／后扩宽不等价。已批准仅将**反归一化前转 FP32**列为隔离候选；下一步按[完整音频 VAE 方案](h3-910a-larry-full-audio-vae-plan.md)在独立授权后核现场绑定并做单卡完整解码对照。视频入口与实际 autocast 另验，不在服务启用 cast。两路边界有证据后，再用新私有作业验 FP32 indexed write、八 rank 六次前向、双 VAE 和完整有声片；标准尺寸按[四格回执](h3-910a-mux-vsa-larry-preflight.md)另验。历史诊断及生成请求不重放。
 - **Pika [#24](https://github.com/lvyufeng/h3-910a/issues/24)**：公开 Omni 的 [FL2VA 首末帧](../artifacts/deploy/variants/pika/pika_fl2va_native_cpu.py)和 [Ref2VA 单图](../artifacts/deploy/variants/pika/pika_ref2va_native_cpu.py)均有独立 CPU 接线，保留各自的条件精度和 Pika 加噪。下一步分别核对私有首末帧 producer、单图 FP32 producer、独立 trunk 和各自 adapter 命中；不借用 Pika T2VA 或 Singularity 的回执。
 - **LightX2V [#22](https://github.com/lvyufeng/h3-910a/issues/22)**：v1.0 [文本探针](../artifacts/deploy/variants/lightx2v/runtime_overlay/text_repeat_probe.py#L194)已修正对 `VLLM_OMNI_910A_TEXT_HF_MATH` 的误拒绝。下次实测核对实际绑定、输入和 stream，再分开验证同条件的 DiT、VAE。v1.2 独立定位，不照搬 v1.0 结论。

@@ -2,7 +2,7 @@
 
 [同制品适配 #30](https://github.com/lvyufeng/h3-910a/issues/30) · [吞吐验收 #25](https://github.com/lvyufeng/h3-910a/issues/25#issuecomment-7472742655) · [部署主任务 #21](https://github.com/lvyufeng/h3-910a/issues/21) · [Project #10](https://github.com/users/lvyufeng/projects/10) · 2026-12-07 北京时间。
 
-**已锁定 4090 线上同一份 DiT，并在真 910A 上验证了两种合成形状的原生 `INT8×INT8→INT32`：四次发射共 2,048 个累加结果逐字一致。** A01 发射前停止，A02 独立完成；这不是 H3 整层、成片质量或八卡吞吐验收。原生 TP、#11、Larry 和八个既有独立交付项不变。
+**已锁定 4090 线上同一份 DiT，并在真 910A 上验证了两种合成形状的原生 `INT8×INT8→INT32`：四次发射共 2,048 个累加结果逐字一致。** A01 发射前停止，A02 独立完成；这不是 H3 整层、成片质量或八卡吞吐验收。当前优先交付与硬门槛已固定为[逐层 offload 的八路单卡对 4090 八路单卡](<h3-910a-int8-dp8-parity.md>)。原生 TP、#11 和八个既有独立交付项不变。
 
 ## ts-133：权重身份和真实配方
 
