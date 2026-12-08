@@ -178,3 +178,5 @@ B05 之所以能“整块 A 常驻 L1”，是因为 M=16；生产 tile 下 `x_l
 | mlp_down | 896 | 16 | 286,720 | 512 | 294,912 |
 
 四种形状 × M∈{64,128,256,512} 全部能在 **430,080 B（B05 已编译并跑通的本地张量总量）**以内完成；M=256 的 qkv/mlp_up 恰好用满这个已验证预算，不需要假设更大的 L1。真实 L1 容量从未测过——430,080 B 只是“已知可行”的下界，这个限制写在回执的 `open_items` 里；K 分段带来的跨段累加必须在真机上重新做数值验证。
+
+**K 分段的发射器也写好了（源码级，未编译）。** [production_i8_chunked.py](<artifacts/deploy/variants/convrot/production_i8_chunked.py>) 在 [production_i8_core.py](<artifacts/deploy/variants/convrot/production_i8_core.py>) 之上加了分段循环：每个 panel 步骤依次载入 K 片段（`x_gm`/`w_gm` 的段偏移）、`matmul` 首段 `init_l1out=True`、其余 False 累加、最后一次性写回。9 项离线测试用 TIK 记录替身核对：五个 GM 名不变、局部张量形状随 K_chunk、段偏移逐段前进、写回恰一次、整 K 单段时退化回 B05 原结构（一 `True` 后续无）、越界 chunk 与不整除 chunk 被拒。状态字段与基础模块一致：`not_compiled=True`、`device_validated=False`、`performance_measured=False`、`weights_loaded=False`。
