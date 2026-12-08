@@ -116,6 +116,14 @@ class Refusals(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b'wrong_host', result.stderr)
 
+    def test_trial_wires_the_fields_the_packager_requires(self):
+        import inspect
+        source = inspect.getsource(c02.run_case)
+        for field in ("out_dtype", "activation_contract", "epilogue_rows", "output_bytes",
+                      "stations", "output_sha256", "prepare_wall_s", "expected_i32_mn_sha256"):
+            self.assertIn(field, source, field)
+        self.assertEqual(c02.OUT_DTYPE, 'bf16')
+
     def test_quantiser_reports_the_ck_contract(self):
         with patch.object(c02.model, 'quantize_rows',
                           return_value=([[1] * c02.K] * c02.M, [epi.f32(0.5)] * c02.M)):

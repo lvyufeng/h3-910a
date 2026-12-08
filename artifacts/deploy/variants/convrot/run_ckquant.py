@@ -158,6 +158,7 @@ def run_case(torch, torch_npu, plat, lib, report, row):
         raw, expected, weight_scales, row_scales, facts = read_operands()
         row['prepare_wall_s'] = time.perf_counter() - start
         report['model_asset_loaded'] = True
+        row['out_dtype'] = OUT_DTYPE
         row.update({k: facts[k] for k in ('weight_sha256', 'weight_scale_sha256', 'header_sha256',
                                           'activation_contract', 'float_input_sha256',
                                           'activation_i8_sha256', 'activation_row_scale_sha256',
