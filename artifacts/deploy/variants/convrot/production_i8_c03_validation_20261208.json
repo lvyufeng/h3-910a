@@ -1,0 +1,121 @@
+{
+  "attempts": {
+    "c03": "refused at staging (private dirs)",
+    "c03b": "staging refusals then NameError (f-string lowercase m)",
+    "c03c": "KeyError trials (receipt report missing key)",
+    "c03d": "PASS",
+    "c03e": "PASS",
+    "c03f": "PASS",
+    "c03g": "PASS"
+  },
+  "not_claimed": [
+    "no full layer, full model, offload path, audio/video clip or concurrency result",
+    "mlp_down not measured; estimate proxies it with the out projection",
+    "attention, norms, VAE, text encoder and launch overhead are outside the estimate",
+    "no 4090 execution or paired comparison; this is not a parity result",
+    "single-kernel submit+sync timings, not clip latency"
+  ],
+  "runs": {
+    "mlp_up_m512_kc384": {
+      "blocks": 16,
+      "build_wall_s": 1.042079970240593,
+      "bytes": 2186,
+      "fraction_of_peak": 0.25154726875140127,
+      "k_chunk": 384,
+      "median_launch_s": 0.0012255404144525528,
+      "mkn": [
+        512,
+        5376,
+        28672
+      ],
+      "object_sha256": "ba37da65157ec1fa748f4c4c4b6f18674086ca8dfc4940848cf4cb8764e278e2",
+      "receipt": "ts58_i8prod20261208c03g.json",
+      "sha256": "c408373cb7f393381fd5322cead55c7b7c7939bd3929411cb59859508fd1c455",
+      "sustained_tops": 128792201600717.45,
+      "verification_exact": true
+    },
+    "out_m256_kc896": {
+      "blocks": 21,
+      "build_wall_s": 0.5324181504547596,
+      "bytes": 2186,
+      "fraction_of_peak": 0.22698474168197988,
+      "k_chunk": 896,
+      "median_launch_s": 0.00016976986080408096,
+      "mkn": [
+        256,
+        7168,
+        5376
+      ],
+      "object_sha256": "8aa53fa4cb06bcb6c4e916d8acf1a6ad714ea7ead30ec75d97084ee0a00519f9",
+      "receipt": "ts58_i8prod20261208c03d.json",
+      "sha256": "5aecea7ef5939a573a18d651e6686e3920782a44635ca0cc8acb835d0d742985",
+      "sustained_tops": 116216187741173.7,
+      "verification_exact": true
+    },
+    "out_m512_kc512": {
+      "blocks": 21,
+      "build_wall_s": 1.3412697995081544,
+      "bytes": 2186,
+      "fraction_of_peak": 0.2799504844467132,
+      "k_chunk": 512,
+      "median_launch_s": 0.00027529988437891006,
+      "mkn": [
+        512,
+        7168,
+        5376
+      ],
+      "object_sha256": "bb8e87670ac2bd75faa7a66915f4513470113114fa67ba7faa62401739139728",
+      "receipt": "ts58_i8prod20261208c03e.json",
+      "sha256": "4ae295a6e77ae63b9c478a36d9ef827a38280126da145aa944d379a173921356",
+      "sustained_tops": 143334648036717.16,
+      "verification_exact": true
+    },
+    "qkv_m512_kc384": {
+      "blocks": 24,
+      "build_wall_s": 1.217526069842279,
+      "bytes": 2186,
+      "fraction_of_peak": 0.3531233928206363,
+      "k_chunk": 384,
+      "median_launch_s": 0.0006547598168253899,
+      "mkn": [
+        512,
+        5376,
+        21504
+      ],
+      "object_sha256": "d05373e31f91d6f1acc18f5da911027a8e38f9609730819b0f58834a68309e43",
+      "receipt": "ts58_i8prod20261208c03f.json",
+      "sha256": "014e6d6b16c22024bd76b5d00c5dc79581983d6021cdaa0eac65cdb97148ad2d",
+      "sustained_tops": 180799177124165.78,
+      "verification_exact": true
+    }
+  },
+  "schema": "h3.convrot.production_i8_c03_validation/v1",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "hostname": "ascend58",
+    "npu": "Ascend910A"
+  },
+  "weighted_projection_estimate": {
+    "assumptions": {
+      "blocks": 50,
+      "forwards_per_clip": 50,
+      "m_tile": 512,
+      "mlp_down": "proxied by the measured out projection, not measured",
+      "partial_last_tile": "scaled by tokens/m_tile, no partial-tile penalty",
+      "tokens": 11378
+    },
+    "estimated_clip_seconds_at_measured_rates": 135.05263769729936,
+    "note": "projection-only estimate; attention, norms, VAE, text encoder, offload and all launch overheads are outside this number",
+    "projection_seconds_per_clip": 135.05263769729936,
+    "projection_seconds_per_forward": {
+      "mlp_down": 0.30589473481086316,
+      "mlp_up": 1.3617381675430806,
+      "out": 0.30589473481086316,
+      "qkv": 0.7275251167811803
+    },
+    "required_tflops_for_150s_clip": 146.151,
+    "tiles_per_forward": 22.22265625,
+    "weighted_tflops_per_forward": 162.32675976559906
+  }
+}
