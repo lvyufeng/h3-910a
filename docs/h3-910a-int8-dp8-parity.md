@@ -217,3 +217,5 @@ B05 之所以能“整块 A 常驻 L1”，是因为 M=16；生产 tile 下 `x_l
 | 910A 全常驻 | **0** | 只需一次性加载 20.97 GB |
 
 即：若走全常驻，PCIe 那条 774.7 GB/clip 的约束整体消失，只剩计算侧（前一轮的 146 TOPS / 28.5% 峰值门槛）。目标里「按 4090 配方逐层 offload」被写成**起点**，而 910A 的 32 GB 让它成为可选而非必需；是否改成全常驻应当作为同一硬门下的一个候选模式实测比较，而不是默认继承。
+
+**主机侧打包器也泛化并逐字节对上了 B05。** [production_packer.py](<artifacts/deploy/variants/convrot/production_packer.py>)：把已验证的固定形状打包规则（激活 `[rows,K]→GM[K/32,rows,32]`、权重 `[N,K]→GM[N/64,K/32,64,32]`、输出 `GM[N/16,rows,16]→稠密 int32`）写成任意 (rows,K,N)，并给出 K 分段的字节区间（激活段连续、权重段在 panel 内连续，与分段发射器的切片规则一致）。13 项测试，其中在 B05 形状下与 `qkv_i8_slab` 的 `pack_activation_i8`/`pack_weight_panel_i8` **逐字节相等**、输出反打包与 `blocked_mn` 布局互逆，另有逐块覆盖、值无关性、生产四形状尺寸与错误码。
