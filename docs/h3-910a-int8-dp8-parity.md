@@ -165,3 +165,16 @@
 **四类投影形状更正**（前一轮的 `out/mlp_up` 分解错了，总量仍对）：`qkv 5376→21504`（3×7168）、`out 7168→5376`、`mlp_up 5376→28672`（gate+up 融合）、`mlp_down 14336→5376`；合计仍是 385,351,680/block。[production_kernel_plan.py](<artifacts/deploy/variants/convrot/production_kernel_plan.py>) 已按官方配置与审计总量双向对上。
 
 **参数化生产核发射器已写好但未编译。** [production_i8_core.py](<artifacts/deploy/variants/convrot/production_i8_core.py>) 把已验证的 B05 惯用法（五个 GM、L1/L0C/UB、`init_l1out=True`）参数化成 M/K/N+BLOCKS：qkv 24 核×14 步、out 21×4、mlp_up 16×28、mlp_down 21×4，四形状面板覆盖各有测试；`not_compiled=True`、`performance_measured=False` 是它的显式状态，等下一次授权编译。
+
+**生产核的 L1 分块方案已算清：K 分段后每个 M tile 都能落在已验证的 430,080 B 预算内。** [production_l1_plan.py](<artifacts/deploy/variants/convrot/production_l1_plan.py>)、[回执](<artifacts/deploy/variants/convrot/production_l1_plan_20261208.json>)。
+
+B05 之所以能“整块 A 常驻 L1”，是因为 M=16；生产 tile 下 `x_l1 = M×K_chunk` 线性增长。改成 K 分段（matmul 跨段累加，首段 `init_l1out=True`、后续为 False）后：
+
+| 形状 | M=256 选定 K_chunk | K 段数 | L1 字节 | M=512 选定 | L1 字节 |
+| --- | --- | --- | --- | --- | --- |
+| qkv | 1344 | 4 | 430,080 | 384 | 221,184 |
+| out | 896 | 8 | 286,720 | 512 | 294,912 |
+| mlp_up | 1344 | 4 | 430,080 | 384 | 221,184 |
+| mlp_down | 896 | 16 | 286,720 | 512 | 294,912 |
+
+四种形状 × M∈{64,128,256,512} 全部能在 **430,080 B（B05 已编译并跑通的本地张量总量）**以内完成；M=256 的 qkv/mlp_up 恰好用满这个已验证预算，不需要假设更大的 L1。真实 L1 容量从未测过——430,080 B 只是“已知可行”的下界，这个限制写在回执的 `open_items` 里；K 分段带来的跨段累加必须在真机上重新做数值验证。
