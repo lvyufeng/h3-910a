@@ -1,0 +1,110 @@
+{
+  "activation_tensors": {
+    "attention_out": 163115008,
+    "attention_scores": 163115008,
+    "hidden": 122336256,
+    "mlp_wide": 652460032,
+    "qkv": 489345024
+  },
+  "ascend910a_all_resident": {
+    "activations_bytes": 2385556992,
+    "capacity_bytes": 32000000000,
+    "device": "ascend910a",
+    "dtype_bytes": 2,
+    "fill_fraction": 0.792370037,
+    "fits_all_resident": true,
+    "footprint_bytes": 25355841184,
+    "margin_bytes": 6644158816,
+    "reserved_bytes": 2000000000,
+    "tokens": 11378,
+    "weights_bytes": 20970284192
+  },
+  "model": {
+    "activation_dtype_bytes": 2,
+    "attention_width": 7168,
+    "ffn_width": 28672,
+    "head_dim": 128,
+    "heads": 56,
+    "hidden": 5376,
+    "qkv_width": 21504,
+    "reserved_bytes": 2000000000,
+    "source": "audited file layout plus derived token geometry; dtype from the audited static precision defaults",
+    "temporary_factor": 1.5,
+    "tokens": 11378,
+    "weights_payload_bytes": 20970284192
+  },
+  "not_claimable": [
+    "no measurement of any kind is contained here",
+    "fits is a byte comparison against the vendor capacity, not a memory test",
+    "no timing, compression or parity conclusion follows"
+  ],
+  "options": {
+    "all_resident": {
+      "activations_bytes": 2385556992,
+      "capacity_bytes": 32000000000,
+      "device": "ascend910a",
+      "dtype_bytes": 2,
+      "fill_fraction": 0.792370037,
+      "fits_all_resident": true,
+      "footprint_bytes": 25355841184,
+      "margin_bytes": 6644158816,
+      "reserved_bytes": 2000000000,
+      "tokens": 11378,
+      "weights_bytes": 20970284192
+    },
+    "rows": [
+      {
+        "all_resident_s_per_clip": 0.0,
+        "pcie_gbps": 8,
+        "streamed_s_per_clip": 96.83988
+      },
+      {
+        "all_resident_s_per_clip": 0.0,
+        "pcie_gbps": 12,
+        "streamed_s_per_clip": 64.55992
+      },
+      {
+        "all_resident_s_per_clip": 0.0,
+        "pcie_gbps": 16,
+        "streamed_s_per_clip": 48.41994
+      },
+      {
+        "all_resident_s_per_clip": 0.0,
+        "pcie_gbps": 25,
+        "streamed_s_per_clip": 30.9887616
+      }
+    ],
+    "streamed": {
+      "resident_footprint": 5475903392,
+      "streamed_per_clip": 774719040000,
+      "streamed_per_forward": 15494380800
+    },
+    "tokens": 11378
+  },
+  "rtx4090_all_resident": {
+    "activations_bytes": 2385556992,
+    "capacity_bytes": 24000000000,
+    "device": "rtx4090",
+    "dtype_bytes": 2,
+    "fill_fraction": 1.0564933826666667,
+    "fits_all_resident": false,
+    "footprint_bytes": 25355841184,
+    "margin_bytes": -1355841184,
+    "reserved_bytes": 2000000000,
+    "tokens": 11378,
+    "weights_bytes": 20970284192
+  },
+  "schema": "h3.convrot.hbm_budget/v1",
+  "streaming_option": {
+    "resident_footprint": 5475903392,
+    "streamed_per_clip": 774719040000,
+    "streamed_per_forward": 15494380800
+  },
+  "unknown_inputs": [
+    "achieved sustained host-to-device bandwidth per card",
+    "achieved INT8 throughput at the production token shape",
+    "real allocator and runtime overhead beyond the reserved allowance",
+    "text encoder and VAE residency policy (they are not in the DiT payload)"
+  ],
+  "why": "a 910A card has 32 GB and the DiT payload is 20.97 GB, so the whole model may fit resident; the 4090 recipe streams forty blocks because 24 GB does not"
+}
