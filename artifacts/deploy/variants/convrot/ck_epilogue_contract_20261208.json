@@ -1,0 +1,66 @@
+{
+  "ada_route": {
+    "device": "ts-133 RTX 4090, compute capability (8, 9) as declared by the production stack",
+    "path": "cutlass_int8_dequant",
+    "reason": "Turing branch is capability (7,5) only; the cuBLAS preference helper always returns False; the CUTLASS epilogue needs capability major >= 8 and a built extension with the env switch off",
+    "unobserved_dependencies": [
+      "extension built with CUTLASS",
+      "COMFY_KITCHEN_DISABLE_CUTLASS is unset in the worker",
+      "the request selects this int8_linear route for the projection"
+    ]
+  },
+  "applicability": {
+    "conversion_is_exact_for_this_reference": true,
+    "exact_int32_to_float32_limit": 16777216,
+    "worst_abs_accumulator_in_c01_reference": 1141776
+  },
+  "bias_evidence": {
+    "audited_tensor_pair": [
+      "weight",
+      "weight_scale"
+    ],
+    "bias_tensor_observed": false,
+    "scope": "block 0 QKV only; other projections were not audited for a bias tensor",
+    "treatment": "broadcast output-dtype zero, which equals the no-bias path in this model"
+  },
+  "contract": {
+    "formula": "D[m,n] = (f32(f32(acc) * x_scale[m]) * w_scale[n]) + output_dtype(bias[n]), converted once to the output dtype",
+    "modelled": [
+      "int32 accumulator -> float32 conversion, exact below 2**24",
+      "two separate binary32 multiplies in the published order (active row scale first, then weight scale)",
+      "bias read in the output dtype, summed in binary32, then one conversion to the output dtype",
+      "bfloat16 and float16 output conversion with round-to-nearest-even"
+    ],
+    "not_modelled": [
+      "no GPU ran and no compiled CUDA kernel was executed; this is source fidelity only",
+      "the cuBLAS INT32 + separate dequantisation fallback has its own kernel and is not modelled",
+      "which route a live request takes is not observed; it depends on the built extension, the env switch and the device",
+      "production scales, bias tensors and real layer activations"
+    ],
+    "schema": "h3.convrot.ck_epilogue_contract/v1",
+    "types": {
+      "ElementAcc": "int32_t",
+      "ElementCompute": "float",
+      "ElementOutput": "bfloat16 for this model"
+    },
+    "upstream": {
+      "adapter_sha256": "d4cb1f927496ca92fe1a88a98e35d67246f9a9a9c2b571b966779af381279909",
+      "commit": "6022b48b7e39fdd31f0124de268a8267af46d4e0",
+      "kernel_blob_sha": "48c8fbfc05c67ef66d68af85d9467b07921d42cf",
+      "kernel_file_sha256": "c7077eddd751b008122f7637893da9cda3032de8d794e31e34542ad3b0428a02",
+      "kernel_source": "comfy_kitchen/backends/cuda/ops/cutlass_gemm_int8.cu",
+      "package": "comfy-kitchen",
+      "version": "0.2.42"
+    }
+  },
+  "schema": "h3.convrot.ck_epilogue_contract_receipt/v1",
+  "shape": {
+    "k": 5376,
+    "m": 16,
+    "n": 21504,
+    "scale_dtype": "F32",
+    "scale_name": "blocks.0.attn.qkv_proj.weight_scale",
+    "weight_dtype": "I8",
+    "weight_name": "blocks.0.attn.qkv_proj.weight"
+  }
+}

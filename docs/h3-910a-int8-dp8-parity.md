@@ -53,6 +53,11 @@
 
 因此：**C01 的 I32 摘要不能直接当作 4090 的整数输入**。下一步必须先决定并实测 4090 该层实际的激活 dtype，再在 910A 侧实现同一契约（bf16 值/scale + `[-128,127]` + `1e-30` 下限），用同一份浮点字节逐站对照；这一项仍是离线契约，不含 GPU 运行或计时。
 
+**累加之后的浮点段也建模了。** [CUTLASS 反量化尾声的公开源码](https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/ops/cutlass_gemm_int8.cu#L60-L120)以显式 EVT 链给出契约：`D[m,n] = (Σ A·B) · x_scale[m] · w_scale[n] + bias[n]`，`ElementAcc=int32_t`、`ElementCompute=float`，bias 以**输出 dtype** 读入，最后只转换一次。[模拟器](<../artifacts/deploy/variants/convrot/ck_epilogue_contract.py>)按发布顺序实现两步 binary32 乘法、输出 dtype 的 bias 与一次 RNE 转换；[回执](<../artifacts/deploy/variants/convrot/ck_epilogue_contract_20261208.json>)由 C01 审计复算。
+
+- 该形状在 Ada（算力 8.9）上走 CUTLASS 尾声：Turing 分支只匹配 (7,5)，cuBLAS 偏好函数恒为 false，CUTLASS 需 major ≥ 8 且扩展已编译、环境开关未关。这三项是**未观测的依赖**，不能当作已证实。
+- 适用范围可核：C01 参考的最坏 `|acc| = 1,141,776 < 2²⁴`，故 I32→F32 精确、末尾只有一次 bf16 舍入。block 0 QKV 的已审计张量对只有权重与 scale，没有 bias；其他投影未审计。cuBLAS 回落路径（INT32 GEMM + 独立反量化）有各自的舍入顺序，**未建模**。
+
 ## 怎样才算“至少追平”
 
 逐档成对测同一发布制品、输入和参考图 SHA、种子、步表、实际 NFE、几何/音轨、缓存状态、请求到达模式及重试策略。首个主测档取 [已见于 4090 日志的 `800×448 / 107f / 24 fps`](<../artifacts/deploy/variants/convrot/ts133_baseline_20261207.json#L59-L69>)，双声道 32 kHz；如测其他规格须另列。历史日志的 `50/50` 不等于新请求的实际 NFE；旧约 150 秒不是当前基线。冷启动/首次编译、热态无参考缓存与命中缓存分开；不拼接两侧不同批次的最好结果。
