@@ -86,3 +86,15 @@
 任一性能线没达到，不能用另一项超出来抵消。基线缺失、样本不足或证据不配对时写“未验证”，不是“持平”。计分与质量确认、实机来源审核和生产批准分开。本路线允许逐层 offload，不改[其他版本要求的全驻留验收](<../tests/video_variants/README.md#L139-L155>)。
 
 [A02](<../artifacts/deploy/variants/convrot/ts58_i820261207a02.json#L8-L24>) 是两个小形状的合成参考，[B05](<../artifacts/deploy/variants/convrot/ts58_qkv20261208b05.json#L158-L195>) 是完整 QKV 宽度的合成参考，[C01](<../artifacts/deploy/variants/convrot/ts58_realqkv20261208c01.json#L115-L156>) 才使用真实的 block 0 权重。三者均不是整投影浮点输出、完整有声片或八路性能结论。修改目标不授权给线上 4090 加压力；真机作业另核范围和有效租约。
+
+**八路带宽需求模型（不是实测，也不是结论）。** [capacity_model.py](<artifacts/deploy/variants/convrot/capacity_model.py>) 只用已审计的 4090 基线回执推导 910A 必须达到的搬运条件：[回执](<artifacts/deploy/variants/convrot/capacity_requirements_20261208.json>)。
+
+| 量 | 值 | 来源 |
+| --- | --- | --- |
+| I8 投影权重 | 200 份、每份 96,337,920 B | 回执 `payload_bytes_by_dtype.I8` ÷ 200 |
+| 单 block 量化权重 | 385,351,680 B | 4 份/block |
+| 每 forward 流式搬运（下界） | 15,414,067,200 B（40 block） | 10 常驻 + 40 流式 |
+| 每 forward 流式搬运（上界） | 17,116,767,392 B | 余下非量化载荷全计入 |
+| 每 clip 流式搬运 | 770.7 GB（下界） | 50 个 forward |
+
+由此得到的**要求**（不是性能）：若 4090 同负载实测为 `T` 秒/片，910A 全暴露串行搬运所需带宽为 `770.7/T` GB/s（下界）。在 8/12/16/20/25 GB/s 下，裸露搬运时间为 96.3/64.2/48.2/38.5/30.8 秒每片（下界）。所以这条路径**对 910A 的 H2D 持续带宽极其敏感**：这也解释了为什么下一步真机必须先量到四个事实——逐卡持续 H2D 带宽、生产 token 形状下的 INT8 吞吐、4090 在 8 路下的实测片时、以及搬运与计算的真实重叠率。在该模型里没有任何“持平”结论，`not_claimable` 明确禁止把它当成吞吐/延迟/质量结果。

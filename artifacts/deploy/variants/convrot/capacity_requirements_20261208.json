@@ -1,0 +1,81 @@
+{
+  "derived_from": "audited 4090 baseline receipt (ts133_baseline_20261207.json); no 910A measurement",
+  "dit": {
+    "block_bytes": 385351680,
+    "blocks": 50,
+    "file_bytes": 20970379616,
+    "header_framing_bytes": 95424,
+    "payload_by_dtype": {
+      "BF16": 1597634048,
+      "F16": 87284736,
+      "F32": 17767008,
+      "I8": 19267584000,
+      "U8": 14400
+    },
+    "payload_bytes": 20970284192,
+    "projection_bytes": 96337920,
+    "projections_per_block": 4,
+    "quantised_copies": 200,
+    "resident_blocks": 10,
+    "streamed_blocks": 40
+  },
+  "lanes": 8,
+  "not_claimable": [
+    "no throughput, latency, parity or quality result is implied by this model",
+    "the 910A has not run any of these numbers",
+    "a historical 4090 clip time is not a measured comparison baseline"
+  ],
+  "offloaded_components": {
+    "audio_vae_bytes": 605429308,
+    "bytes_not_included_in_dit_numbers": true,
+    "text_encoder_bytes": 66714912872
+  },
+  "schema": "h3.convrot.capacity_requirements/v1",
+  "sensitivity_exposed": [
+    {
+      "gbps": 8,
+      "lower_bound_s_per_clip": 96.33792,
+      "lower_bound_s_per_forward": 1.9267584,
+      "upper_bound_s_per_clip": 106.9797962
+    },
+    {
+      "gbps": 12,
+      "lower_bound_s_per_clip": 64.22528,
+      "lower_bound_s_per_forward": 1.2845056,
+      "upper_bound_s_per_clip": 71.31986413333334
+    },
+    {
+      "gbps": 16,
+      "lower_bound_s_per_clip": 48.16896,
+      "lower_bound_s_per_forward": 0.9633792,
+      "upper_bound_s_per_clip": 53.4898981
+    },
+    {
+      "gbps": 20,
+      "lower_bound_s_per_clip": 38.535168,
+      "lower_bound_s_per_forward": 0.77070336,
+      "upper_bound_s_per_clip": 42.79191848
+    },
+    {
+      "gbps": 25,
+      "lower_bound_s_per_clip": 30.8281344,
+      "lower_bound_s_per_forward": 0.616562688,
+      "upper_bound_s_per_clip": 34.233534784
+    }
+  ],
+  "streaming": {
+    "bytes_per_clip_lower_bound": 770703360000,
+    "bytes_per_clip_upper_bound": 855838369600,
+    "bytes_per_forward_lower_bound": 15414067200,
+    "bytes_per_forward_upper_bound": 17116767392,
+    "forwards_per_clip": 50,
+    "split_note": "only the quantised projections split exactly over the fifty blocks; the remaining payload is a whole-model total, so the upper bound charges all of it to the stream"
+  },
+  "unknown_inputs_required_before_any_verdict": [
+    "ts-58 sustained host-to-device bandwidth per card (PCIe generation/width and measured copy rate)",
+    "ts-58 per-card INT8 throughput at the production token shapes",
+    "measured 4090 clip time under the same eight-lane load (the baseline receipt explicitly has no measured clip time)",
+    "overlap factor actually achievable between weight streaming and compute",
+    "per-block split of the non-quantised payload (the receipt gives a whole-model total only)"
+  ]
+}
