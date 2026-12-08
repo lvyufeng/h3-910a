@@ -18,11 +18,13 @@ else:
     from roofline_floor import DEVICES
 
 HIDDEN = 5376
+ATTENTION_WIDTH = 56 * 128      # heads * head_dim from the official transformer config
+FFN = 14336
 KINDS = {
-    'qkv': (HIDDEN, 21504),        # audited block 0: weight [21504, 5376]
-    'out': (21504, HIDDEN),
-    'mlp_up': (HIDDEN, 14336),
-    'mlp_down': (14336, HIDDEN),
+    'qkv': (HIDDEN, 3 * ATTENTION_WIDTH),        # 5376 -> 21504; audited block 0 [21504, 5376]
+    'out': (ATTENTION_WIDTH, HIDDEN),            # 7168 -> 5376, attention concat back to hidden
+    'mlp_up': (HIDDEN, 2 * FFN),                 # 5376 -> 28672, fused gate+up
+    'mlp_down': (FFN, HIDDEN),                   # 14336 -> 5376
 }
 COPIES_PER_KIND = 50
 BLOCKS = 50
@@ -135,6 +137,12 @@ def production_kernel_plan_receipt():
         'shapes': {kind: {'k': k, 'n': n, 'copies': COPIES_PER_KIND,
                           'elements': k * n} for kind, (k, n) in KINDS.items()},
         'derivation': {
+            'source': 'official MiniMax-H3 FL2VA transformer config (hidden 5376, 50 layers, '
+                      'heads 56 x head_dim 128 = 7168, ffn 14336) cross-checked against the audited '
+                      'I8 element counts; gate and up are fused in one matrix',
+            'source_sha256': {
+                'transformer_config': 'f619093a231fcfbcc3d035bec26c50ad864e7331a500d5c519f5045dc1e50458',
+                'video_vae_config': '3edd2cdd1ebc823c868be55ef917e1b3b8a398fde4d3150dae44a3bf05d9f627'},
             'audited_i8_elements': AUDITED_I8_ELEMENTS,
             'audited_block_elements': AUDITED_BLOCK_ELEMENTS,
             'hidden': HIDDEN,

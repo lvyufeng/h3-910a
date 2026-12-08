@@ -148,3 +148,20 @@
 | 样本量 | 每侧 ≥40 个合格 clip |
 
 [示例判定](<artifacts/deploy/variants/convrot/paired_acceptance_example_20261208.json>) 用合成清单跑出「拒绝」（rate 0.958、P95 0.933 但速率不达标），证明它会真的卡人而不是走过场。16 项测试覆盖每一项门的拒绝路径。
+
+**每 forward 的 token 数已从线上栈源码精确推导出来，且四类投影形状被更正。** 依据：部署栈是 SGLang `0.5.23`，其 MiniMax-H3 stage 源码给出确定公式——帧数 17n+5 对齐、`video_latent_t=((frames-5)//17)*5+2`、视频 VAE 16× 空间/4× 时间压缩、音频 latent 40 Hz、patch `[1,2,2]`；配合 URL 级钉住的官方配置（hidden 5376、50 层、heads 56×128=7168、ffn 14336）。[token_geometry.py](<artifacts/deploy/variants/convrot/token_geometry.py>)、[回执](<artifacts/deploy/variants/convrot/token_geometry_20261208.json>)。
+
+对审计几何 800×448×107@24fps：latent T=32，latent 网格 14×25 → **视频 11,200 token + 音频 178 token = 11,378**（文本 token 另计，未含）。于是「同片时持平」的持续 INT8 要求为：
+
+| 参考片时 | 需要持续 INT8 | 占 910A 公开峰值 |
+| --- | --- | --- |
+| 120 s | 182.7 TOPS | 35.7% |
+| 150 s | 146.2 TOPS | 28.5% |
+| 180 s | 121.8 TOPS | 23.8% |
+| 240 s | 91.3 TOPS | 17.8% |
+
+比上一轮按 20k token 估的 50% 宽了一倍：真实几何约 11.4k token，门槛是「峰值的三成」。
+
+**四类投影形状更正**（前一轮的 `out/mlp_up` 分解错了，总量仍对）：`qkv 5376→21504`（3×7168）、`out 7168→5376`、`mlp_up 5376→28672`（gate+up 融合）、`mlp_down 14336→5376`；合计仍是 385,351,680/block。[production_kernel_plan.py](<artifacts/deploy/variants/convrot/production_kernel_plan.py>) 已按官方配置与审计总量双向对上。
+
+**参数化生产核发射器已写好但未编译。** [production_i8_core.py](<artifacts/deploy/variants/convrot/production_i8_core.py>) 把已验证的 B05 惯用法（五个 GM、L1/L0C/UB、`init_l1out=True`）参数化成 M/K/N+BLOCKS：qkv 24 核×14 步、out 21×4、mlp_up 16×28、mlp_down 21×4，四形状面板覆盖各有测试；`not_compiled=True`、`performance_measured=False` 是它的显式状态，等下一次授权编译。

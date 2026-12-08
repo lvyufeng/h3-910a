@@ -32,8 +32,14 @@ class Shapes(unittest.TestCase):
         self.assertEqual(plan.CORES, 24)
 
     def test_shapes_are_distinct_and_share_one_hidden_size(self):
-        self.assertEqual({k for k, _ in plan.KINDS.values()}, {5376, 14336, 21504})
+        self.assertEqual({k for k, _ in plan.KINDS.values()}, {5376, 7168, 14336})
+        self.assertEqual({n for _, n in plan.KINDS.values()}, {5376, 21504, 28672})
         self.assertEqual(plan.HIDDEN, 5376)
+        self.assertEqual(plan.ATTENTION_WIDTH, 7168)
+        self.assertEqual(plan.FFN, 14336)
+        self.assertEqual(plan.KINDS['out'], (7168, 5376))
+        self.assertEqual(plan.KINDS['mlp_up'], (5376, 28672))
+        self.assertEqual(plan.KINDS['qkv'], (5376, 3 * 7168))
 
 
 class Traffic(unittest.TestCase):
