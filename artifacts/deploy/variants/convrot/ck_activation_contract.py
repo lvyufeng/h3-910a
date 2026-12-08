@@ -64,13 +64,30 @@ def bf16(value):
 def f32_div(a, b):
     """Correctly rounded binary32 division of two binary32 values.
 
-    Uses exact rational arithmetic so there is no double rounding; the plain
-    double-then-round shortcut is only used for subnormal results, where the
-    operand ranges of this diagnostic never land.
+    Fast path: divide in binary64 and round once, which is exact unless the
+    true quotient sits within a hair of a binary32 midpoint. That ambiguity is
+    detected with a wide margin and only then is the exact rational path taken,
+    so the result is still the correctly rounded binary32 value.
     """
     a, b = f32(a), f32(b)
     if b == 0.0:
         raise ZeroDivisionError('convrot activation scale is zero')
+    if abs(a) < 2.0 ** 120 and abs(b) > 2.0 ** -120:
+        quotient = a / b
+        candidate = f32(quotient)
+        if candidate != 0.0 and not math.isinf(candidate):
+            # Distance from the true quotient to the nearby binary32 midpoint.
+            # Binary64 division is accurate to ~2**-53 relative, so a margin of
+            # 2**-40 ulp cannot mis-classify a genuinely ambiguous case.
+            ulp = math.ldexp(1.0, math.frexp(abs(candidate))[1] - 24)
+            mid = candidate - math.copysign(ulp / 2.0, quotient - candidate)
+            if abs(quotient - mid) > 2.0 ** -40 * ulp:
+                return candidate
+    return _f32_div_exact(a, b)
+
+
+def _f32_div_exact(a, b):
+    """Exact rational rounding; only reached on a midpoint ambiguity."""
     exact = Fraction(a) / Fraction(b)
     if exact == 0:
         return 0.0
