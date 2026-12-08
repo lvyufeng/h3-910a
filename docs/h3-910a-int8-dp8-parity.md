@@ -132,3 +132,19 @@
 四种形状相加 = **385,351,680**，正好等于审计的单 block I8 总量；×50 = 19,267,584,000 正好等于全模型 I8 元素数——形状推导是**精确**的，不是猜的。四者都满足测试核的 64 列 panel 与 32 深 K 对齐。
 
 重量读放大：M tile 越小，权重被重复读的次数越多。以 20k tokens 为例，M=16 的测试核要读 1250 遍 → 24.1 TB/forward → 20.1 s，而计算下限只有 1.51 s，**超 13.3 倍**；M tile=256 时 79 遍 → 1.27 s，刚好落在计算下限之内。所以生产核的 M tile 必须 ≥256（推荐 512），否则直接变成访存受限、把 1.29 倍效率门槛彻底吃掉。这解释了为什么 B05 的成果只能算“数值正确性证据”，不能当性能证据。
+
+**最终硬门的验收计算器已固化。** [paired_acceptance.py](<artifacts/deploy/variants/convrot/paired_acceptance.py>) 输入两份配对运行清单（910A / 4090），输出唯一判定；它现在就能告诉你「一次运行必须产出哪些证据」，不需要先占卡。
+
+| 门 | 实现 |
+| --- | --- |
+| 同输入/种子/音画规格/步表/有效 NFE | 两侧 `identity` 必须逐字段相等，否则 `identity_mismatch` 直接拒绝 |
+| 同负载档 | `bucket` 必须相同 |
+| 8 卡/8 路并发、预热 | `devices` 恰 8 个互异、`max_in_flight==8`、`all_lanes_overlap`、`prewarmed` |
+| 不许微核/缓存冒充 | 每个 clip 必含四段全流水 `encode_text→denoise→decode_video→decode_audio`，`cache_hit` 硬失败，`denoise_steps` 必须等于声明的 `effective_nfe` |
+| 质量不降 | 只有 `quality_passed` 的 clip 计入合格数；失败 clip 永不算合格 |
+| 失败/OOM 不更差 | 910A 的 `failures`/`oom` 必须 ≤ 4090 |
+| 合格片/小时 ≥ 1.00 | `qualified × 3600 / window` 之比，<1 拒绝 |
+| 提交→可取完整有声片 P95 ≤ 1.00× | nearest-rank `ceil(0.95n)` 取 P95（含未合格 clip 的延迟），>1 拒绝 |
+| 样本量 | 每侧 ≥40 个合格 clip |
+
+[示例判定](<artifacts/deploy/variants/convrot/paired_acceptance_example_20261208.json>) 用合成清单跑出「拒绝」（rate 0.958、P95 0.933 但速率不达标），证明它会真的卡人而不是走过场。16 项测试覆盖每一项门的拒绝路径。

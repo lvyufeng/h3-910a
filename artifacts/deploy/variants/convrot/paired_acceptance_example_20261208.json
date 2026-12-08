@@ -1,0 +1,49 @@
+{
+  "note": "synthetic demonstration manifests; not a run and not evidence of parity",
+  "schema": "h3.convrot.paired_verdict_example/v1",
+  "verdict": {
+    "accepted": false,
+    "bucket": "fl2va-int8-800x448x107-nfe50-warm-l8",
+    "candidate": {
+      "clips": 44,
+      "failures": 0,
+      "oom": 0,
+      "p95_submit_to_complete_s": 140.0,
+      "qualified_clips": 44,
+      "qualified_clips_per_hour": 88.0,
+      "window_s": 1800.0
+    },
+    "definitions": {
+      "failures": "declared per side; a clip with a failure is never qualified",
+      "qualified_clips_per_hour": "qualified clips * 3600 / measurement window seconds",
+      "submit_to_complete": "complete_ns - submit_ns for every clip, qualified or not"
+    },
+    "gate": {
+      "lanes": 8,
+      "min_qualified_clips_per_side": 40,
+      "p95_method": "nearest-rank ceil(0.95n)-th smallest submit-to-complete latency",
+      "p95_ratio_at_most": 1.0,
+      "qualified_clip": "quality passed, no failure, no cache hit, full four stages",
+      "rate_ratio_at_least": 1.0,
+      "requires_eight_distinct_devices": true,
+      "requires_identical_identity": true
+    },
+    "ratios": {
+      "p95_submit_to_complete": 0.9333333333333333,
+      "qualified_clips_per_hour": 0.9583333333333334
+    },
+    "reasons": [
+      "rate_ratio_below_one"
+    ],
+    "reference": {
+      "clips": 44,
+      "failures": 0,
+      "oom": 0,
+      "p95_submit_to_complete_s": 150.0,
+      "qualified_clips": 44,
+      "qualified_clips_per_hour": 91.82608695652173,
+      "window_s": 1725.0
+    },
+    "schema": "h3.convrot.paired_verdict/v1"
+  }
+}
