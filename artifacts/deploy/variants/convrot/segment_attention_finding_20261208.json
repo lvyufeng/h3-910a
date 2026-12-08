@@ -1,0 +1,58 @@
+{
+  "attempts": {
+    "b": {
+      "api_attempts": [],
+      "error_type": "RuntimeError",
+      "first_error_line": "SetPrecisionMode:../torch_npu/csrc/framework/LazyInitAclops.cpp:223 NPU function error: at_npu::native::AclSetCompileopt(aclCompileOpt::ACL_PRECISION_MODE, precision_mode), error c",
+      "receipt": "ts58_attnprobe_seg20261208c04b_failed.json",
+      "sha256": "a5413e361ce02c4727643b2f53f4d52a283942944bf42bdaac49f42d2157aee8"
+    },
+    "c": {
+      "api_attempts": [],
+      "error_type": "OutOfMemoryError",
+      "first_error_line": "The Inner error is reported as above. The process exits for this inner error, and the current working operator name is BatchMatMul.",
+      "receipt": "ts58_attnprobe_seg20261208c04c_failed.json",
+      "sha256": "554f332c6ae578531119435e3bcf5ca921baab940e4d073d759e22758418c23d"
+    },
+    "d": {
+      "api_attempts": [],
+      "error_type": "RuntimeError",
+      "first_error_line": "npu_fusion_attention:../third_party/op-plugin/op_plugin/ops/opapi/FlashAttentionKernelNpuOpApi.cpp:1563 NPU function error: call aclnnFlashAttentionScore failed, error code is 1610",
+      "receipt": "ts58_attnprobe_seg20261208c04d_failed.json",
+      "sha256": "b4335850821c4c4550e0b09598902bc0707a17fc9faa22ed01a9f7b881ba279c"
+    },
+    "e": {
+      "api_attempts": [
+        "fusion_attention_BNSD",
+        "fusion_attention_BSH",
+        "prompt_flash_attention_BNSD",
+        "prompt_flash_attention_BSH"
+      ],
+      "error_type": "SystemExit",
+      "first_error_line": "probe refused: no_attention_api_accepted_this_shape",
+      "receipt": "ts58_attnprobe_seg20261208c04e_failed.json",
+      "sha256": "02bb7584883d7f73d77ea77f35d8c5ad3234982d38b1dd00b5527d2d08a20971"
+    }
+  },
+  "consequence": "the attention segment must run as the user-accepted 910A FA (artifacts/kernels/fa_v1) or as blocked matmul/softmax; no 150 s/clip claim can be made until its production-geometry cost is measured",
+  "detail": [
+    "torch.nn.functional.scaled_dot_product_attention falls back to unfused math and tried to allocate 29.4 GB of temporaries",
+    "torch_npu.npu_fusion_attention rejected both BNSD and BSH layouts with aclnnFlashAttentionScore error 161001",
+    "torch_npu.npu_prompt_flash_attention rejected both layouts with aclnnPromptFlashAttention error 161001",
+    "this matches the recorded 910A SoC gate in docs/910a_ops_notes.md (ascend910 verification)"
+  ],
+  "next": [
+    "integrate fa_v1 (H3_FA215_PKG) at DiT geometry and measure one call",
+    "or measure the blocked fp16 matmul/softmax fallback as the upper bound",
+    "then combine with the 134.9 s projection estimate for a full-clip budget"
+  ],
+  "result": "NO fused attention operator can run on this 910A",
+  "schema": "h3.convrot.segment_probe_finding/v1",
+  "segment": "full attention at production geometry S=11378, H=56, D=128",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "hostname": "ascend58",
+    "npu": "Ascend910A"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "blocks": 50,
+  "completed": false,
+  "device": "Ascend910A/physical0",
+  "dtype": "bf16",
+  "error": "The Inner error is reported as above. The process exits for this inner error, and the current working operator name is BatchMatMul.\nSince the operator is called asynchronously, the stacktrace may be inaccurate. If you want to get the accurate stacktrace, please set the environment variable ASCEND_LAUNCH_BLOCKING=1.\nNote: ASCEND_LAUNCH_BLOCKING=1 will force ops to run in synchronous mode, resulting in performance degradation. Please unset ASCEND_LAUNCH_BLOCKING in time after debugging.\n[ERROR] 2026-12-08-21:49:19 (PID:189958, Device:0, RankID:-1) ERR00100 PTA call acl api failed.\n[PID: 189958] 2026-12-08-21:47:42.375.649 Invalid_Argument(EH0012): aclrtAllocatorGetByStream failed. Parameter stream is invalid. Reason: The stream is not registered with any allocator.\nTraceBack (most recent call last):\n        Failed to allocate 29396893696 bytes device memory requested by the GE module.\n        Failed to allocate memory requested by GE module.\n        Call aclrtMalloc fail, purpose: page caching, type = 2, size:29396893696, device_id:0[FUNC:Alloc][FILE:device_allocator.cc][LINE:71]\n        Assert ((mem) != nullptr) failed[FUNC:DoMallocMemory][FILE:stream_resource.cc][LINE:165]\n        Assert ((mem) != nullptr) failed[FUNC:MallocOnExecute][FILE:single_op.cc][LINE:439]\n        Assert ((MallocOnExecute()) == ge::SUCCESS) failed[FUNC:ExecuteAsync][FILE:single_op.cc][LINE:364]\n        [Exec][Op]Execute op failed. op type = BatchMatMul, ge result = 1343225857[FUNC:ReportCallError][FILE:log_inner.cpp][LINE:138]\n",
+  "error_type": "OutOfMemoryError",
+  "forwards": 50,
+  "head_dim": 128,
+  "heads": 56,
+  "lanes": 8,
+  "model_forward": false,
+  "model_weights_loaded": false,
+  "run_id": "seg20261208c04c",
+  "schema": "h3.convrot.attention_probe/v1",
+  "tokens": 11378,
+  "torch": "2.10.0+cpu",
+  "torch_npu": "2.10.0.post7",
+  "wall_s": 121.75584101676941
+}
