@@ -1,0 +1,28 @@
+{
+  "assumptions": [
+    "integer addition is exact, so K-chunk order cannot change accumulators",
+    "packing is a pure layout permutation; values are never altered",
+    "the epilogue is the one already frozen in ck_epilogue_contract"
+  ],
+  "bounds": {
+    "fits_without_wrap": true,
+    "int32_limit": 2147483647,
+    "worst_abs_accumulator_i32": 231225344
+  },
+  "chain": [
+    "dense signed i8 rows",
+    "pack_activation GM [K/32,rows,32]",
+    "per-core K-chunk slices",
+    "exact integer int32 accumulation",
+    "GM [N/16,rows,16] output bytes",
+    "unpack_output",
+    "epilogue",
+    "model values"
+  ],
+  "not_claimable": [
+    "no device execution, timing or bandwidth is involved",
+    "this oracle is exact for integer arithmetic but does not model device UB/L0C aliasing or any hardware fault"
+  ],
+  "schema": "h3.convrot.projection_reference/v1",
+  "why": "the device kernel must reproduce this arithmetic; a disagreement is a contract defect, not a tolerance question"
+}
