@@ -1,0 +1,85 @@
+{
+  "floors": [
+    {
+      "ascend910a_clip_floor_s": 30.1056,
+      "memory_floor_per_forward_s": 0.019114666666666665,
+      "ratio_910a_over_4090": 1.290234375,
+      "rtx4090_clip_floor_s": 23.33343505903724,
+      "tokens": 8000
+    },
+    {
+      "ascend910a_clip_floor_s": 45.1584,
+      "memory_floor_per_forward_s": 0.019114666666666665,
+      "ratio_910a_over_4090": 1.290234375,
+      "rtx4090_clip_floor_s": 35.000152588555856,
+      "tokens": 12000
+    },
+    {
+      "ascend910a_clip_floor_s": 60.2112,
+      "memory_floor_per_forward_s": 0.019114666666666665,
+      "ratio_910a_over_4090": 1.290234375,
+      "rtx4090_clip_floor_s": 46.66687011807448,
+      "tokens": 16000
+    },
+    {
+      "ascend910a_clip_floor_s": 75.264,
+      "memory_floor_per_forward_s": 0.019114666666666665,
+      "ratio_910a_over_4090": 1.290234375,
+      "rtx4090_clip_floor_s": 58.33358764759309,
+      "tokens": 20000
+    },
+    {
+      "ascend910a_clip_floor_s": 112.896,
+      "memory_floor_per_forward_s": 0.019114666666666665,
+      "ratio_910a_over_4090": 1.290234375,
+      "rtx4090_clip_floor_s": 87.50038147138964,
+      "tokens": 30000
+    }
+  ],
+  "inputs": {
+    "devices": {
+      "ascend910a": {
+        "hbm_bytes": 32000000000,
+        "hbm_gbps": 1200.0,
+        "int8_tops_dense": 512.0,
+        "source": "public vendor specification, not measured"
+      },
+      "rtx4090": {
+        "hbm_bytes": 24000000000,
+        "hbm_gbps": 1008.0,
+        "int8_tops_dense": 660.6,
+        "source": "public vendor specification, not measured"
+      }
+    },
+    "forwards_per_clip": 50,
+    "projection_weight_bytes": 19267584000
+  },
+  "memory_floor": {
+    "note": "weight bytes divided by peak HBM bandwidth; with 19.3 GB of int8 weights this is far below the compute floor at production token counts",
+    "per_forward_s": {
+      "ascend910a": 0.01605632,
+      "rtx4090": 0.019114666666666665
+    }
+  },
+  "not_claimable": [
+    "no measured performance, no parity verdict, no quality claim",
+    "floors exclude non-projection work, so any real clip is slower",
+    "vendor peaks are specifications and may be unreachable"
+  ],
+  "reference_check": {
+    "example_reference_clip_s": 150.0,
+    "implied_utilization": {
+      "ascend910a_at_20k_tokens": 0.50176,
+      "rtx4090_at_20k_tokens": 0.3888905843172873
+    },
+    "reading": "a 150 s clip on this model is physically possible only if the projections sustain roughly a third to a half of the vendor peak; the floor itself is not a prediction and the historical 150 s figure is not a measured baseline"
+  },
+  "schema": "h3.convrot.roofline_floor/v1",
+  "scope": "projection work only: 200 INT8 quantised matrices per DiT forward, excludes attention, norms, AdaLN, text encoder and VAEs",
+  "unknown_inputs": [
+    "tokens per DiT forward in the production request geometry",
+    "sustained INT8 throughput on the 910A at those shapes",
+    "share of clip time spent outside the quantised projections",
+    "measured 4090 clip time under the same eight-lane load"
+  ]
+}
