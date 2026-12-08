@@ -11,7 +11,7 @@ refuse() { printf 'ConvRot C03 refused: %s\n' "$1" >&2; exit 2; }
 [[ $# == 0 ]] || refuse 'no arguments supported'
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == ascend58 ]] || refuse 'exact ts-58 required'
 root=$(pwd -P)
-[[ $root == /home/h3-convrot-i8-i8prod20261208c03d ]] || refuse 'wrong private run directory'
+[[ $root == /home/h3-convrot-i8-i8prod20261208c03g ]] || refuse 'wrong private run directory'
 rt=/home/h3-variants-437-copied-runtime
 pyroot=/home/h3-variants-21-cpython-20261130
 py=$pyroot/venv/bin/python
@@ -46,7 +46,7 @@ export TORCH_EXTENSIONS_DIR="$root/extensions"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 TBE_PARALLEL_COMPILER=1
 export ASCEND_RT_VISIBLE_DEVICES=0
-( set -o noclobber; printf '%s\n' i8prod20261208c03d > launcher-started ) || refuse 'conflicting launch intent'
+( set -o noclobber; printf '%s\n' i8prod20261208c03g > launcher-started ) || refuse 'conflicting launch intent'
 begin=$SECONDS
 set +e
 /usr/bin/timeout --signal=TERM --kill-after=10s 420s bash -c '
@@ -66,7 +66,7 @@ rc=$?
 set -e
 expired=false
 if [[ $rc == 124 || $rc == 137 ]]; then expired=true; fi
-( set -o noclobber; printf '{"schema":"h3.convrot.production_i8_launcher_result/v1","run_id":"i8prod20261208c03d","exit_code":%d,"wall_s":%d,"timeout_marker":%s,"no_replay":true}\n' \
+( set -o noclobber; printf '{"schema":"h3.convrot.production_i8_launcher_result/v1","run_id":"i8prod20261208c03g","exit_code":%d,"wall_s":%d,"timeout_marker":%s,"no_replay":true}\n' \
     "$rc" "$((SECONDS - begin))" "$expired" > "$root/launcher-result.json" )
 printf 'CONVROT_C03_ONE_ATTEMPT_EXIT %d\n' "$rc"
 exit "$rc"
