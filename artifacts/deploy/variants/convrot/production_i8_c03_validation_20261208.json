@@ -1,91 +1,200 @@
 {
   "attempts": {
-    "c03": "refused at staging (private dirs)",
-    "c03b": "staging refusals then NameError (f-string lowercase m)",
-    "c03c": "KeyError trials (receipt report missing key)",
-    "c03d": "PASS",
-    "c03e": "PASS",
-    "c03f": "PASS",
-    "c03g": "PASS"
+    "c03": "staging refusal",
+    "c03b": "staging refusals + NameError",
+    "c03c": "KeyError trials",
+    "c03d..c03p": "all passed"
+  },
+  "best_configuration": {
+    "choices": {
+      "mlp_down": {
+        "blocks": 21,
+        "k_chunk": 128,
+        "median_launch_s": 0.0008774502202868462,
+        "name": "mlp_down_m1024_kc128",
+        "sustained_tops": 179884903415262.34
+      },
+      "mlp_up": {
+        "blocks": 16,
+        "k_chunk": 384,
+        "median_launch_s": 0.0023027602583169937,
+        "name": "mlp_up_m1024_kc384",
+        "sustained_tops": 137087695132761.88
+      },
+      "out": {
+        "blocks": 21,
+        "k_chunk": 128,
+        "median_launch_s": 0.00046447012573480606,
+        "name": "out_m1024_kc128",
+        "sustained_tops": 169914101448712.3
+      },
+      "qkv": {
+        "blocks": 24,
+        "k_chunk": 384,
+        "median_launch_s": 0.001211719587445259,
+        "name": "qkv_m1024_kc384",
+        "sustained_tops": 195391800747543.78
+      }
+    },
+    "m_tile": 1024
   },
   "not_claimed": [
-    "no full layer, full model, offload path, audio/video clip or concurrency result",
-    "mlp_down not measured; estimate proxies it with the out projection",
-    "attention, norms, VAE, text encoder and launch overhead are outside the estimate",
-    "no 4090 execution or paired comparison; this is not a parity result",
-    "single-kernel submit+sync timings, not clip latency"
+    "no full layer, model, offload path, clip, concurrency or throughput result",
+    "no 4090 execution or paired comparison; not a parity result",
+    "single-kernel submit+sync timings; attention/VAE/text-encoder times unmeasured"
   ],
   "runs": {
-    "mlp_up_m512_kc384": {
-      "blocks": 16,
-      "build_wall_s": 1.042079970240593,
-      "bytes": 2186,
-      "fraction_of_peak": 0.25154726875140127,
-      "k_chunk": 384,
-      "median_launch_s": 0.0012255404144525528,
+    "mlp_down_m1024_kc128": {
+      "blocks": 21,
+      "build_wall_s": 9.033282389864326,
+      "fraction_of_peak": 0.3513377019829343,
+      "k_chunk": 128,
+      "median_launch_s": 0.0008774502202868462,
+      "mkn": [
+        1024,
+        14336,
+        5376
+      ],
+      "object_sha256": "692fd359474dfc2c33400048032c75366ba8eafbb053da2dd3153641530c2559",
+      "receipt": "ts58_i8prod20261208c03k.json",
+      "sha256": "0468987c8d35d3fb1062de0507776232ba41337f1382161caa0aedbf0e101a62",
+      "sustained_tops": 179884903415262.34,
+      "verification_exact": true
+    },
+    "mlp_down_m1024_kc256": {
+      "blocks": 21,
+      "build_wall_s": 5.15482219029218,
+      "fraction_of_peak": 0.337764802183366,
+      "k_chunk": 256,
+      "median_launch_s": 0.0009127100929617882,
+      "mkn": [
+        1024,
+        14336,
+        5376
+      ],
+      "object_sha256": "383b74050752f0db1d610c12e59d133a4d688060d18ac24a3f41fac118284a15",
+      "receipt": "ts58_i8prod20261208c03p.json",
+      "sha256": "1407b17b4fe7fc8fde17e08b91cdfb56c9c9ac3ffddce7aa1fc6d5167d8862bd",
+      "sustained_tops": 172935578717883.4,
+      "verification_exact": true
+    },
+    "mlp_down_m512_kc512": {
+      "blocks": 21,
+      "build_wall_s": 4.2400994105264544,
+      "fraction_of_peak": 0.30364799354545385,
+      "k_chunk": 512,
+      "median_launch_s": 0.0005076294764876366,
       "mkn": [
         512,
+        14336,
+        5376
+      ],
+      "object_sha256": "64c1ad4753dac9844f9e042db19e31f098741af50e391bf58bd891d8ff406d5d",
+      "receipt": "ts58_i8prod20261208c03h.json",
+      "sha256": "2dfeb7b84ab0743164e42b61c3466bd44f6de9f287944cd64f7062b337286d05",
+      "sustained_tops": 155467772695272.38,
+      "verification_exact": true
+    },
+    "mlp_up_m1024_kc192": {
+      "blocks": 16,
+      "build_wall_s": 1.6032035099342465,
+      "fraction_of_peak": 0.2651187716744929,
+      "k_chunk": 192,
+      "median_launch_s": 0.00232560932636261,
+      "mkn": [
+        1024,
         5376,
         28672
       ],
-      "object_sha256": "ba37da65157ec1fa748f4c4c4b6f18674086ca8dfc4940848cf4cb8764e278e2",
-      "receipt": "ts58_i8prod20261208c03g.json",
-      "sha256": "c408373cb7f393381fd5322cead55c7b7c7939bd3929411cb59859508fd1c455",
-      "sustained_tops": 128792201600717.45,
+      "object_sha256": "c50d80da053ea8a494ebc2fed1863e56daf2bdaf6ff5456a81f4a86363018e53",
+      "receipt": "ts58_i8prod20261208c03l.json",
+      "sha256": "3046fa0e36f7d55bb72d31659860452e3a435f919f366b72df6fc460bdf284f8",
+      "sustained_tops": 135740811097340.36,
       "verification_exact": true
     },
-    "out_m256_kc896": {
-      "blocks": 21,
-      "build_wall_s": 0.5324181504547596,
-      "bytes": 2186,
-      "fraction_of_peak": 0.22698474168197988,
-      "k_chunk": 896,
-      "median_launch_s": 0.00016976986080408096,
-      "mkn": [
-        256,
-        7168,
-        5376
-      ],
-      "object_sha256": "8aa53fa4cb06bcb6c4e916d8acf1a6ad714ea7ead30ec75d97084ee0a00519f9",
-      "receipt": "ts58_i8prod20261208c03d.json",
-      "sha256": "5aecea7ef5939a573a18d651e6686e3920782a44635ca0cc8acb835d0d742985",
-      "sustained_tops": 116216187741173.7,
-      "verification_exact": true
-    },
-    "out_m512_kc512": {
-      "blocks": 21,
-      "build_wall_s": 1.3412697995081544,
-      "bytes": 2186,
-      "fraction_of_peak": 0.2799504844467132,
-      "k_chunk": 512,
-      "median_launch_s": 0.00027529988437891006,
-      "mkn": [
-        512,
-        7168,
-        5376
-      ],
-      "object_sha256": "bb8e87670ac2bd75faa7a66915f4513470113114fa67ba7faa62401739139728",
-      "receipt": "ts58_i8prod20261208c03e.json",
-      "sha256": "4ae295a6e77ae63b9c478a36d9ef827a38280126da145aa944d379a173921356",
-      "sustained_tops": 143334648036717.16,
-      "verification_exact": true
-    },
-    "qkv_m512_kc384": {
-      "blocks": 24,
-      "build_wall_s": 1.217526069842279,
-      "bytes": 2186,
-      "fraction_of_peak": 0.3531233928206363,
+    "mlp_up_m1024_kc384": {
+      "blocks": 16,
+      "build_wall_s": 1.0410848502069712,
+      "fraction_of_peak": 0.2677494045561755,
       "k_chunk": 384,
-      "median_launch_s": 0.0006547598168253899,
+      "median_launch_s": 0.0023027602583169937,
       "mkn": [
-        512,
+        1024,
+        5376,
+        28672
+      ],
+      "object_sha256": "bdc290924cfe711c0a8fc820cdfb9fe0e950f68e4e80c9b293a8dc644197ccc4",
+      "receipt": "ts58_i8prod20261208c03o.json",
+      "sha256": "3342c11698bc77152851b8e72668029774b052d3127a53d62834be56f4878e06",
+      "sustained_tops": 137087695132761.88,
+      "verification_exact": true
+    },
+    "out_m1024_kc128": {
+      "blocks": 21,
+      "build_wall_s": 3.4301137598231435,
+      "fraction_of_peak": 0.3318634793920162,
+      "k_chunk": 128,
+      "median_launch_s": 0.00046447012573480606,
+      "mkn": [
+        1024,
+        7168,
+        5376
+      ],
+      "object_sha256": "597506110f121b61255a6535513a58d8413e622cf1b760f02784d8a1e6550719",
+      "receipt": "ts58_i8prod20261208c03j.json",
+      "sha256": "3507323c3a96524b843e29f2a51b837085e01a74aee939fb7d435af71deed285",
+      "sustained_tops": 169914101448712.3,
+      "verification_exact": true
+    },
+    "out_m1024_kc256": {
+      "blocks": 21,
+      "build_wall_s": 1.8205437501892447,
+      "fraction_of_peak": 0.322402555547935,
+      "k_chunk": 256,
+      "median_launch_s": 0.0004781000316143036,
+      "mkn": [
+        1024,
+        7168,
+        5376
+      ],
+      "object_sha256": "ebb50bbd66e64fde8ba1e3d56548f9082e8f2bf476371bc7b9b6ad79b75f0165",
+      "receipt": "ts58_i8prod20261208c03n.json",
+      "sha256": "3fb495c3959632a1a02be0166cb928b3dd7f2917f5144570c7450a146d266281",
+      "sustained_tops": 165070108440542.72,
+      "verification_exact": true
+    },
+    "qkv_m1024_kc256": {
+      "blocks": 24,
+      "build_wall_s": 1.4040666995570064,
+      "fraction_of_peak": 0.38146394184916754,
+      "k_chunk": 256,
+      "median_launch_s": 0.0012122299522161484,
+      "mkn": [
+        1024,
         5376,
         21504
       ],
-      "object_sha256": "d05373e31f91d6f1acc18f5da911027a8e38f9609730819b0f58834a68309e43",
-      "receipt": "ts58_i8prod20261208c03f.json",
-      "sha256": "014e6d6b16c22024bd76b5d00c5dc79581983d6021cdaa0eac65cdb97148ad2d",
-      "sustained_tops": 180799177124165.78,
+      "object_sha256": "f1a0e262bb231936c4debe70c42fd70e0fec0b8e48ec8a13e932a289a709b9bd",
+      "receipt": "ts58_i8prod20261208c03i.json",
+      "sha256": "4a849a3f3224bfa0a8503613337d6a51b57f44d261b041843fa574c266c8ace3",
+      "sustained_tops": 195309538226773.78,
+      "verification_exact": true
+    },
+    "qkv_m1024_kc384": {
+      "blocks": 24,
+      "build_wall_s": 1.018846159800887,
+      "fraction_of_peak": 0.38162461083504645,
+      "k_chunk": 384,
+      "median_launch_s": 0.001211719587445259,
+      "mkn": [
+        1024,
+        5376,
+        21504
+      ],
+      "object_sha256": "31f9581e1221c35fb030c361f502d42c6cbaf050a22d1ada8331763dd235328c",
+      "receipt": "ts58_i8prod20261208c03m.json",
+      "sha256": "c0a231300e57bb6032ce1388abd6ac83aaa20d2f4061f9af5babefae65f6018a",
+      "sustained_tops": 195391800747543.78,
       "verification_exact": true
     }
   },
@@ -96,26 +205,21 @@
     "hostname": "ascend58",
     "npu": "Ascend910A"
   },
+  "tile_scaling": "M=1024 is the largest feasible tile: the writeback tile c is 256*M bytes, 262,144 B at M=1024 (UB/L0C limit); M=2048 would need 512 KiB",
   "weighted_projection_estimate": {
-    "assumptions": {
-      "blocks": 50,
-      "forwards_per_clip": 50,
-      "m_tile": 512,
-      "mlp_down": "proxied by the measured out projection, not measured",
-      "partial_last_tile": "scaled by tokens/m_tile, no partial-tile penalty",
-      "tokens": 11378
-    },
-    "estimated_clip_seconds_at_measured_rates": 135.05263769729936,
-    "note": "projection-only estimate; attention, norms, VAE, text encoder, offload and all launch overheads are outside this number",
-    "projection_seconds_per_clip": 135.05263769729936,
-    "projection_seconds_per_forward": {
-      "mlp_down": 0.30589473481086316,
-      "mlp_up": 1.3617381675430806,
-      "out": 0.30589473481086316,
-      "qkv": 0.7275251167811803
-    },
+    "fraction_of_peak": 0.3173969728869881,
+    "m_tile": 1024,
+    "note": "projection-only; attention, norms, VAE, text encoder, offload, launch overhead excluded",
+    "projection_seconds_per_clip": 134.90264009305974,
     "required_tflops_for_150s_clip": 146.151,
-    "tiles_per_forward": 22.22265625,
-    "weighted_tflops_per_forward": 162.32675976559906
+    "seconds_per_forward": {
+      "mlp_down": 0.48748186554803397,
+      "mlp_up": 1.2793362411684939,
+      "out": 0.25804399856497184,
+      "qkv": 0.6731906965796952
+    },
+    "tiles_per_forward": 11.111328125,
+    "tokens": 11378,
+    "weighted_tflops": 162.5072501181379
   }
 }

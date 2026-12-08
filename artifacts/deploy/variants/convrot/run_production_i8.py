@@ -28,10 +28,10 @@ else:
     import production_packer as packer
 
 need = common.require
-RUN_ID = 'i8prod20261208c03g'
+RUN_ID = 'i8prod20261208c03p'
 SCOPE = 'convrot_ts58_card0_production_i8'
 ROOT = Path('/home/h3-convrot-i8-' + RUN_ID)
-M, K, N, BLOCKS, K_CHUNK = 512, 5376, 28672, 16, 384
+M, K, N, BLOCKS, K_CHUNK = 1024, 14336, 5376, 21, 256
 KERNEL = f'h3_convrot_i8_m{M}_k{K}_n{N}_b{BLOCKS}_kc{K_CHUNK}'
 WARMUP, MEASURE = 2, 5
 SEED = 20261208
