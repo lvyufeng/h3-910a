@@ -247,3 +247,9 @@ B05 之所以能“整块 A 常驻 L1”，是因为 M=16；生产 tile 下 `x_l
 - 计算地板：42.82 s/clip（100% 峰值），28.5% 效率 → 150.24 s（与上一轮判据自洽）。
 
 含义：全常驻虽然消掉了 DiT 的 774.72 GB，但每个请求仍要搬 66.71 GB 文本编码器；这是全常驻路线下的主要带宽项，也是 P95 里不可忽略的固定段。
+
+**生产形状基准的编排层（除设备绑定外全部逻辑）已完成并离线验证。** [production_bench_run.py](<artifacts/deploy/variants/convrot/production_bench_run.py>)、10 项测试。
+
+职责划分：`run_benchmark(plan, backend)` 负责确定性算子生成（共享契约）、有界验证切片的期望值（取自整数 oracle）、预热/测量时序、统计（中位/min/max）、sustained TOPS 与峰值占比，以及**失败即关闭**的 receipt（验证不符→`verification_mismatch`、设备异常→`aborted`，都不写 `pass_conditions`）。设备侧只留五个方法（prepare/launch/readback_slice/close 的 `AscendBackend`），在目标机上落盘后同一份编排代码直接可用。
+
+测试用一个按 oracle 计算切片的模拟 backend 覆盖：通过路径、预热不计入测量、切片损坏→拒收、backend 异常→中止、非 plan 输入拒绝、算子确定性与统计校验。这样「跑对了才算数」的判定逻辑不再依赖目标机。
