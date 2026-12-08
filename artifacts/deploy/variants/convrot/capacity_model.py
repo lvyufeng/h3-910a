@@ -32,6 +32,8 @@ TEXT_ENCODER_BYTES = 66_714_912_872
 AUDIO_VAE_BYTES = 605_429_308
 LANES = 8
 GB = 10 ** 9
+# Public vendor peaks, used only to bracket the requirement, never as a verdict.
+VENDOR_PEAK_TOPS = {'ascend910a_int8': 512, 'rtx4090_int8_dense': 660.6}
 
 
 def _check():
@@ -93,6 +95,62 @@ def required_gbps(target_clip_s, forwards=FORWARDS_PER_CLIP, overlap=0.0, upper_
     return exposed / Fraction(target_clip_s)
 
 
+def macs_per_token_forward():
+    """Multiply-accumulates one token costs in one DiT forward.
+
+    Every quantised projection contributes N*K products per token, so the sum
+    over the two hundred copies is exactly the audited I8 element count.
+    """
+    _check()
+    return DIT_PAYLOAD['I8']
+
+
+def clip_macs(tokens, forwards=FORWARDS_PER_CLIP):
+    if tokens <= 0:
+        raise ValueError('token count must be positive')
+    return tokens * macs_per_token_forward() * forwards
+
+
+def required_tops(tokens, target_clip_s, forwards=FORWARDS_PER_CLIP):
+    """Sustained INT8 ops/s for the projection work to fit in the target clip.
+
+    Two ops per multiply-accumulate is the conventional TOPS accounting.
+    """
+    if target_clip_s <= 0:
+        raise ValueError('target must be positive')
+    return Fraction(2 * clip_macs(tokens, forwards)) / Fraction(target_clip_s)
+
+
+def compute_s_per_forward(tokens, effective_tops):
+    if effective_tops <= 0:
+        raise ValueError('throughput must be positive')
+    return Fraction(2 * tokens * macs_per_token_forward()) / Fraction(effective_tops)
+
+
+def overlap_requirements(tokens, gbps, effective_tops, target_clip_s,
+                         forwards=FORWARDS_PER_CLIP, upper_bound=False):
+    """Perfect-pipelining bound: per forward the slowest stage sets the pace.
+
+    Streaming and compute of one forward overlap fully, so the clip is at least
+    ``forwards * max(stream_per_forward, compute_per_forward)``. The result names
+    the binding stage for the given inputs instead of assuming one.
+    """
+    if gbps <= 0 or effective_tops <= 0:
+        raise ValueError('bandwidth and throughput must be positive')
+    budget = Fraction(target_clip_s) / forwards
+    stream = stream_seconds(gbps, 1, upper_bound)
+    compute = compute_s_per_forward(tokens, effective_tops)
+    pace = max(stream, compute)
+    return {'tokens': tokens, 'gbps': gbps, 'effective_tops': effective_tops,
+            'stream_s_per_forward': float(stream),
+            'compute_s_per_forward': float(compute),
+            'budget_s_per_forward': float(budget),
+            'pace_s_per_forward': float(pace),
+            'binding_stage': 'stream' if stream >= compute else 'compute',
+            'fits_target': pace <= budget,
+            'clip_s_lower_bound': float(pace * forwards)}
+
+
 def clips_per_hour(clip_s):
     if clip_s <= 0:
         raise ValueError('clip time must be positive')
@@ -117,22 +175,37 @@ def sensitivity(link_gbps=(8, 12, 16, 20, 25), forwards=FORWARDS_PER_CLIP):
     return rows
 
 
-def parity_requirements(reference_clip_s, overlap=0.0):
-    """What matching an (unmeasured) reference clip time requires from the 910A side."""
+def parity_requirements(reference_clip_s, tokens=None):
+    """What matching an (unmeasured) reference clip time requires from the 910A side.
+
+    Two independent conditions: the per-forward stream time and the per-forward
+    projection time must each fit inside one fiftieth of the reference clip time.
+    The token count is the measured production value; without it the compute
+    condition can only be reported per token.
+    """
     if reference_clip_s <= 0:
         raise ValueError('reference clip time must be positive')
     low, high = stream_bytes_bounds()
+    budget = Fraction(reference_clip_s) / FORWARDS_PER_CLIP
     return {
         'reference_clip_s': float(reference_clip_s),
         'required_clip_s_for_rate_parity': float(reference_clip_s),
         'required_clip_s_for_p95_parity': float(reference_clip_s),
         'required_exposed_stream_gbps_lower_bound': float(
-            required_gbps(reference_clip_s, overlap=overlap)),
+            required_gbps(reference_clip_s, overlap=0.0)),
         'required_exposed_stream_gbps_upper_bound': float(
-            required_gbps(reference_clip_s, overlap=overlap, upper_bound=True)),
+            required_gbps(reference_clip_s, overlap=0.0, upper_bound=True)),
         'streamed_bytes_per_clip_lower_bound': low * FORWARDS_PER_CLIP,
         'streamed_bytes_per_clip_upper_bound': high * FORWARDS_PER_CLIP,
         'implied_clips_per_hour_at_reference': float(clips_per_hour(reference_clip_s)),
+        'per_forward_budget_s': float(budget),
+        'required_stream_gbps_with_perfect_overlap': float(
+            Fraction(stream_bytes_bounds()[0]) / GB / budget),
+        'required_tops_per_1000_tokens': float(
+            required_tops(1000, reference_clip_s)),
+        'required_tops_at_measured_tokens': (
+            None if tokens is None else float(required_tops(tokens, reference_clip_s))),
+        'vendor_peak_tops': dict(VENDOR_PEAK_TOPS),
     }
 
 
@@ -163,6 +236,19 @@ def requirements_receipt():
                                  'audio_vae_bytes': AUDIO_VAE_BYTES,
                                  'bytes_not_included_in_dit_numbers': True},
         'lanes': LANES,
+        'compute': {
+            'macs_per_token_forward': macs_per_token_forward(),
+            'ops_per_token_forward': 2 * macs_per_token_forward(),
+            'example_scenarios': [
+                {'tokens': tokens, 'clip_macs': clip_macs(tokens),
+                 'required_tops_for_150s': float(required_tops(tokens, 150)),
+                 'share_of_ascend_peak_at_150s': float(
+                     required_tops(tokens, 150)) / 1e12
+                 / VENDOR_PEAK_TOPS['ascend910a_int8']}
+                for tokens in (8_000, 12_000, 16_000, 20_000, 30_000)],
+            'note': 'token counts are scenarios, not measured production values; vendor peaks are '
+                    'public specifications, not sustained measurements',
+        },
         'sensitivity_exposed': sensitivity(),
         'unknown_inputs_required_before_any_verdict': [
             'ts-58 sustained host-to-device bandwidth per card (PCIe generation/width and measured copy rate)',
@@ -170,6 +256,8 @@ def requirements_receipt():
             'measured 4090 clip time under the same eight-lane load (the baseline receipt explicitly has no measured clip time)',
             'overlap factor actually achievable between weight streaming and compute',
             'per-block split of the non-quantised payload (the receipt gives a whole-model total only)',
+            'tokens per DiT forward in the production request geometry',
+            'sustained effective INT8 TOPS on the 910A at those token shapes',
         ],
         'not_claimable': ['no throughput, latency, parity or quality result is implied by this model',
                           'the 910A has not run any of these numbers',

@@ -1,4 +1,41 @@
 {
+  "compute": {
+    "example_scenarios": [
+      {
+        "clip_macs": 7707033600000000,
+        "required_tops_for_150s": 102760448000000.0,
+        "share_of_ascend_peak_at_150s": 0.200704,
+        "tokens": 8000
+      },
+      {
+        "clip_macs": 11560550400000000,
+        "required_tops_for_150s": 154140672000000.0,
+        "share_of_ascend_peak_at_150s": 0.301056,
+        "tokens": 12000
+      },
+      {
+        "clip_macs": 15414067200000000,
+        "required_tops_for_150s": 205520896000000.0,
+        "share_of_ascend_peak_at_150s": 0.401408,
+        "tokens": 16000
+      },
+      {
+        "clip_macs": 19267584000000000,
+        "required_tops_for_150s": 256901120000000.0,
+        "share_of_ascend_peak_at_150s": 0.50176,
+        "tokens": 20000
+      },
+      {
+        "clip_macs": 28901376000000000,
+        "required_tops_for_150s": 385351680000000.0,
+        "share_of_ascend_peak_at_150s": 0.75264,
+        "tokens": 30000
+      }
+    ],
+    "macs_per_token_forward": 19267584000,
+    "note": "token counts are scenarios, not measured production values; vendor peaks are public specifications, not sustained measurements",
+    "ops_per_token_forward": 38535168000
+  },
   "derived_from": "audited 4090 baseline receipt (ts133_baseline_20261207.json); no 910A measurement",
   "dit": {
     "block_bytes": 385351680,
@@ -76,6 +113,8 @@
     "ts-58 per-card INT8 throughput at the production token shapes",
     "measured 4090 clip time under the same eight-lane load (the baseline receipt explicitly has no measured clip time)",
     "overlap factor actually achievable between weight streaming and compute",
-    "per-block split of the non-quantised payload (the receipt gives a whole-model total only)"
+    "per-block split of the non-quantised payload (the receipt gives a whole-model total only)",
+    "tokens per DiT forward in the production request geometry",
+    "sustained effective INT8 TOPS on the 910A at those token shapes"
   ]
 }

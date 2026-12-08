@@ -98,6 +98,49 @@ class Timing(unittest.TestCase):
             model.parity_requirements(0)
 
 
+class Compute(unittest.TestCase):
+    def test_macs_per_token_is_the_audited_i8_element_count(self):
+        self.assertEqual(model.macs_per_token_forward(), 19_267_584_000)
+        self.assertEqual(model.macs_per_token_forward(), model.DIT_PAYLOAD['I8'])
+        self.assertEqual(model.clip_macs(1000), 1000 * 19_267_584_000 * 50)
+
+    def test_required_throughput_shrinks_with_the_clip_budget(self):
+        self.assertAlmostEqual(float(model.required_tops(20000, 150)), 2_569.0112e11, places=3)
+        self.assertAlmostEqual(float(model.required_tops(20000, 300)),
+                               float(model.required_tops(20000, 150)) / 2, places=3)
+        self.assertAlmostEqual(float(model.compute_s_per_forward(20000, 2_569.0112e11)), 3.0,
+                               places=6)
+        for bad in (0, -1):
+            with self.assertRaises(ValueError):
+                model.required_tops(bad, 150)
+            with self.assertRaises(ValueError):
+                model.compute_s_per_forward(20000, bad)
+
+    def test_overlap_bound_names_the_binding_stage(self):
+        # 25 GB/s streams one forward in 0.62 s; 20k tokens at 512 TOPS computes in 1.51 s.
+        stream_bound = model.overlap_requirements(20000, 25, 5.12e14, 150)
+        self.assertEqual(stream_bound['binding_stage'], 'compute')
+        self.assertAlmostEqual(stream_bound['compute_s_per_forward'], 1.505, places=3)
+        self.assertTrue(stream_bound['fits_target'])
+        slow_link = model.overlap_requirements(20000, 4, 5.12e14, 150)
+        self.assertEqual(slow_link['binding_stage'], 'stream')
+        self.assertFalse(slow_link['fits_target'])
+        with self.assertRaises(ValueError):
+            model.overlap_requirements(20000, 0, 5.12e14, 150)
+
+    def test_parity_requirements_expose_the_per_token_condition(self):
+        receipt = model.parity_requirements(150)
+        self.assertIsNone(receipt['required_tops_at_measured_tokens'])
+        self.assertAlmostEqual(receipt['required_tops_per_1000_tokens'],
+                               float(model.required_tops(1000, 150)), places=3)
+        self.assertAlmostEqual(receipt['per_forward_budget_s'], 3.0, places=9)
+        self.assertAlmostEqual(receipt['required_stream_gbps_with_perfect_overlap'],
+                               15_414_067_200 / 1e9 / 3.0, places=6)
+        measured = model.parity_requirements(150, tokens=20000)
+        self.assertAlmostEqual(measured['required_tops_at_measured_tokens'],
+                               float(model.required_tops(20000, 150)), places=3)
+
+
 class Receipt(unittest.TestCase):
     def test_committed_receipt_reproduces(self):
         committed = json.loads((HERE / 'capacity_requirements_20261208.json').read_text())
@@ -106,7 +149,7 @@ class Receipt(unittest.TestCase):
         self.assertEqual(committed['streaming']['bytes_per_clip_lower_bound'], 770_703_360_000)
         self.assertEqual(committed['dit']['block_bytes'], 385_351_680)
         self.assertEqual(committed['dit']['projection_bytes'], 96_337_920)
-        self.assertEqual(len(committed['unknown_inputs_required_before_any_verdict']), 5)
+        self.assertEqual(len(committed['unknown_inputs_required_before_any_verdict']), 7)
         self.assertTrue(any('no throughput' in line for line in committed['not_claimable']))
 
     def test_receipt_names_the_baseline_and_the_absence_of_measurement(self):
