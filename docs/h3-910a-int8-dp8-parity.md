@@ -180,3 +180,19 @@ B05 之所以能“整块 A 常驻 L1”，是因为 M=16；生产 tile 下 `x_l
 四种形状 × M∈{64,128,256,512} 全部能在 **430,080 B（B05 已编译并跑通的本地张量总量）**以内完成；M=256 的 qkv/mlp_up 恰好用满这个已验证预算，不需要假设更大的 L1。真实 L1 容量从未测过——430,080 B 只是“已知可行”的下界，这个限制写在回执的 `open_items` 里；K 分段带来的跨段累加必须在真机上重新做数值验证。
 
 **K 分段的发射器也写好了（源码级，未编译）。** [production_i8_chunked.py](<artifacts/deploy/variants/convrot/production_i8_chunked.py>) 在 [production_i8_core.py](<artifacts/deploy/variants/convrot/production_i8_core.py>) 之上加了分段循环：每个 panel 步骤依次载入 K 片段（`x_gm`/`w_gm` 的段偏移）、`matmul` 首段 `init_l1out=True`、其余 False 累加、最后一次性写回。9 项离线测试用 TIK 记录替身核对：五个 GM 名不变、局部张量形状随 K_chunk、段偏移逐段前进、写回恰一次、整 K 单段时退化回 B05 原结构（一 `True` 后续无）、越界 chunk 与不整除 chunk 被拒。状态字段与基础模块一致：`not_compiled=True`、`device_validated=False`、`performance_measured=False`、`weights_loaded=False`。
+
+**从真实文件的 safetensors 头把布局与 offload 映射钉死了（只取元数据，未取任何张量载荷）。** [weight_layout.py](<artifacts/deploy/variants/convrot/weight_layout.py>)、[回执](<artifacts/deploy/variants/convrot/weight_layout_20261208.json>)。
+
+用 95,424 字节的 HTTP Range 只取文件头，`header JSON` 的 SHA-256 与冻结值 `c1a65ff5…1cd8` **逐字节一致**，因此这是同一文件、未触碰任何权重字节。校验与推导结果：
+
+| 事实 | 值 |
+| --- | --- |
+| 张量数 / dtype 计数 | 932；BF16 220 / F32 210 / I8 200 / U8 200 / F16 102（与基线回执完全一致） |
+| 四类 I8 形状（**实测文件确认**） | qkv [21504,5376]、out [5376,**7168**]、fc1 [**28672**,5376]、fc2 [5376,14336]，各 50 份 |
+| weight scale | 200 个 F32，形状 [N,1]，每投影一个 |
+| U8 200 | 每个投影片一个 72 字节 `comfy_quant` 量化描述块 |
+| 单 block 字节 | I8 385,351,680 + F16 1,741,824 + F32 243,712 + BF16 22,016 + U8 288 = **387,359,520**（18 个张量区间） |
+| 全局张量 | 32 个，1,602,308,192 B（BF16 1.596 GB 为主） |
+| 逐 block 字节和 ×50 + 全局 | = payload 20,970,284,192 ✓ |
+
+**4090 配方的 offload 映射（精确字节）：** 常驻 10 block + 全局 = **5,475,903,392 B（5.48 GB）**；流式 40 block = **15,494,380,800 B/forward（15.49 GB）**，恰落在上一轮 15.41–17.12 GB 的界内并收窄为上界；每 clip（50 forward）流式 **774.7 GB**。这把「每 block 非量化载荷的拆分」这个待测项消掉了。
