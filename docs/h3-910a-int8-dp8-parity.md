@@ -68,7 +68,7 @@
 
 这就是后续真机配对采集的载体：两侧各填五站摘要，先验契约与输入一致，再逐站判等；任何一站不等都能定位到具体阶段，而不是只给一个端到端结论。
 
-**C02 执行器已准备好，但未领卡。** [run_ckquant.py](<artifacts/deploy/variants/convrot/run_ckquant.py>) 与 [外壳](<runtime/run_convrot_ckquant.sh>) 按 C01 同一隔离模式实现：只读真实 block-0 I8 权重与 F32 scale，用 CK 契约把冻结浮点行量化成 I8/行 scale，喂给**已核验的同一个 B05 内核对象**（不重编译），两轮双哨兵逐字核对设备 I32，再在主机按 CUTLASS 尾声契约得到 bf16 输出并冻结五站。`--describe` 与 `--help` 已在本地验证；18 项离线测试覆盖来源复用、站形状、清单可被比较器消费、拒绝路径与“无编译符号”。尚缺一具**未冻结的租约控制器**：按规程要在获得新的明确授权后再做并复核，因此当前状态是“可执行、无授权、无租约”，不是已安排运行。
+**C02 执行器已准备好，但未领卡。** [run_ckquant.py](<artifacts/deploy/variants/convrot/run_ckquant.py>) 与 [外壳](<runtime/run_convrot_ckquant.sh>) 按 C01 同一隔离模式实现：只读真实 block-0 I8 权重与 F32 scale，用 CK 契约把冻结浮点行量化成 I8/行 scale，喂给**已核验的同一个 B05 内核对象**（不重编译），两轮双哨兵逐字核对设备 I32，再在主机按 CUTLASS 尾声契约得到 bf16 输出并冻结五站。`--describe` 与 `--help` 已在本地验证；18 项离线测试覆盖来源复用、站形状、清单可被比较器消费、拒绝路径与“无编译符号”。对账打包器 [summarize_ckquant.py](<artifacts/deploy/variants/convrot/summarize_ckquant.py>) 与离线门禁用例已就绪：它只读取本地已过滤回执，逐项核对释放、清理、两次哨兵、B05 身份、五站清单与恒定截止，任何一项不符即拒（14 项变异用例）。范围登记见 [#30 C02 范围](https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7511530583)，其中明确写明本条不构成资源授权。尚缺一具**未冻结的租约控制器**：按规程需在获得新的明确授权后再生成并复核，因此当前状态是“可执行、无授权、无租约”，不是已安排运行。
 
 ## 怎样才算“至少追平”
 
