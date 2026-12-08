@@ -1,0 +1,87 @@
+{
+  "all_resident": {
+    "by_phase": {
+      "dit_denoise": 0,
+      "text_encode": 66714912872,
+      "vae_decode": 605429308
+    },
+    "dit_share": 0.0,
+    "encoder_share": 0.99100674048297,
+    "recipe": "all_resident",
+    "streamed_bytes_per_clip": 67320342180
+  },
+  "assumptions": {
+    "assumed_encoder_layers": 64,
+    "clip_floor_ops": 21922657075200000,
+    "note": "encoder layer count and video VAE size are not pinned locally",
+    "video_vae_bytes": null
+  },
+  "clip_floor_s": {
+    "at_28_5_percent": 150.23750736842106,
+    "at_full_peak": 42.8176896,
+    "formula": "2 * tokens * MACs_per_token_forward * 50 / (peak * efficiency)"
+  },
+  "eight_lanes": {
+    "all_resident": {
+      "dit_share": 0.0,
+      "encoder_share": 0.99100674048297,
+      "lanes": 8,
+      "recipe": "all_resident",
+      "streamed_bytes_per_clip": 67320342180,
+      "streamed_bytes_per_round": 538562737440
+    },
+    "offload_10_40": {
+      "dit_share": 0.9200508389456669,
+      "encoder_share": 0.0792301575008027,
+      "lanes": 8,
+      "recipe": "offload_10_40",
+      "streamed_bytes_per_clip": 842039382180,
+      "streamed_bytes_per_round": 6736315057440
+    }
+  },
+  "headroom": {
+    "all_resident": {
+      "capacity_bytes": 32000000000,
+      "encoder_layer_bytes": 1042420513,
+      "fits": true,
+      "headroom_after_resident_bytes": 7644158816,
+      "recipe": "all_resident",
+      "resident_bytes": 24355841184
+    },
+    "offload_10_40": {
+      "capacity_bytes": 32000000000,
+      "encoder_layer_bytes": 1042420513,
+      "fits": true,
+      "headroom_after_resident_bytes": 26524096608,
+      "recipe": "offload_10_40",
+      "resident_bytes": 5475903392
+    }
+  },
+  "not_claimable": [
+    "byte arithmetic is not a bandwidth or latency measurement",
+    "encoder layer count and video VAE size are assumptions, not pins",
+    "no quality, acceptance or parity conclusion follows"
+  ],
+  "offload_10_40": {
+    "by_phase": {
+      "dit_denoise": 774719040000,
+      "text_encode": 66714912872,
+      "vae_decode": 605429308
+    },
+    "dit_share": 0.9200508389456669,
+    "encoder_share": 0.0792301575008027,
+    "recipe": "offload_10_40",
+    "streamed_bytes_per_clip": 842039382180
+  },
+  "pins": {
+    "audio_vae_bytes": 605429308,
+    "dit_payload_bytes": 20970284192,
+    "forwards_per_clip": 50,
+    "text_encoder_bytes": 66714912872,
+    "text_encoder_model_type": "qwen3_vl",
+    "text_encoder_shards": 14,
+    "video_vae_bytes_unknown": true
+  },
+  "schema": "h3.convrot.lane_phases/v1",
+  "why": "the DiT is not the only traffic: each request also streams a 66.71 GB text encoder through the same card, so the recipe comparison must include it"
+}
