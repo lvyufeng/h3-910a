@@ -13,11 +13,15 @@ conventions already regression-tested, now applied to a full-width row.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import math
 import os
+from pathlib import Path
+import stat
 import struct
+import sys
 
 M, K, N = 16, 5376, 21504
 GROUP, NN = 256, 16
@@ -36,6 +40,14 @@ def ensure(ok, code):
         raise AuditError(code)
 
 
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        ensure(key not in result, "duplicate_header_key")
+        result[key] = value
+    return result
+
+
 def parse_header(raw, file_size):
     """Return (header_dict, data_offset) from the bounded safetensors prefix."""
     ensure(len(raw) >= 8, "header_truncated")
@@ -43,7 +55,7 @@ def parse_header(raw, file_size):
     ensure(0 < length <= MAX_HEADER and 8 + length <= file_size, "header_length_invalid")
     ensure(len(raw) >= 8 + length, "header_truncated")
     try:
-        header = json.loads(raw[8:8 + length].decode("utf-8"))
+        header = json.loads(raw[8:8 + length].decode("utf-8"), object_pairs_hook=_unique_keys)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise AuditError("header_json_invalid") from exc
     ensure(type(header) is dict and header, "header_shape_invalid")
@@ -59,7 +71,7 @@ def tensor_table(header, data_offset, file_size):
             continue
         ensure(type(meta) is dict and set(meta) == {"dtype", "shape", "data_offsets"}, "tensor_meta_shape")
         dtype, shape, offsets = meta["dtype"], meta["shape"], meta["data_offsets"]
-        ensure(dtype in DTYPE_BYTES and type(shape) is list and shape and
+        ensure(type(dtype) is str and dtype in DTYPE_BYTES and type(shape) is list and shape and
                all(type(d) is int and d > 0 for d in shape), "tensor_dtype_or_shape")
         ensure(type(offsets) is list and len(offsets) == 2 and all(type(o) is int for o in offsets)
                and 0 <= offsets[0] <= offsets[1], "tensor_offsets")
@@ -69,6 +81,13 @@ def tensor_table(header, data_offset, file_size):
         table[name] = {"dtype": dtype, "shape": list(shape),
                        "begin": data_offset + offsets[0], "end": data_offset + offsets[1]}
     ensure(table, "tensor_table_empty")
+    # Safetensors data offsets must cover the data buffer exactly, without
+    # holes, overlaps, or trailing undeclared payloads (independent of order).
+    cursor = data_offset
+    for begin, end in sorted((t["begin"], t["end"]) for t in table.values()):
+        ensure(begin == cursor, "tensor_extent_coverage")
+        cursor = end
+    ensure(cursor == file_size, "tensor_extent_coverage")
     return table
 
 
@@ -97,16 +116,77 @@ def locate_qkv(table, block=0):
     return (wname, wmeta), scales[0]
 
 
+def _file_stamp(st):
+    # atime can change as a result of our own reads; nothing else may change.
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid, st.st_nlink,
+            st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+@contextmanager
+def checked_file(path, check=None):
+    """Pin every named directory (no symlinks) and the regular file across reads."""
+    path = Path(path)
+    ensure(path.is_absolute() and path.anchor == "/" and ".." not in path.parts and
+           len(path.parts) > 1, "weights_path_invalid")
+    directory = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        def open_at(name, flags, parent=None):
+            fd = os.open(name, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+
+        try:
+            parent = open_at("/", directory)
+            anchors = []
+            for component in path.parts[1:-1]:
+                child = open_at(component, directory, parent)
+                ds = os.fstat(child)
+                anchors.append((parent, component, ds.st_dev, ds.st_ino))
+                parent = child
+            st = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            ensure(stat.S_ISREG(st.st_mode) and st.st_size > 0, "weights_not_regular")
+            if check is not None:
+                check(st)
+            fd = open_at(path.name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, parent)
+            stamp = _file_stamp(st)
+            ensure(_file_stamp(os.fstat(fd)) == stamp, "weights_changed")
+            yield fd, st
+            ensure(_file_stamp(os.fstat(fd)) == stamp and
+                   _file_stamp(os.stat(path.name, dir_fd=parent, follow_symlinks=False)) == stamp,
+                   "weights_changed")
+            for ancestor, name, dev, ino in anchors:
+                ds = os.stat(name, dir_fd=ancestor, follow_symlinks=False)
+                ensure(stat.S_ISDIR(ds.st_mode) and (ds.st_dev, ds.st_ino) == (dev, ino),
+                       "weights_directory_changed")
+        except OSError as exc:
+            raise AuditError("weights_io_failed") from exc
+
+
 def read_range(fd, meta):
     size = meta["end"] - meta["begin"]
+    ensure(size > 0 and meta["begin"] >= 0, "invalid_read_range")
     chunks, got = [], 0
     while got < size:
-        chunk = os.pread(fd, min(1 << 20, size - got), meta["begin"] + got)
-        ensure(chunk, "short_read")
-        chunks.append(chunk); got += len(chunk)
-    data = b"".join(chunks)
-    ensure(len(data) == size, "short_read")
-    return data
+        count = min(1 << 20, size - got)
+        chunk = os.pread(fd, count, meta["begin"] + got)
+        ensure(0 < len(chunk) <= count, "short_read")
+        chunks.append(chunk)
+        got += len(chunk)
+    return b"".join(chunks)
+
+
+def read_header(fd, file_size, *, expected_length=None, expected_sha=None):
+    # Do not read even the first payload byte while discovering the header.
+    prefix = os.pread(fd, 8, 0)
+    ensure(len(prefix) == 8, "header_truncated")
+    length, = struct.unpack("<Q", prefix)
+    ensure(0 < length <= MAX_HEADER and 8 + length <= file_size, "header_length_invalid")
+    ensure(expected_length is None or length == expected_length, "header_length_changed")
+    raw = read_range(fd, {"begin": 8, "end": 8 + length})
+    digest = hashlib.sha256(raw).hexdigest()
+    ensure(expected_sha is None or digest == expected_sha, "header_hash_changed")
+    header, offset = parse_header(prefix + raw, file_size)
+    return header, offset, digest
 
 
 def group_hadamard(group=GROUP):
@@ -128,7 +208,7 @@ def build_activation(seed=20261208):
     same scale floor as quant_oracle. This is the reference activation for the
     integer projection, not a deployed quantizer for real model activations.
     """
-    h = group_hadamard()
+    h = group_hadamard(GROUP)
     rows = []
     for m in range(M):
         row = [math.sin(0.001 * ((m + 1) * (i + 3)) + 0.37 * seed % 1.0) for i in range(K)]
@@ -166,61 +246,89 @@ def reference_i32(x_mk, w_nk):
     return out
 
 
-def blocked_mn(mn):
-    """Logical [M,N] int32 -> the device's [N/16, M, 16] order, as bytes."""
-    out = bytearray(M * N * 4)
-    for n0 in range(N // NN):
+def _logical_view(mn):
+    try:
+        view = memoryview(mn)
+    except TypeError as exc:
+        raise AuditError("expected_i32_mn_layout") from exc
+    native_i32 = view.format in ("i", "=i", "@i", "l", "=l", "@l") and sys.byteorder == "little"
+    ensure(view.itemsize == 4 and (native_i32 or view.format in ("<i", "<l")) and
+           view.shape == (M, N) and view.c_contiguous, "expected_i32_mn_layout")
+    return view.cast("B")
+
+
+def _tiles():
+    # In the staged ABI every tile is full. Small offline tests may have a
+    # final short N tile; traverse only its actual columns, never discard it.
+    for n in range(0, N, NN):
+        width = min(NN, N - n)
         for m in range(M):
-            words = mn[m, n0 * NN:(n0 + 1) * NN]
-            struct.pack_into("<16i", out, ((n0 * M + m) * NN) * 4, *(int(v) for v in words))
+            yield (m * N + n) * 4, (n * M + m * width) * 4, width * 4
+
+
+def blocked_mn(mn):
+    """Logical int32[M,N] -> little-endian device order [N/16,M,16]."""
+    src, out = _logical_view(mn), bytearray(M * N * 4)
+    for logical, physical, size in _tiles():
+        out[physical:physical + size] = src[logical:logical + size]
     return bytes(out)
 
 
+def _unblocked_bytes(raw):
+    try:
+        src = memoryview(raw)
+    except TypeError as exc:
+        raise AuditError("blocked_readback_size") from exc
+    ensure(src.ndim == 1 and src.c_contiguous and src.format in ("B", "b", "c") and
+           src.nbytes == M * N * 4, "blocked_readback_size")
+    src = src.cast("B")
+    out = bytearray(src.nbytes)
+    for logical, physical, size in _tiles():
+        out[logical:logical + size] = src[physical:physical + size]
+    return out
+
+
 def unblocked_mn(raw):
-    """Device order -> logical [M,N] bytes, plus the two signed witnesses."""
+    """Device order -> NumPy logical int32[M,N] and the row-0 endpoint words."""
+    data = _unblocked_bytes(raw)
     import numpy as np
-    ensure(type(raw) is bytes and len(raw) == M * N * 4, "blocked_readback_size")
-    blocked = np.frombuffer(raw, dtype=np.int32).reshape(N // NN, M, NN)
-    mn = np.transpose(blocked, (1, 0, 2)).reshape(M, N)
+    mn = np.frombuffer(data, dtype="<i4").reshape(M, N)
     return mn, (int(mn[0, 0]), int(mn[0, N - 1]))
 
 
 def compare(raw, expected_mn):
-    mn, witnesses = unblocked_mn(raw)
-    diff = int((mn != expected_mn).sum())
-    max_abs = int(np.abs(mn.astype(np.int64) - expected_mn.astype(np.int64)).max()) if diff else 0
+    """Compare logical little-endian I32 words. No NumPy dependency here."""
+    got, expected = _unblocked_bytes(raw), _logical_view(expected_mn)
+    diff = max_abs = 0
+    if got != expected:
+        for (x,), (y,) in zip(struct.iter_unpack("<i", got), struct.iter_unpack("<i", expected)):
+            if x != y:
+                diff += 1
+                max_abs = max(max_abs, abs(x - y))  # Python int: no I32 subtraction overflow
     return {"words": M * N, "mismatching_i32_words": diff, "max_abs_i32_difference": max_abs,
-            "got_i32_mn_sha256": hashlib.sha256(mn.astype("<i4").tobytes()).hexdigest(),
-            "expected_i32_mn_sha256": hashlib.sha256(expected_mn.astype("<i4").tobytes()).hexdigest(),
-            "witness_first": witnesses[0], "witness_last": witnesses[1],
+            "got_i32_mn_sha256": hashlib.sha256(got).hexdigest(),
+            "expected_i32_mn_sha256": hashlib.sha256(expected).hexdigest(),
+            "witness_first": struct.unpack_from("<i", got, 0)[0],
+            "witness_last": struct.unpack_from("<i", got, 4 * (N - 1))[0],
             "exact_accumulator_match": diff == 0}
 
 
 def audit(weights_path, block=0):
     """Read-only: header, tensor identity, activation and expected accumulator."""
-    st = os.stat(weights_path, follow_symlinks=False)
-    ensure(os.path.isfile(weights_path) and st.st_size > 0, "weights_not_regular")
-    fd = os.open(weights_path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
-    try:
-        ensure(os.fstat(fd).st_size == st.st_size, "weights_changed")
-        prefix = os.pread(fd, min(MAX_HEADER + 8, st.st_size), 0)
-        header, data_offset = parse_header(prefix, st.st_size)
+    with checked_file(weights_path) as (fd, st):
+        header, data_offset, header_sha = read_header(fd, st.st_size)
         table = tensor_table(header, data_offset, st.st_size)
         (wname, wmeta), (sname, smeta) = locate_qkv(table, block)
         w_bytes = read_range(fd, wmeta)
         scale_bytes = read_range(fd, smeta)
         ensure(len(scale_bytes) == N * 4, "scale_size")
-        ensure(os.fstat(fd).st_size == st.st_size, "weights_changed")
-    finally:
-        os.close(fd)
     x_mk = build_activation()
     expected = reference_i32(x_mk, w_bytes)
     blocked = blocked_mn(expected)
     return {
         "schema": "h3.convrot.real_qkv_audit/v1", "block": block,
         "weights_path": weights_path, "weights_bytes": st.st_size,
-        "header_bytes": data_offset - 8, "header_sha256": hashlib.sha256(
-            prefix[8:data_offset]).hexdigest(),
+        "header_bytes": data_offset - 8, "header_sha256": header_sha,
         "qkv_weight": {"name": wname, "dtype": wmeta["dtype"], "shape": wmeta["shape"],
                        "bytes": len(w_bytes), "sha256": hashlib.sha256(w_bytes).hexdigest()},
         "qkv_scale": {"name": sname, "dtype": smeta["dtype"], "shape": smeta["shape"],

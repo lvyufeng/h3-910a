@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""B01 only: single-card, synthetic full-width INT8 QKV. No model or service."""
+"""B05 synthetic QKV entry and shared fixed-shape device transport. No model or service."""
 from __future__ import annotations
 
 import argparse
@@ -109,50 +109,71 @@ def host_bytes(torch, t):
     return ctypes.string_at(cpu.data_ptr(), size)
 
 
+def register_verified(lib, path, sym, row):
+    row['phase'] = 'qkv_register'
+    start = clock()
+    handle = lib.fa910a_register(os.fsencode(path), sym.encode('ascii'))
+    row['registration_wall_s'] = clock() - start
+    need(bool(handle), 'qkv_registration_failed')
+    row.update(registration_nonnull=True, registered_from_sealed_bytes=True)
+    return handle
+
+
+def compare_synthetic(y):
+    result = fx.compare_blocked(y)
+    result['witness_positive_i32'], result['witness_negative_i32'] = result.pop('signed_witnesses')
+    return result
+
+
+def measure_registered(torch, torch_npu, lib, handle, sym, raw, compare_output, expected_sha, witness_field, row):
+    """Shared fixed-shape DMA, two launches and full readback; no fixture or build selection."""
+    hashes=tuple(map(common.digest,raw)); payload=sum(map(len,raw)); dev=torch.device('npu',0)
+    torch.npu.reset_peak_memory_stats(0); start=clock()
+    operands=tuple(torch.frombuffer(v,dtype=torch.int8).reshape(shape).to(dev) for v,shape in zip(raw,SHAPES[:4],strict=True))
+    out=torch.empty(SHAPES[-1],dtype=torch.int32,device=dev); torch.npu.synchronize()
+    row.update(staging_h2d_wall_s=clock()-start, staging_h2d_payload_bytes=payload, phase='qkv_gm_audit')
+    tensors=(*operands,out)
+    row['operands']=common.exact_gm_operands(torch, torch_npu, tensors, SHAPES)
+    def input_match(): return tuple(common.digest(host_bytes(torch,u)) for u in operands)==hashes
+    start=clock(); row['input_prelaunch_exact']=input_match()
+    row.update(input_prelaunch_d2h_bytes=payload, input_prelaunch_d2h_wall_s=clock()-start)
+    need(row['input_prelaunch_exact'], 'qkv_operand_roundtrip_mismatch'); del raw
+    stream=ctypes.c_void_p(torch.npu.current_stream().npu_stream)
+    need(bool(stream.value) and torch.npu.current_device()==0,'unexpected_stream_or_device')
+    row['phase']='qkv_integer_launches'; output_hashes=[]
+    for seq, mark in enumerate((1<<29,-(1<<29)),1):
+        t={'sequence':seq,'sentinel':mark}; row['launches'].append(t)
+        seed=torch.full(SHAPES[-1],mark,dtype=torch.int32,device='cpu'); start=clock()
+        out.copy_(seed); torch.npu.synchronize(); t.update(sentinel_h2d_bytes=Y_BYTES,sentinel_h2d_and_sync_wall_s=clock()-start)
+        start=clock(); t['sentinel_prelaunch_exact']=host_bytes(torch,out)==struct.pack('<i',mark)*344064
+        t.update(sentinel_prelaunch_d2h_bytes=Y_BYTES,sentinel_prelaunch_d2h_wall_s=clock()-start)
+        need(t['sentinel_prelaunch_exact'],'qkv_i32_sentinel_missing')
+        start=clock(); rc=lib.fa910a_launch(handle,sym.encode('ascii'),24,*(u.data_ptr() for u in tensors),stream)
+        t['launch_rc']=rc; need(rc==0,'qkv_integer_kernel_launch_failed'); rc=lib.fa910a_sync(stream)
+        t.update(sync_rc=rc,launch_and_sync_wall_s=clock()-start); need(rc==0,'qkv_integer_kernel_sync_failed')
+        start=clock(); y=host_bytes(torch,out); t.update(readback_d2h_bytes=len(y),readback_wall_s=clock()-start)
+        t.update(compare_output(y))
+        t['sentinel_words_remaining']=sum(v==mark for v, in struct.iter_unpack('<i',y))
+        output_hashes.append(t['got_i32_mn_sha256'])
+        need(t['words']==344064 and t['sentinel_words_remaining']==t['mismatching_i32_words']==0 and
+             t[witness_field] and t['exact_accumulator_match'] and t['max_abs_i32_difference']==0 and t['got_i32_mn_sha256']==t['expected_i32_mn_sha256']==expected_sha,
+             'qkv_i32_mismatch')
+    row.update(repeat_i32_words_identical=output_hashes==[expected_sha,expected_sha],
+               peak_allocated_bytes=torch.npu.max_memory_allocated(0),peak_reserved_bytes=torch.npu.max_memory_reserved(0))
+    start=clock(); row['operands_unchanged']=input_match()
+    row.update(input_audit_d2h_bytes=payload,input_audit_d2h_wall_s=clock()-start)
+    need(row['repeat_i32_words_identical'] and row['operands_unchanged'],'qkv_repeat_or_input_changed')
+    row['phase']='complete'
+
+
 def run_case(torch, torch_npu, plat, tik, llvm, lib, row):
-    row.update(phase='qkv_hardware_capacity'); row.update(capacity(plat,lib))
-    with build(tik,llvm,row) as (path,sym):
-        row['phase'] = 'qkv_register'; start=clock(); handle=lib.fa910a_register(os.fsencode(path),sym.encode('ascii'))
-        row['registration_wall_s']=clock()-start; need(bool(handle), 'qkv_registration_failed')
-        row.update(registration_nonnull=True, registered_from_sealed_bytes=True, phase='qkv_synthetic_fixture')
-        start=clock(); raw=synthetic_operands(); row['fixture_prepare_wall_s']=clock()-start
-        hashes=tuple(map(common.digest,raw)); payload=sum(map(len,raw)); dev=torch.device('npu',0)
-        torch.npu.reset_peak_memory_stats(0); start=clock()
-        operands=tuple(torch.frombuffer(v,dtype=torch.int8).reshape(shape).to(dev) for v,shape in zip(raw,SHAPES[:4],strict=True))
-        out=torch.empty(SHAPES[-1],dtype=torch.int32,device=dev); torch.npu.synchronize()
-        row.update(staging_h2d_wall_s=clock()-start, staging_h2d_payload_bytes=payload, phase='qkv_gm_audit')
-        tensors=(*operands,out)
-        row['operands']=common.exact_gm_operands(torch, torch_npu, tensors, SHAPES)
-        def input_match(): return tuple(common.digest(host_bytes(torch,u)) for u in operands)==hashes
-        start=clock(); row['input_prelaunch_exact']=input_match()
-        row.update(input_prelaunch_d2h_bytes=payload, input_prelaunch_d2h_wall_s=clock()-start)
-        need(row['input_prelaunch_exact'], 'qkv_operand_roundtrip_mismatch'); del raw
-        stream=ctypes.c_void_p(torch.npu.current_stream().npu_stream)
-        need(bool(stream.value) and torch.npu.current_device()==0,'unexpected_stream_or_device')
-        row['phase']='qkv_integer_launches'; output_hashes=[]
-        for seq, mark in enumerate((1<<29,-(1<<29)),1):
-            t={'sequence':seq,'sentinel':mark}; row['launches'].append(t)
-            seed=torch.full(SHAPES[-1],mark,dtype=torch.int32,device='cpu'); start=clock()
-            out.copy_(seed); torch.npu.synchronize(); t.update(sentinel_h2d_bytes=Y_BYTES,sentinel_h2d_and_sync_wall_s=clock()-start)
-            start=clock(); t['sentinel_prelaunch_exact']=host_bytes(torch,out)==struct.pack('<i',mark)*344064
-            t.update(sentinel_prelaunch_d2h_bytes=Y_BYTES,sentinel_prelaunch_d2h_wall_s=clock()-start)
-            need(t['sentinel_prelaunch_exact'],'qkv_i32_sentinel_missing')
-            start=clock(); rc=lib.fa910a_launch(handle,sym.encode('ascii'),24,*(u.data_ptr() for u in tensors),stream)
-            t['launch_rc']=rc; need(rc==0,'qkv_integer_kernel_launch_failed'); rc=lib.fa910a_sync(stream)
-            t.update(sync_rc=rc,launch_and_sync_wall_s=clock()-start); need(rc==0,'qkv_integer_kernel_sync_failed')
-            start=clock(); y=host_bytes(torch,out); t.update(readback_d2h_bytes=len(y),readback_wall_s=clock()-start)
-            t.update(fx.compare_blocked(y)); t['witness_positive_i32'],t['witness_negative_i32']=t.pop('signed_witnesses')
-            t['sentinel_words_remaining']=sum(v==mark for v, in struct.iter_unpack('<i',y))
-            output_hashes.append(t['got_i32_mn_sha256'])
-            need(t['words']==344064 and t['sentinel_words_remaining']==t['mismatching_i32_words']==0 and
-                 t['signed_witness_match'] and t['exact_accumulator_match'] and t['got_i32_mn_sha256']==EXPECTED,
-                 'qkv_i32_mismatch')
-        row.update(repeat_i32_words_identical=output_hashes==[EXPECTED,EXPECTED],
-                   peak_allocated_bytes=torch.npu.max_memory_allocated(0),peak_reserved_bytes=torch.npu.max_memory_reserved(0))
-        start=clock(); row['operands_unchanged']=input_match()
-        row.update(input_audit_d2h_bytes=payload,input_audit_d2h_wall_s=clock()-start)
-        need(row['repeat_i32_words_identical'] and row['operands_unchanged'],'qkv_repeat_or_input_changed')
-        row['phase']='complete'
+    row.update(phase='qkv_hardware_capacity'); row.update(capacity(plat, lib))
+    with build(tik, llvm, row) as (path, sym):
+        handle = register_verified(lib, path, sym, row)
+        row['phase'] = 'qkv_synthetic_fixture'
+        start = clock(); raw = synthetic_operands(); row['fixture_prepare_wall_s'] = clock() - start
+        measure_registered(torch, torch_npu, lib, handle, sym, raw, compare_synthetic, EXPECTED,
+                           'signed_witness_match', row)
 
 
 def main():

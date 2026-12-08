@@ -246,7 +246,7 @@ INT_FIELDS = frozenset("""
     max_abs_i32_difference staging_h2d_payload_bytes sentinel_h2d_bytes readback_d2h_bytes
     input_prelaunch_d2h_bytes input_audit_d2h_bytes peak_allocated_bytes peak_reserved_bytes sentinel_prelaunch_d2h_bytes
     writeback_instruction_lines ub_to_gm_instruction_lines elf_kernel_text_bytes isa_chain_groups
-    witness_positive_i32 witness_negative_i32
+    witness_positive_i32 witness_negative_i32 witness_first_i32 witness_last_i32
     compiler_core_count l1_bytes l0c_bytes ub_bytes block_dim mmad_instruction_lines error_code timeout_marker
 """.split())
 BOOL_FIELDS = frozenset("""
@@ -254,7 +254,7 @@ BOOL_FIELDS = frozenset("""
     compare_ok kernel_dispatched precision_accepted model_asset_loaded service_started amp_enabled
     tik_matmul_s8s8s32_capability process_math_modes_restored build_cce_returned explicit_five_gm_abi_verified registration_nonnull
     repeat_i32_words_identical operands_unchanged signed_witness_match registered_from_sealed_bytes isa_chain_ordered
-    input_prelaunch_exact sentinel_prelaunch_exact
+    input_prelaunch_exact sentinel_prelaunch_exact reused_b05_object witness_match weight_scale_applied weight_read_attempted
 """.split())
 TIME_FIELDS = frozenset("""
     wall_s elapsed_s build_s launch_s compile_s run_s kernel_s diagnostic_wall_s build_wall_s registration_wall_s
@@ -269,9 +269,12 @@ SHA_FIELDS = frozenset("""
     cann_env_sha256 sdk_env_sha256 bridge_sha256 kernel_sha256 source_sha256 object_sha256 metadata_sha256
     generated_signature_cce_sha256 disassembly_sha256 compiler_tool_sha256 fixture_sha256 expected_sha256
     actual_sha256 input_sha256 output_sha256 got_i32_mn_sha256 expected_i32_mn_sha256
+    header_sha256 weight_sha256 weight_scale_sha256 activation_sha256 packed_weight_sha256
+    packed_activation_sha256 measured_oracle_sha256 b05_receipt_sha256
 """.split())
 SOURCE_NAMES = ("run_convrot_i8_micro.sh", "run_i8_micro.py", "tik_i8_micro.py", "quant_oracle.py",
-                "run_convrot_qkv.sh", "run_qkv_slab.py", "qkv_i8_slab.py", "qkv_i8_fixture.py")
+                "run_convrot_qkv.sh", "run_qkv_slab.py", "qkv_i8_slab.py", "qkv_i8_fixture.py",
+                "run_convrot_real_qkv.sh", "run_real_qkv.py", "real_qkv_inputs.py", "real_qkv.py")
 VECTOR_FIELDS = {"shape", "shape_mkn", "device_ids", "physical_devices", "visible_devices"}
 MAP_FIELDS = {"comparison", "compare", "result", "device_scope", "timings", "summary", "witness"}
 LIST_FIELDS = {"trials": (0, 2), "launches": (1, 2), "operands": (1, 5)}
