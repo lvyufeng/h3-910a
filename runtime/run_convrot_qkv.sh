@@ -11,7 +11,7 @@ refuse() { printf 'ConvRot diagnostic refused: %s\n' "$1" >&2; exit 2; }
 [[ $# == 0 ]] || refuse 'only the fixed diagnostic is supported'
 [[ $(uname -s) == Linux && $(uname -m) == aarch64 && $(hostname) == ascend58 ]] || refuse 'exact ts-58 required'
 root=$(pwd -P)
-[[ $root == /home/h3-convrot-i8-qkv20261208b04 ]] || refuse 'wrong private run directory'
+[[ $root == /home/h3-convrot-i8-qkv20261208b05 ]] || refuse 'wrong private run directory'
 rt=/home/h3-variants-437-copied-runtime
 pyroot=/home/h3-variants-21-cpython-20261130
 py=$pyroot/venv/bin/python
@@ -44,7 +44,7 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 T
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 TBE_PARALLEL_COMPILER=1
 export ASCEND_RT_VISIBLE_DEVICES=0
 # Persist intent before entering any native runtime. Retain it even on refusal.
-( set -o noclobber; printf '%s\n' qkv20261208b04 > launcher-started ) || refuse 'conflicting launch intent'
+( set -o noclobber; printf '%s\n' qkv20261208b05 > launcher-started ) || refuse 'conflicting launch intent'
 begin=$SECONDS
 set +e
 /usr/bin/timeout --signal=TERM --kill-after=10s 300s /bin/bash --noprofile --norc -c '
@@ -63,7 +63,7 @@ set -e
 expired=false
 if [[ $rc == 124 || $rc == 137 ]]; then expired=true; fi
 # Private raw output stays on the target. The caller uses the read-only auditor.
-( set -o noclobber; printf '{"schema":"h3.convrot.integer_launcher_result/v1","run_id":"qkv20261208b04","exit_code":%d,"wall_s":%d,"timeout_marker":%s,"no_replay":true}\n' \
+( set -o noclobber; printf '{"schema":"h3.convrot.integer_launcher_result/v1","run_id":"qkv20261208b05","exit_code":%d,"wall_s":%d,"timeout_marker":%s,"no_replay":true}\n' \
     "$rc" "$((SECONDS - begin))" "$expired" > "$root/launcher-result.json" )
 printf 'CONVROT_I8_ONE_ATTEMPT_EXIT %d\n' "$rc"
 exit "$rc"

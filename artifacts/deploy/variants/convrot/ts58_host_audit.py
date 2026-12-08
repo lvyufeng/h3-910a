@@ -253,7 +253,7 @@ BOOL_FIELDS = frozenset("""
     ok passed completed exact_accumulator_match timeout_marker timed_out no_replay launched compiled executed
     compare_ok kernel_dispatched precision_accepted model_asset_loaded service_started amp_enabled
     tik_matmul_s8s8s32_capability process_math_modes_restored build_cce_returned explicit_five_gm_abi_verified registration_nonnull
-    repeat_i32_words_identical operands_unchanged signed_witness_match registered_from_sealed_bytes
+    repeat_i32_words_identical operands_unchanged signed_witness_match registered_from_sealed_bytes isa_chain_ordered
     input_prelaunch_exact sentinel_prelaunch_exact
 """.split())
 TIME_FIELDS = frozenset("""
@@ -303,6 +303,9 @@ def project_object(body, depth=0):
                      "host wall incl sync; explicit copies separately; no profiler or kernel event time") or
                     (key == "kernel_symbol" and (re.fullmatch(r"h3_convrot_i8_m16_k(?:256|2048)_n32__kernel0", value)
                                                   or value == "h3_convrot_qkv_i8_m16_k5376_n21504_b24__kernel0")) or
+                    (key == "isa_opcode_histogram" and re.fullmatch(
+                        r"[A-Z0-9_.]{1,32}:[0-9]{1,7}(?:;[A-Z0-9_.]{1,32}:[0-9]{1,7}){0,23}", value)) or
+                    (key == "isa_token_pattern" and re.fullmatch(r"[MWD]{1,4096}", value)) or
                     (key == "schema" and value in SCHEMAS) or
                     (key == "run_id" and RUN_ID.fullmatch(value)) or
                     (key == "boot_id" and BOOT_UUID.fullmatch(value)) or

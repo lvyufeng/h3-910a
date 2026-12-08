@@ -135,6 +135,49 @@ class MultiChain(unittest.TestCase):
             b.common.instruction_evidence(outside, span, obj, single_group=False)
 
 
+class IsaFamilies(unittest.TestCase):
+    HEAD = "k.o: file format elf64-hiipu\nDisassembly of section .text:\n"
+
+    def fixture(self, ops):
+        words = [0x01020304 + i for i in range(len(ops))]
+        body = "".join(f"{4*i:08x}:    {w:08x}   {op} x0 x1\n" for i, (op, w) in enumerate(zip(ops, words)))
+        return self.HEAD + body, b.common.KernelSpan(0, 0, 4*len(words)), b"".join(struct.pack("<I", w) for w in words)
+
+    def test_family_variants_and_histogram_are_recorded(self):
+        for wb, dma in (("MOV_L0C32_TO_UB", "MOV_UB_TO_OUT"), ("MOV_L0C8_TO_UB", "MOV_UBUF_TO_GM"),
+                        ("MOV_L0C32_TO_UBUF", "MOV_UB_TO_OUT")):
+            ops = ["MMAD.s8", "MMAD.s8", wb, wb, dma]
+            text, span, obj = self.fixture(ops)
+            got = b.common.isa_chain_evidence(text, span, obj)
+            self.assertEqual((got["mmad_instruction_lines"], got["writeback_instruction_lines"],
+                              got["ub_to_gm_instruction_lines"]), (2, 2, 1))
+            self.assertTrue(got["isa_chain_ordered"])
+            self.assertEqual(got["isa_token_pattern"], "MMWWD")
+            hist = dict(item.split(":") for item in got["isa_opcode_histogram"].split(";"))
+            self.assertEqual(hist["MMAD.S8"], "2")
+            self.assertEqual(hist[wb.upper()], "2")
+            self.assertEqual(got["elf_kernel_text_bytes"], 20)
+
+    def test_structural_requirements_stay_fail_closed(self):
+        for ops in (["MMAD.f16", "MOV_L0C32_TO_UB", "MOV_UB_TO_OUT"],
+                    ["MOV_L0C32_TO_UB", "MOV_UB_TO_OUT"],
+                    ["MMAD.s8", "MOV_UB_TO_OUT"], ["MMAD.s8", "MOV_L0C32_TO_UB"],
+                    ["MMAD.s8", "MOV_L0C32_TO_UB", "MOV_OUT_TO_L1"]):
+            with self.subTest(ops=ops):
+                text, span, obj = self.fixture(ops)
+                with self.assertRaisesRegex(b.common.Stop, "signed_cube_or_complete_writeback_not_proven"):
+                    b.common.isa_chain_evidence(text, span, obj)
+
+    def test_ordering_is_reported_not_assumed(self):
+        text, span, obj = self.fixture(["MMAD.s8", "MOV_L0C32_TO_UB", "MOV_UB_TO_OUT", "MMAD.s8"])
+        got = b.common.isa_chain_evidence(text, span, obj)
+        self.assertFalse(got["isa_chain_ordered"]); self.assertEqual(got["isa_chain_groups"], 1)
+        interleaved, span, obj = self.fixture(["MMAD.s8", "MOV_L0C32_TO_UB", "MMAD.s8", "MOV_L0C32_TO_UB",
+                                               "MOV_UB_TO_OUT", "MOV_UB_TO_OUT"])
+        got = b.common.isa_chain_evidence(interleaved, span, obj)
+        self.assertFalse(got["isa_chain_ordered"]); self.assertEqual(got["isa_chain_groups"], 1)
+
+
 class Flow(unittest.TestCase):
     def exercise(self, fault):
         # Record ordering with ordinary bytes. The fake bridge returns a fixed

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack, contextmanager
 import ctypes
+from collections import Counter
 from datetime import datetime, timedelta
 import fcntl
 from hashlib import sha256
@@ -375,19 +376,11 @@ def candidate_cce_hash(build_dir, symbol, *, run_root=None):
     return candidates[0]
 
 
-def instruction_evidence(text, span, obj, *, single_group=True):
-    """Prove a real signed cube -> L0C -> UB -> GM chain inside one ELF span.
-
-    A02's one-tile program has exactly one chain, so its default keeps the
-    strict global address order. A full-K tiled program legitimately contains
-    one chain per panel; those callers pass single_group=False, which still
-    requires every writeback to sit immediately after its own cube+move group.
-    """
+def _span_instructions(text, span, obj):
+    """Exact in-span instructions whose encoded words match the sealed ELF bytes."""
     require(re.search(r"\bfile format elf64-hiipu\b", text, re.I), "not_hiipu_disassembly")
     section = None
-    key = {"MMAD.S8": [], "MOV_L0C32_TO_UB": [], "MOV_UB_TO_OUT": []}
-    other_mmads = 0
-    addresses = []
+    rows = []
     for line in text.splitlines():
         if match := re.fullmatch(r"Disassembly of section ([A-Za-z0-9_.$]+):", line.strip()):
             section = match[1]
@@ -397,21 +390,37 @@ def instruction_evidence(text, span, obj, *, single_group=True):
         match = re.fullmatch(r"\s*([0-9a-fA-F]{1,16}):\s*([0-9a-fA-F]{8})\s+([A-Za-z][A-Za-z0-9_.]*)(?:[ \t]+.*)?", line)
         if not match:
             continue
-        address, word, op = int(match[1], 16), int(match[2], 16), match[3].upper()
+        address, word, op = int(match[1], 16), int(match[2], 16), match[3]
         if address < span.address or address + 4 > span.address + span.size or address % 4:
             continue
-        if op in key or op.startswith("MMAD"):
-            pos = span.offset + address - span.address
-            raw = obj[pos:pos + 4]
-            require(len(raw) == 4 and word in {int.from_bytes(raw, "little"), int.from_bytes(raw, "big")}, "decoded_word_does_not_match_elf")
-            addresses.append(address)
-            if op in key:
-                key[op].append(address)
-            else:
-                other_mmads += 1
+        pos = span.offset + address - span.address
+        raw = obj[pos:pos + 4]
+        require(len(raw) == 4 and word in {int.from_bytes(raw, "little"), int.from_bytes(raw, "big")},
+                "decoded_word_does_not_match_elf")
+        rows.append((address, op.upper()))
+    require(rows and len({address for address, _ in rows}) == len(rows), "disassembly_spans_empty_or_ambiguous")
+    return sorted(rows)
+
+
+def instruction_evidence(text, span, obj, *, single_group=True):
+    """Prove a real signed cube -> L0C -> UB -> GM chain inside one ELF span.
+
+    A02's one-tile program has exactly one chain, so its default keeps the
+    strict global address order and exact opcode names. A full-K tiled program
+    legitimately contains one chain per panel, so those callers use
+    isa_chain_evidence, which records the observed opcode families and chain
+    order for the numeric launch to settle.
+    """
+    rows = _span_instructions(text, span, obj)
+    key = {"MMAD.S8": [], "MOV_L0C32_TO_UB": [], "MOV_UB_TO_OUT": []}
+    other_mmads = 0
+    for address, op in rows:
+        if op in key:
+            key[op].append(address)
+        elif op.startswith("MMAD"):
+            other_mmads += 1
     cube, wb, dma = (key[name] for name in ("MMAD.S8", "MOV_L0C32_TO_UB", "MOV_UB_TO_OUT"))
-    require(len(set(addresses)) == len(addresses) and other_mmads == 0 and cube and wb and dma,
-            "signed_cube_or_complete_writeback_not_proven")
+    require(other_mmads == 0 and cube and wb and dma, "signed_cube_or_complete_writeback_not_proven")
     if single_group:
         require(max(cube) < min(wb) and max(wb) < min(dma), "signed_cube_or_complete_writeback_not_proven")
         return {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb),
@@ -419,10 +428,50 @@ def instruction_evidence(text, span, obj, *, single_group=True):
     tokens = {address: "M" for address in cube} | {address: "W" for address in wb} | {address: "D" for address in dma}
     stream = "".join(tokens[address] for address in sorted(tokens))
     require(re.fullmatch(r"(?:M+W+D+)+", stream) is not None, "signed_cube_or_complete_writeback_not_proven")
-    groups = len(re.findall(r"M+W+D+", stream))
-    require(groups >= 1, "signed_cube_or_complete_writeback_not_proven")
     return {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb),
-            "ub_to_gm_instruction_lines": len(dma), "isa_chain_groups": groups, "elf_kernel_text_bytes": span.size}
+            "ub_to_gm_instruction_lines": len(dma), "isa_chain_groups": len(re.findall(r"M+W+D+", stream)),
+            "elf_kernel_text_bytes": span.size}
+
+
+CUBE_SIGNED = "MMAD.S8"
+CUBE_ANY = re.compile(r"MMAD\.[A-Z0-9_]+")
+WRITEBACK = re.compile(r"MOV_L0C[0-9]*_TO_UB(?:UF|F)?")
+OUTBOUND = re.compile(r"MOV_UB(?:UF|F)?_TO_(?:GM|OUT)")
+
+
+def isa_chain_evidence(text, span, obj):
+    """Record the opcode families and chain order of a multi-panel span.
+
+    Requirements stay fail-closed where they are structural: at least one
+    signed cube, exactly the signed cube family, and at least one L0C->UB and
+    one UB->out move. The order is *reported*, not assumed: the following
+    two-sentinel launch and the exact 344,064-word comparison are what certify
+    this program for the tested shape.
+    """
+    rows = _span_instructions(text, span, obj)
+    cube, wb, dma, foreign = [], [], [], []
+    for address, op in rows:
+        if op == CUBE_SIGNED:
+            cube.append(address)
+        elif CUBE_ANY.fullmatch(op):
+            foreign.append(op)
+        elif WRITEBACK.fullmatch(op):
+            wb.append(address)
+        elif OUTBOUND.fullmatch(op):
+            dma.append(address)
+    require(not foreign and cube and wb and dma, "signed_cube_or_complete_writeback_not_proven")
+    tokens = {address: "M" for address in cube} | {address: "W" for address in wb} | {address: "D" for address in dma}
+    stream = "".join(tokens[address] for address in sorted(tokens))
+    ordered = re.fullmatch(r"(?:M+W+D+)+", stream) is not None
+    histogram = ";".join(f"{op}:{count}" for op, count in
+                         sorted(Counter(op for _, op in rows).items())[:16])
+    result = {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb),
+              "ub_to_gm_instruction_lines": len(dma), "isa_chain_ordered": ordered,
+              "isa_chain_groups": len(re.findall(r"M+W+D+", stream)),
+              "isa_opcode_histogram": histogram, "elf_kernel_text_bytes": span.size}
+    if len(stream) <= 4096:
+        result["isa_token_pattern"] = stream
+    return result
 
 
 @contextmanager

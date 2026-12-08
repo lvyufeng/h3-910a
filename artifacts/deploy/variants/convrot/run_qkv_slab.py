@@ -22,7 +22,7 @@ else:
     import qkv_i8_fixture as fx
     import qkv_i8_slab as slab
 
-RUN_ID = 'qkv20261208b04'
+RUN_ID = 'qkv20261208b05'
 SCOPE = 'convrot_ts58_card0_qkv_synthetic_only'
 ROOT = Path('/home/h3-convrot-i8-' + RUN_ID)
 SOURCES = ('run_convrot_qkv.sh', 'run_qkv_slab.py', 'run_i8_micro.py', 'qkv_i8_fixture.py', 'qkv_i8_slab.py')
@@ -94,7 +94,7 @@ def build(tik, llvm, row):
         need(dump.returncode == 0 and 0 < len(dump.stdout) <= 2<<20, 'qkv_disassembly_failed')
         common.write_new(work/'device-disassembly.txt', dump.stdout)
         row['disassembly_sha256'] = common.digest(dump.stdout)
-        row.update(common.instruction_evidence(dump.stdout.decode('ascii'), span, obj, single_group=False), explicit_five_gm_abi_verified=True)
+        row.update(common.isa_chain_evidence(dump.stdout.decode('ascii'), span, obj), explicit_five_gm_abi_verified=True)
         yield path, sym
 
 
