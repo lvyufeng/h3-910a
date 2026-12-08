@@ -1,0 +1,188 @@
+{
+  "alignment": {
+    "mlp_down": {
+      "k": 14336,
+      "k_multiple_of_c0": true,
+      "n": 5376,
+      "n_multiple_of_panel": true,
+      "token_tile_multiple_of_n0": true
+    },
+    "mlp_up": {
+      "k": 5376,
+      "k_multiple_of_c0": true,
+      "n": 14336,
+      "n_multiple_of_panel": true,
+      "token_tile_multiple_of_n0": true
+    },
+    "out": {
+      "k": 21504,
+      "k_multiple_of_c0": true,
+      "n": 5376,
+      "n_multiple_of_panel": true,
+      "token_tile_multiple_of_n0": true
+    },
+    "qkv": {
+      "k": 5376,
+      "k_multiple_of_c0": true,
+      "n": 21504,
+      "n_multiple_of_panel": true,
+      "token_tile_multiple_of_n0": true
+    }
+  },
+  "derivation": {
+    "audited_block_elements": 385351680,
+    "audited_i8_elements": 19267584000,
+    "exact": true,
+    "hidden": 5376,
+    "reproduced_block_elements": 385351680,
+    "reproduced_elements": 19267584000
+  },
+  "not_claimable": [
+    "no kernel was generated or executed; these are shape/tile requirements",
+    "no performance or parity statement follows from this arithmetic"
+  ],
+  "open_inputs": [
+    "tokens per DiT forward in the production request geometry",
+    "measured sustained INT8 throughput on the 910A at that token count",
+    "whether the production kernel can hold the requested M tile within L1/L0 budgets"
+  ],
+  "schema": "h3.convrot.production_kernel_plan/v1",
+  "scope": "shape and tile arithmetic for the four quantised projection kinds; no kernel source was written, compiled or run",
+  "shapes": {
+    "mlp_down": {
+      "copies": 50,
+      "elements": 77070336,
+      "k": 14336,
+      "n": 5376
+    },
+    "mlp_up": {
+      "copies": 50,
+      "elements": 77070336,
+      "k": 5376,
+      "n": 14336
+    },
+    "out": {
+      "copies": 50,
+      "elements": 115605504,
+      "k": 21504,
+      "n": 5376
+    },
+    "qkv": {
+      "copies": 50,
+      "elements": 115605504,
+      "k": 5376,
+      "n": 21504
+    }
+  },
+  "test_kernel": {
+    "cores": 24,
+    "k_chunk": 32,
+    "note": "sixteen-row artifact used for numeric verification, not a production tile",
+    "output_tile": 16,
+    "panel": 64,
+    "shape_mkn": [
+      16,
+      5376,
+      21504
+    ]
+  },
+  "test_kernel_viability": [
+    {
+      "compute_floor_s": 0.602112,
+      "passes": 500,
+      "tokens": 8000,
+      "traffic_gb": 9633.792,
+      "traffic_over_compute": 13.333333333333334,
+      "traffic_s": 8.02816,
+      "usable": false
+    },
+    {
+      "compute_floor_s": 0.903168,
+      "passes": 750,
+      "tokens": 12000,
+      "traffic_gb": 14450.688,
+      "traffic_over_compute": 13.333333333333334,
+      "traffic_s": 12.04224,
+      "usable": false
+    },
+    {
+      "compute_floor_s": 1.204224,
+      "passes": 1000,
+      "tokens": 16000,
+      "traffic_gb": 19267.584,
+      "traffic_over_compute": 13.333333333333334,
+      "traffic_s": 16.05632,
+      "usable": false
+    },
+    {
+      "compute_floor_s": 1.50528,
+      "passes": 1250,
+      "tokens": 20000,
+      "traffic_gb": 24084.48,
+      "traffic_over_compute": 13.333333333333334,
+      "traffic_s": 20.0704,
+      "usable": false
+    },
+    {
+      "compute_floor_s": 2.25792,
+      "passes": 1875,
+      "tokens": 30000,
+      "traffic_gb": 36126.72,
+      "traffic_over_compute": 13.333333333333334,
+      "traffic_s": 30.1056,
+      "usable": false
+    }
+  ],
+  "tile_policy": [
+    {
+      "compute_floor_s": 0.602112,
+      "minimum_tile_for_compute_bound": 256,
+      "test_kernel_passes": 500,
+      "test_kernel_traffic_gb": 9633.792,
+      "test_kernel_traffic_s": 8.02816,
+      "tokens": 8000,
+      "weight_passes_at_that_tile": 32,
+      "weight_traffic_gb_at_that_tile": 616.562688
+    },
+    {
+      "compute_floor_s": 0.903168,
+      "minimum_tile_for_compute_bound": 256,
+      "test_kernel_passes": 750,
+      "test_kernel_traffic_gb": 14450.688,
+      "test_kernel_traffic_s": 12.04224,
+      "tokens": 12000,
+      "weight_passes_at_that_tile": 47,
+      "weight_traffic_gb_at_that_tile": 905.576448
+    },
+    {
+      "compute_floor_s": 1.204224,
+      "minimum_tile_for_compute_bound": 256,
+      "test_kernel_passes": 1000,
+      "test_kernel_traffic_gb": 19267.584,
+      "test_kernel_traffic_s": 16.05632,
+      "tokens": 16000,
+      "weight_passes_at_that_tile": 63,
+      "weight_traffic_gb_at_that_tile": 1213.857792
+    },
+    {
+      "compute_floor_s": 1.50528,
+      "minimum_tile_for_compute_bound": 256,
+      "test_kernel_passes": 1250,
+      "test_kernel_traffic_gb": 24084.48,
+      "test_kernel_traffic_s": 20.0704,
+      "tokens": 20000,
+      "weight_passes_at_that_tile": 79,
+      "weight_traffic_gb_at_that_tile": 1522.139136
+    },
+    {
+      "compute_floor_s": 2.25792,
+      "minimum_tile_for_compute_bound": 256,
+      "test_kernel_passes": 1875,
+      "test_kernel_traffic_gb": 36126.72,
+      "test_kernel_traffic_s": 30.1056,
+      "tokens": 30000,
+      "weight_passes_at_that_tile": 118,
+      "weight_traffic_gb_at_that_tile": 2273.574912
+    }
+  ]
+}
