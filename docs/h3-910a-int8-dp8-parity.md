@@ -24,14 +24,22 @@
 [源码登记](https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7480791086) · [真机回执](<../artifacts/deploy/variants/convrot/ts58_qkv20261208b05.json>) · [固定形状 TIK 候选](<../artifacts/deploy/variants/convrot/qkv_i8_slab.py>) · [完整合成参考](<../artifacts/deploy/variants/convrot/qkv_i8_fixture.py>)。
 
 - 真 910A（`ts-58` 物理卡 0）编译并运行了 `[M,K,N]=[16,5376,21504]` 的完整 QKV 整数段：`blockDim=24`，ACL 报 32 核，L1=1 MiB、L0C=256 KiB、UB=256 KiB，构建 0.76 s，ELF 文本 1,220 B，内核符号唯一且从封印字节注册。**两次发射各回读 344,064 个 I32 字，全部与独立参考逐字相同**（差异 0、SHA-256 均为 `46a965…876b`），两枚不同哨兵（`±2²⁹`）都被完全覆盖（剩余 0 字），签名见证 `±86,709,377` 成立，输入前后逐字节不变。
-- 真机指令流显示 `MMAD.S8:12`、`LOAD_L1_TO_L0A/B_2D.B8:12/11`、`MOV:70` 与写回组；链序标记为无序（`DMMMMMMMMMMMMWD`），说明 TIK 对面板/搬运做了调度而非单块顺序。因此工程上把「顺序」当作被记录的事实，把**逐字数值**当作认证依据：任何字不符都会被拒，而不是降级。A02 的单组严格门保持不变。
+- 在内核符号覆盖的反汇编地址范围内，静态计数为 `MMAD.S8:12`、`LOAD_L1_TO_L0A/B_2D.B8:12/11`，有完整的写回指令。按地址读取的标记为 `DMMMMMMMMMMMMWD`；它不证明运行时每个面板的指令顺序。是否写对仍由两次完整回读判定，而不是由指令行数判定。A02 的单组判据保持不变。
 - B05 只覆盖合成输入、单卡、一个 16 行片段；不含整层 DiT、逐层 offload、完整音画或 8 路并发。B01/B02 在建实验目录前退出，B03/B04 完成编译但在内核注册前退出。B05 成功发射两次。静态操作码行数不是运行时指令计数。
 
 ### 真实权重：block 0 的 I32 对照
 
 [直传与落盘校验](<../artifacts/deploy/variants/convrot/ts58_qkv20261208b08_weights_transfer.json>)完成后，[只读审计](<../artifacts/deploy/variants/convrot/ts58_realqkv_block0_audit_20261208.json>)冻结了 block 0 的 QKV 权重、每输出通道的 scale 和一份确定性测试激活。CPU 用有符号整数为这组输入计算了独立的 `[16,21504]` 参考，逻辑行序摘要为 `897ca992d6c425498bb32b75cc252d62afca2f93d3226585a5dc980521b16412`。CPU 参考不参与设备推理。
 
-[C01 范围登记](https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7502648910)：只读使用真实 `[21504,5376]` 的 I8 权重与已冻结的激活，复用 B05 完全相同的设备对象，不重编。两轮均须先证实哨兵填满输出，再对每个结果逐字验算。scale 只核验身份，不应用；即使 I32 段通过，仍须对照实际 4090 后端的旋转激活、I8/行 scale 与最终浮点输出。
+**C01 已通过真实权重的整数段。** [真机数值与清理回执](<../artifacts/deploy/variants/convrot/ts58_realqkv20261208c01.json>) · [一次性源码登记](<https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7509525073>)。`ts-58` 物理卡 0 用同一 B05 对象（没有重编译）计算真实的 `[21504,5376]` I8 权重 × 16 行测试激活。两次发射各 **344,064** 个 I32 字，与独立参考逐字比较共 **688,128/688,128 相同**；最大绝对差 0。每轮发射前分别读回并确认填满 `+2²⁹` / `−2²⁹`，发射后哨兵残留均为 0，行 0 首/末通道均为 `138414` / `180631`。scale 只核验身份，没有乘回输出。
+
+| C01 单卡实测 | 范围 |
+| --- | --- |
+| 0.463 ms / 0.240 ms | 同一进程中第一次 / 第二次主机发射＋流同步；不含 H2D 或结果回读，不是内核事件时间、冷启动或整层延迟。 |
+| 115,691,584 B / 8.206 ms | 四个已打包输入的 H2D 阶段墙钟（含建张量、输出分配及同步）。发射前后各把输入完整读回一次，均与主机字节一致。一次搬运不代表八路可维持的带宽。 |
+| 117,528,576 B / 119,537,664 B | 该段 Torch NPU 分配 / 保留峰值，不是整模显存。零集合通信；探针 35.079 s，包装器 45 s；进程数学开关恢复，8 张卡健康空闲、无实验进程或 IPC，租约已释放。 |
+
+本轮保留的是这一个真实权重张量的整数计算，不是整层或生产精度批准。没有运行原生 4090 激活、应用 scale/bias、执行整模前向、生成音画或压测任何服务。
 
 **为什么还要做 CUDA 对照。** [Comfy Kitchen v0.2.42 的 CUDA Python 适配器](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2151-L2195>)的完整 SHA-256 `d4cb1f927496ca92fe1a88a98e35d67246f9a9a9c2b571b966779af381279909` 与 [ts-133 已安装文件的冻结摘要](<../artifacts/deploy/variants/convrot/ts133_baseline_20261207.json#L44-L56>)一致。它在非单行路径上可选[融合旋转量化或分步量化](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2269-L2297>)，矩阵乘和缩放也有 [CUTLASS 与 cuBLAS 两种路径](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2358-L2436>)。发布的 [CUDA 旋转量化源码](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/ops/int8_linear.cu#L273-L306>)包含 FP32 运算与 `1e-30f` 的 scale 下限；[一条实现](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/ops/int8_linear.cu#L1700-L1735>)按阶段旋转，并在非随机模式使用 `nearbyintf` 和 `[-128,127]`。这与 C01 测试激活的 binary64、`2⁻²⁰`、`[-127,127]` **不是同一数值契约**。适配器文件相同不证明某次请求选中了哪条已编译 CUDA 路径。下一步应固定相同的浮点输入字节，实际记录两端的分支、量化后 I8、行 scale 与最终浮点输出，而不是把 C01 的 I32 摘要当作整投影对 4090 一致。
 
@@ -50,4 +58,4 @@
 
 任一性能线没达到，不能用另一项超出来抵消。基线缺失、样本不足或证据不配对时写“未验证”，不是“持平”。计分与质量确认、实机来源审核和生产批准分开。本路线允许逐层 offload，不改[其他版本要求的全驻留验收](<../tests/video_variants/README.md#L139-L155>)。
 
-[真 910A 的 A02 回执](<../artifacts/deploy/variants/convrot/ts58_i820261207a02.json#L8-L24>)只证明两个合成形状的原生有符号整数乘加，四次发射、2,048 个 I32 字零差异。没有同制品真实投影、完整成片或八路性能结论。修改目标不占卡，也不授权给线上 4090 加压力；真机作业另核范围、有效租约与恢复措施。
+[A02](<../artifacts/deploy/variants/convrot/ts58_i820261207a02.json#L8-L24>) 是两个小形状的合成参考，[B05](<../artifacts/deploy/variants/convrot/ts58_qkv20261208b05.json#L158-L195>) 是完整 QKV 宽度的合成参考，[C01](<../artifacts/deploy/variants/convrot/ts58_realqkv20261208c01.json#L115-L156>) 才使用真实的 block 0 权重。三者均不是整投影浮点输出、完整有声片或八路性能结论。修改目标不授权给线上 4090 加压力；真机作业另核范围和有效租约。
