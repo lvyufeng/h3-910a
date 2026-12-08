@@ -375,7 +375,14 @@ def candidate_cce_hash(build_dir, symbol, *, run_root=None):
     return candidates[0]
 
 
-def instruction_evidence(text, span, obj):
+def instruction_evidence(text, span, obj, *, single_group=True):
+    """Prove a real signed cube -> L0C -> UB -> GM chain inside one ELF span.
+
+    A02's one-tile program has exactly one chain, so its default keeps the
+    strict global address order. A full-K tiled program legitimately contains
+    one chain per panel; those callers pass single_group=False, which still
+    requires every writeback to sit immediately after its own cube+move group.
+    """
     require(re.search(r"\bfile format elf64-hiipu\b", text, re.I), "not_hiipu_disassembly")
     section = None
     key = {"MMAD.S8": [], "MOV_L0C32_TO_UB": [], "MOV_UB_TO_OUT": []}
@@ -403,10 +410,19 @@ def instruction_evidence(text, span, obj):
             else:
                 other_mmads += 1
     cube, wb, dma = (key[name] for name in ("MMAD.S8", "MOV_L0C32_TO_UB", "MOV_UB_TO_OUT"))
-    require(len(set(addresses)) == len(addresses) and other_mmads == 0 and cube and wb and dma
-            and max(cube) < min(wb) and max(wb) < min(dma), "signed_cube_or_complete_writeback_not_proven")
-    return {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb), "ub_to_gm_instruction_lines": len(dma),
-            "elf_kernel_text_bytes": span.size}
+    require(len(set(addresses)) == len(addresses) and other_mmads == 0 and cube and wb and dma,
+            "signed_cube_or_complete_writeback_not_proven")
+    if single_group:
+        require(max(cube) < min(wb) and max(wb) < min(dma), "signed_cube_or_complete_writeback_not_proven")
+        return {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb),
+                "ub_to_gm_instruction_lines": len(dma), "elf_kernel_text_bytes": span.size}
+    tokens = {address: "M" for address in cube} | {address: "W" for address in wb} | {address: "D" for address in dma}
+    stream = "".join(tokens[address] for address in sorted(tokens))
+    require(re.fullmatch(r"(?:M+W+D+)+", stream) is not None, "signed_cube_or_complete_writeback_not_proven")
+    groups = len(re.findall(r"M+W+D+", stream))
+    require(groups >= 1, "signed_cube_or_complete_writeback_not_proven")
+    return {"mmad_instruction_lines": len(cube), "writeback_instruction_lines": len(wb),
+            "ub_to_gm_instruction_lines": len(dma), "isa_chain_groups": groups, "elf_kernel_text_bytes": span.size}
 
 
 @contextmanager

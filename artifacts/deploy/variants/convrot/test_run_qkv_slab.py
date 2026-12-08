@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -84,6 +85,54 @@ class Gates(unittest.TestCase):
         if os.uname().nodename!='ascend58':
             d=subprocess.run(cmd+['--diagnostic-only'],capture_output=True,timeout=5)
             self.assertNotEqual(d.returncode,0); self.assertIn(b'wrong_host',d.stderr); self.assertNotIn(b'ModuleNotFoundError',d.stderr)
+
+
+class MultiChain(unittest.TestCase):
+    HEAD = "k.o: file format elf64-hiipu\nDisassembly of section .text:\n"
+    OPS = {"M": "MMAD.s8", "W": "MOV_L0C32_TO_UB", "D": "MOV_UB_TO_OUT"}
+
+    def fixture(self, sequence):
+        words = [0x01020304 + i for i in range(len(sequence))]
+        body = "".join(f"{4*i:08x}:    {w:08x}   {self.OPS[token]} x0 x1\n"
+                       for i, (token, w) in enumerate(zip(sequence, words)))
+        obj = b"".join(struct.pack("<I", w) for w in words)
+        return self.HEAD + body, b.common.KernelSpan(0, 0, len(obj)), obj
+
+    def test_each_panel_keeps_its_own_cube_writeback_chain(self):
+        for sequence in ("MWD", "MMWD", "MMWDD", "MWDMMWD", "MWDMWDMMMWD"):
+            with self.subTest(sequence=sequence):
+                text, span, obj = self.fixture(sequence)
+                got = b.common.instruction_evidence(text, span, obj, single_group=False)
+                self.assertEqual((got["mmad_instruction_lines"], got["writeback_instruction_lines"],
+                                  got["ub_to_gm_instruction_lines"]), (sequence.count("M"), sequence.count("W"), sequence.count("D")))
+                self.assertEqual(got["isa_chain_groups"], len(re.findall(r"M+W+D+", sequence)))
+        strict, span, obj = self.fixture("MWDMMWD")
+        with self.assertRaisesRegex(b.common.Stop, "signed_cube_or_complete_writeback_not_proven"):
+            b.common.instruction_evidence(strict, span, obj)
+
+    def test_reordered_missing_or_foreign_cube_operations_refuse(self):
+        for sequence in ("MWM", "WD", "MD", "MW", "WMD", "MWDM", "MWMWD"):
+            with self.subTest(sequence=sequence):
+                text, span, obj = self.fixture(sequence)
+                with self.assertRaisesRegex(b.common.Stop, "signed_cube_or_complete_writeback_not_proven"):
+                    b.common.instruction_evidence(text, span, obj, single_group=False)
+        for bad in ("MMAD.f16", "MMAD", "MOV_L0C8_TO_UB", "MOV_UB_TO_OUTSIDE"):
+            text, span, obj = self.fixture("MWD")
+            op = {"MMAD.f16": "MMAD.f16", "MMAD": "MMAD", "MOV_L0C8_TO_UB": "MOV_L0C8_TO_UB",
+                  "MOV_UB_TO_OUTSIDE": "MOV_UB_TO_OUTSIDE"}[bad]
+            altered = text.replace("MMAD.s8", op) if bad.startswith("MMAD") else text.replace("MOV_L0C32_TO_UB", op) if bad.startswith("MOV_L0C8") else text.replace("MOV_UB_TO_OUT", op)
+            with self.assertRaises(b.common.Stop):
+                b.common.instruction_evidence(altered, span, obj, single_group=False)
+
+    def test_word_must_match_the_elf_and_span_bounds_are_enforced(self):
+        text, span, obj = self.fixture("MWD")
+        with self.assertRaisesRegex(b.common.Stop, "decoded_word_does_not_match_elf"):
+            b.common.instruction_evidence(text.replace("01020304", "00000000"), span, obj, single_group=False)
+        # A writeback outside the proven .text span must not complete a chain.
+        partial, span, obj = self.fixture("MW")
+        outside = partial + "00000020:    0a0b0c0d   MOV_UB_TO_OUT x0 x1\n"
+        with self.assertRaisesRegex(b.common.Stop, "signed_cube_or_complete_writeback_not_proven"):
+            b.common.instruction_evidence(outside, span, obj, single_group=False)
 
 
 class Flow(unittest.TestCase):

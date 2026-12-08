@@ -245,7 +245,7 @@ INT_FIELDS = frozenset("""
     format bytes sequence sentinel launch_rc sync_rc sentinel_words_remaining words mismatching_i32_words
     max_abs_i32_difference staging_h2d_payload_bytes sentinel_h2d_bytes readback_d2h_bytes
     input_prelaunch_d2h_bytes input_audit_d2h_bytes peak_allocated_bytes peak_reserved_bytes sentinel_prelaunch_d2h_bytes
-    writeback_instruction_lines ub_to_gm_instruction_lines elf_kernel_text_bytes
+    writeback_instruction_lines ub_to_gm_instruction_lines elf_kernel_text_bytes isa_chain_groups
     witness_positive_i32 witness_negative_i32
     compiler_core_count l1_bytes l0c_bytes ub_bytes block_dim mmad_instruction_lines error_code timeout_marker
 """.split())
