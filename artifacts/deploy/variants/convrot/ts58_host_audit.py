@@ -244,6 +244,7 @@ INT_FIELDS = frozenset("""
     handoff_age_ns lease_remaining_lower_bound_ns model_forwards collectives
     format bytes sequence sentinel launch_rc sync_rc sentinel_words_remaining words mismatching_i32_words
     max_abs_i32_difference staging_h2d_payload_bytes sentinel_h2d_bytes readback_d2h_bytes
+    output_bytes epilogue_rows blocked_accumulator_bytes
     input_prelaunch_d2h_bytes input_audit_d2h_bytes peak_allocated_bytes peak_reserved_bytes sentinel_prelaunch_d2h_bytes
     writeback_instruction_lines ub_to_gm_instruction_lines elf_kernel_text_bytes isa_chain_groups
     witness_positive_i32 witness_negative_i32 witness_first_i32 witness_last_i32
@@ -258,12 +259,12 @@ BOOL_FIELDS = frozenset("""
 """.split())
 TIME_FIELDS = frozenset("""
     wall_s elapsed_s build_s launch_s compile_s run_s kernel_s diagnostic_wall_s build_wall_s registration_wall_s
-    staging_h2d_wall_s sentinel_h2d_and_sync_wall_s launch_and_sync_wall_s readback_wall_s
+    staging_h2d_wall_s sentinel_h2d_and_sync_wall_s launch_and_sync_wall_s readback_wall_s prepare_wall_s
     input_prelaunch_d2h_wall_s sentinel_prelaunch_d2h_wall_s input_audit_d2h_wall_s fixture_prepare_wall_s
 """.split())
 TOKEN_FIELDS = frozenset("""
     phase scope status error_type error_code dtype stage torch torch_npu tbe_initial_full_soc actual_compile_full_soc actual_compile_arch
-    clock_basis
+    clock_basis activation_contract out_dtype
 """.split())
 SHA_FIELDS = frozenset("""
     cann_env_sha256 sdk_env_sha256 bridge_sha256 kernel_sha256 source_sha256 object_sha256 metadata_sha256
@@ -271,17 +272,22 @@ SHA_FIELDS = frozenset("""
     actual_sha256 input_sha256 output_sha256 got_i32_mn_sha256 expected_i32_mn_sha256
     header_sha256 weight_sha256 weight_scale_sha256 activation_sha256 packed_weight_sha256
     packed_activation_sha256 measured_oracle_sha256 b05_receipt_sha256
+    float_input_sha256 activation_i8_sha256 activation_row_scale_sha256
 """.split())
 SOURCE_NAMES = ("run_convrot_i8_micro.sh", "run_i8_micro.py", "tik_i8_micro.py", "quant_oracle.py",
                 "run_convrot_qkv.sh", "run_qkv_slab.py", "qkv_i8_slab.py", "qkv_i8_fixture.py",
-                "run_convrot_real_qkv.sh", "run_real_qkv.py", "real_qkv_inputs.py", "real_qkv.py")
+                "run_convrot_real_qkv.sh", "run_real_qkv.py", "real_qkv_inputs.py", "real_qkv.py",
+                "run_convrot_ckquant.sh", "run_ckquant.py", "ck_activation_contract.py",
+                "ck_epilogue_contract.py", "ck_projection_model.py")
 VECTOR_FIELDS = {"shape", "shape_mkn", "device_ids", "physical_devices", "visible_devices"}
-MAP_FIELDS = {"comparison", "compare", "result", "device_scope", "timings", "summary", "witness"}
+MAP_FIELDS = {"comparison", "compare", "result", "device_scope", "timings", "summary", "witness",
+              "stations", "pins"}
 LIST_FIELDS = {"trials": (0, 2), "launches": (1, 2), "operands": (1, 5)}
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:+-]{0,95}")
 SHA = re.compile(r"[0-9a-f]{64}")
 COMMENT = re.compile(r"https://github\.com/lvyufeng/h3-910a/issues/30#issuecomment-[1-9][0-9]{0,15}")
-SCHEMAS = {"h3.convrot.integer_attempt/v1", "h3.convrot.integer_probe/v1", "h3.convrot.integer_launcher_result/v1"}
+SCHEMAS = {"h3.convrot.integer_attempt/v1", "h3.convrot.integer_probe/v1", "h3.convrot.integer_launcher_result/v1",
+           "h3.convrot.projection_stations/v1"}
 
 
 def project_object(body, depth=0):
@@ -317,6 +323,12 @@ def project_object(body, depth=0):
         elif key in VECTOR_FIELDS and isinstance(value, list) and len(value) <= 16 and all(
                 type(n) is int and -(2**63) <= n < 2**63 for n in value):
             result[key] = value
+        elif key == "shape" and isinstance(value, dict) and set(value) == {"m", "n", "k"} and \
+                all(type(value[item]) is int and -(2**63) <= value[item] < 2**63 for item in value):
+            result[key] = {item: value[item] for item in ("m", "n", "k")}
+        elif key in ("stations", "pins") and isinstance(value, dict) and depth >= 2 and value and all(
+                isinstance(item, str) and SHA.fullmatch(item) for item in value.values()):
+            result[key] = dict(value)
         elif key == "first_mismatch_mn" and isinstance(value, list) and len(value) == 2 and all(
                 type(n) is int and 0 <= n < limit for n, limit in zip(value, (16, 21504))):
             result[key] = value

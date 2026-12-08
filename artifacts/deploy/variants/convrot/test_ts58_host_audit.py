@@ -43,6 +43,74 @@ def npu_listing(*, model="910A", omitted=None, busy=None, unhealthy=None, active
     return "\n".join(rows) + "\n"
 
 
+class C02ProjectionTest(unittest.TestCase):
+    """The auditor must keep every C02 station field and still drop unknown ones."""
+
+    STAGED = ("run_convrot_ckquant.sh", "run_ckquant.py", "ck_activation_contract.py",
+              "ck_epilogue_contract.py", "ck_projection_model.py", "run_real_qkv.py",
+              "real_qkv.py", "real_qkv_inputs.py", "run_qkv_slab.py", "run_i8_micro.py",
+              "qkv_i8_slab.py", "qkv_i8_fixture.py")
+
+    def test_source_names_cover_the_c02_staged_set(self):
+        self.assertTrue(set(self.STAGED) <= set(audit.SOURCE_NAMES))
+        self.assertIn("run_convrot_ckquant.sh", audit.SOURCE_NAMES)
+
+    def stations(self):
+        return {
+            "schema": "h3.convrot.projection_stations/v1",
+            "activation_contract": "comfy-kitchen-0.2.42-cuda-activation-int8",
+            "out_dtype": "bf16",
+            "shape": {"m": 16, "n": 21504, "k": 5376},
+            "stations": {name: hashlib.sha256(name.encode()).hexdigest() for name in
+                         ("float_input", "activation_i8", "activation_row_scale",
+                          "accumulator_i32", "output")},
+            "pins": {name: hashlib.sha256(b"pin" + name.encode()).hexdigest() for name in
+                     ("weight_sha256", "weight_scale_sha256", "header_sha256")},
+            "blocked_accumulator_bytes": 1376256,
+            "private_path": "/home/h3-weights/transformer.safetensors",
+            "raw_activation": "SECRET",
+        }
+
+    def test_c02_receipt_projects_stations_and_tokens_without_data(self):
+        manifest = self.stations()
+        trial = {"phase": "complete", "activation_contract": manifest["activation_contract"],
+                 "out_dtype": "bf16", "output_bytes": 688128, "epilogue_rows": 16,
+                 "stations": manifest, "output_sha256": manifest["stations"]["output"],
+                 "prepare_wall_s": 1.5, "float_input_sha256": "a" * 64,
+                 "activation_i8_sha256": "b" * 64,
+                 "activation_row_scale_sha256": "c" * 64}
+        summary = audit.project_object({"trials": [trial]})["trials"][0]
+        self.assertEqual(summary["stations"]["schema"], "h3.convrot.projection_stations/v1")
+        self.assertEqual(summary["stations"]["shape"], {"m": 16, "n": 21504, "k": 5376})
+        self.assertEqual(set(summary["stations"]["stations"]), set(manifest["stations"]))
+        self.assertEqual(summary["stations"]["pins"], manifest["pins"])
+        self.assertEqual(summary["stations"]["blocked_accumulator_bytes"], 1376256)
+        self.assertEqual(summary["out_dtype"], "bf16")
+        self.assertEqual(summary["output_bytes"], 688128)
+        self.assertEqual(summary["epilogue_rows"], 16)
+        self.assertEqual(summary["prepare_wall_s"], 1.5)
+        self.assertEqual(summary["float_input_sha256"], "a" * 64)
+        self.assertEqual((summary["activation_i8_sha256"], summary["activation_row_scale_sha256"]),
+                         ("b" * 64, "c" * 64))
+        self.assertNotIn("SECRET", repr(summary))
+        self.assertNotIn("transformer.safetensors", repr(summary))
+
+    def test_malformed_or_overlong_station_values_are_dropped(self):
+        manifest = self.stations()
+        manifest["stations"]["output"] = "not-a-digest"
+        manifest["pins"]["header_sha256"] = "A" * 64
+        manifest["unexpected"] = "SECRET"
+        summary = audit.project_object({"trials": [{"stations": manifest}]})["trials"][0]
+        self.assertNotIn("output", summary["stations"]["stations"])
+        self.assertNotIn("header_sha256", summary["stations"]["pins"])
+
+    def test_attempt_sources_keep_all_twelve_staged_names(self):
+        sources = {name: hashlib.sha256(name.encode()).hexdigest() for name in self.STAGED}
+        sources["private-array.raw"] = "SECRET"
+        projected = audit.project_object({"sources": sources})["sources"]
+        self.assertEqual(set(projected), set(self.STAGED))
+
+
 class NpuTest(unittest.TestCase):
     def test_both_true_model_spellings_with_explicit_zero_evidence(self):
         report = audit.parse_npu_info(npu_listing())
