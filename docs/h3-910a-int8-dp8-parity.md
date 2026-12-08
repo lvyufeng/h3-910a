@@ -41,7 +41,17 @@
 
 本轮保留的是这一个真实权重张量的整数计算，不是整层或生产精度批准。没有运行原生 4090 激活、应用 scale/bias、执行整模前向、生成音画或压测任何服务。
 
-**为什么还要做 CUDA 对照。** [Comfy Kitchen v0.2.42 的 CUDA Python 适配器](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2151-L2195>)的完整 SHA-256 `d4cb1f927496ca92fe1a88a98e35d67246f9a9a9c2b571b966779af381279909` 与 [ts-133 已安装文件的冻结摘要](<../artifacts/deploy/variants/convrot/ts133_baseline_20261207.json#L44-L56>)一致。它在非单行路径上可选[融合旋转量化或分步量化](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2269-L2297>)，矩阵乘和缩放也有 [CUTLASS 与 cuBLAS 两种路径](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2358-L2436>)。发布的 [CUDA 旋转量化源码](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/ops/int8_linear.cu#L273-L306>)包含 FP32 运算与 `1e-30f` 的 scale 下限；[一条实现](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/ops/int8_linear.cu#L1700-L1735>)按阶段旋转，并在非随机模式使用 `nearbyintf` 和 `[-128,127]`。这与 C01 测试激活的 binary64、`2⁻²⁰`、`[-127,127]` **不是同一数值契约**。适配器文件相同不证明某次请求选中了哪条已编译 CUDA 路径。下一步应固定相同的浮点输入字节，实际记录两端的分支、量化后 I8、行 scale 与最终浮点输出，而不是把 C01 的 I32 摘要当作整投影对 4090 一致。
+**为什么还要做 CUDA 对照。** [Comfy Kitchen v0.2.42 的 CUDA Python 适配器](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2151-L2195>)的完整 SHA-256 `d4cb1f92…9909` 与 [ts-133 已安装文件的冻结摘要](<../artifacts/deploy/variants/convrot/ts133_baseline_20261207.json#L44-L56>)一致。它在非单行路径上可选[融合旋转量化或分步量化](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2269-L2297>)，矩阵乘和缩放也有 [CUTLASS 与 cuBLAS 两种路径](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/__init__.py#L2358-L2436>)。发布的 [CUDA 旋转量化源码](<https://github.com/Comfy-Org/comfy-kitchen/blob/6022b48b7e39fdd31f0124de268a8267af46d4e0/comfy_kitchen/backends/cuda/ops/int8_linear.cu#L273-L306>)含 FP32 有序加法、四段 stride 1/4/16/64 的 FHT、`1e-30f` 的 scale 下限与 `[-128,127]` 钳位；适配器文件相同不证明某次请求选中了哪条已编译 CUDA 路径。
+
+**已把这个契约逐字建模。** [模拟器](<../artifacts/deploy/variants/convrot/ck_activation_contract.py>)按源码的运算顺序实现：FP32 逐位正确的 `((a+b)+c)-d` 四段 FHT、行 absmax、`fmaxf(min(absmax, bf16max)*(1/127), 1e-30f)`、bf16 值/scale 各一次 RNE、`nearbyintf` 与 `[-128,127]`；除法用精确有理数取整以避免双重舍入。[对照回执](<../artifacts/deploy/variants/convrot/ck_activation_contract_20261208.json>)在同一 16 行输入上测量：
+
+| 与 C01 诊断契约比较 | 结果 |
+| --- | --- |
+| 变换保真度 | 336 个 group 上，模拟四段 FP32 FHT 与精确有理数 Hadamard 的最大绝对差 `2.906e-07`（相对行幅 `3.08e-07`），说明仿真的是同一变换而非另一个矩阵。 |
+| bf16 激活（线上静态默认） | 86,016 个 I8 输入中有 **16,786 个（19.5%）** 相差恰好 1 步；行 0 的 scale 由 `0.00790553` 变为 bf16 的 `0.00793457`。 |
+| float 激活（对照） | 仅 **1/86,016** 个相差 1 步——说明差异主要来自 bf16 往返，而不是 FHT 的 FP32 舍入。 |
+
+因此：**C01 的 I32 摘要不能直接当作 4090 的整数输入**。下一步必须先决定并实测 4090 该层实际的激活 dtype，再在 910A 侧实现同一契约（bf16 值/scale + `[-128,127]` + `1e-30` 下限），用同一份浮点字节逐站对照；这一项仍是离线契约，不含 GPU 运行或计时。
 
 ## 怎样才算“至少追平”
 

@@ -1,0 +1,108 @@
+{
+  "conclusion": [
+    "The C01 diagnostic quantiser is not the 4090 contract: at bf16 activation width about a fifth of the I8 inputs differ by one step; even with float activations a small fraction differ.",
+    "Therefore a 910A I32 slab computed from the diagnostic activation cannot be compared against a 4090 I32 slab until both sides use the same activation contract on the same float bytes.",
+    "The divergence sources are the FP32 four-stage FHT, the bf16 rounding of each value and of the row scale, the [-128,127] clamp, and the 1e-30 scale floor."
+  ],
+  "diagnostic_contract": {
+    "activation_sha256": "0ecd9f86d72e561048f2967a829919f27b5c224875fd6d22d2a349c9cc8712fd",
+    "quantisation": "round(value/scale) in binary64 (ties to even), clamp [-127,127]",
+    "reproduced_from_committed_source": true,
+    "rotation": "exact binary64 fsum per output over the regular Hadamard, normalised by 1/16",
+    "scale": "max(abs(row))/127 in binary64, floored at 2**-20"
+  },
+  "emulated_4090_contract": {
+    "modelled": [
+      "four radix-4 FHT stages, stride 1/4/16/64, each row summed left to right in FP32 and scaled by exact 0.5",
+      "row absmax over the rotated float32 row",
+      "scale = fmaxf(min(absmax, bf16_max) * (1.0f/127.0f), 1e-30f)",
+      "bf16 activation path: bf16(value), bf16(scale), divide, bf16 again, nearbyintf, clamp [-128,127]",
+      "float activation path for contrast: no intermediate bf16 rounding"
+    ],
+    "not_modelled": [
+      "no GPU was contacted and no compiled CUDA kernel ran; this is a source-fidelity emulator",
+      "which CUDA GEMM/epilogue variant a request selects (CUTLASS vs cuBLAS vs GEMV)",
+      "the tensorwise INT8 GEMM accumulation and the post-GEMM scale/bias/output conversion",
+      "production activation values, the deployed bf16 storage of any real layer input"
+    ],
+    "schema": "h3.convrot.ck_activation_contract/v1",
+    "upstream": {
+      "adapter_sha256": "d4cb1f927496ca92fe1a88a98e35d67246f9a9a9c2b571b966779af381279909",
+      "commit": "6022b48b7e39fdd31f0124de268a8267af46d4e0",
+      "kernel_blob_sha": "b67d3f8396a6ee0468134ff03136473769b93947",
+      "kernel_file_sha256": "91bb911d639f55512e40060446805755654f90ce849a3372c5fed7ca7c77e791",
+      "kernel_source": "comfy_kitchen/backends/cuda/ops/int8_linear.cu",
+      "package": "comfy-kitchen",
+      "version": "0.2.42"
+    }
+  },
+  "limits": [
+    "No GPU ran; this is a source-fidelity emulator of comfy-kitchen v0.2.42, not a trace or timing.",
+    "The deployed activation dtype of this DiT is taken as bf16 from the frozen static defaults; the float variant is shown for contrast.",
+    "The INT8 GEMM, tensorwise weight scale, bias, output conversion and all layer/offload behaviour are outside this comparison."
+  ],
+  "same_input_comparison": {
+    "bf16": {
+      "activation_sha256": "471c4237aed3123a09a72196a7d0b0dc1bc43baac44029c8d019ec54f87f0f38",
+      "compared_i8_values": 86016,
+      "differing_fraction": 0.19515,
+      "differing_i8_values": 16786,
+      "differing_per_row": [
+        1753,
+        1132,
+        1083,
+        1262,
+        1540,
+        1176,
+        1017,
+        1042,
+        929,
+        829,
+        896,
+        798,
+        950,
+        770,
+        867,
+        742
+      ],
+      "first_row_scale_bf16": 0.0079345703125,
+      "first_row_scale_f32": 0.00790552981197834,
+      "max_step_difference": 1
+    },
+    "float": {
+      "activation_sha256": "74b2c0584ab293ab83ef83772f1ccba67ef2c31872192d4ad20a5fc36d944058",
+      "compared_i8_values": 86016,
+      "differing_fraction": 1.2e-05,
+      "differing_i8_values": 1,
+      "differing_per_row": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "first_row_scale_bf16": 0.0079345703125,
+      "first_row_scale_f32": 0.00790552981197834,
+      "max_step_difference": 1
+    }
+  },
+  "schema": "h3.convrot.activation_contract_compare/v1",
+  "scope": "Offline arithmetic comparison of two activation contracts on the frozen C01 test rows.",
+  "transform_fidelity": {
+    "groups_checked": 336,
+    "interpretation": "Four-stage FP32 FHT reproduces the exact normalised Hadamard to about 1e-6 relative, so the emulation models the source arithmetic rather than a different transform.",
+    "max_abs_difference_vs_exact_rational": 2.905726432800293e-07,
+    "relative_to_row_magnitude": 3.0834817094190086e-07
+  }
+}
