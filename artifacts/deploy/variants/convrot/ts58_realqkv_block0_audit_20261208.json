@@ -1,0 +1,81 @@
+{
+  "activation_path": {
+    "features": 5376,
+    "group": 256,
+    "quantizer": "whole-row symmetric I8, scale=max|row|/127 floored at 2^-20, ties-to-even, clamp [-127,127]",
+    "rotation": "regular Hadamard in CK Kronecker order normalized by 1/sqrt(256), math.fsum",
+    "rows": 16,
+    "scope": "deterministic synthetic activation; not a real model activation and not the deployment quantizer"
+  },
+  "activation_sha256": "0ecd9f86d72e561048f2967a829919f27b5c224875fd6d22d2a349c9cc8712fd",
+  "block": 0,
+  "blocked_bytes": 1376256,
+  "device_work": {
+    "kernel_compiled": false,
+    "kernel_launched": false,
+    "model_loaded": false,
+    "npu_used": false,
+    "service_started": false
+  },
+  "expected_i32_mn_sha256": "897ca992d6c425498bb32b75cc252d62afca2f93d3226585a5dc980521b16412",
+  "header_bytes": 95416,
+  "header_sha256": "c1a65ff59085cbed8a6ea7c935ae7e58b1d2f870239df54c58a68fb7989e1cd8",
+  "host": {
+    "cards": 8,
+    "device_class": "Ascend910A",
+    "hostname": "ascend58"
+  },
+  "lease": {
+    "claimed_at_utc": "2026-12-08T00:36:44+00:00",
+    "host": "ts-58",
+    "note": "#30:realqkv-v1",
+    "pool": "dormant",
+    "released_after_audit": true,
+    "scheduled_expiry_utc": "2026-12-08T01:16:44+00:00",
+    "ttl_minutes": 40
+  },
+  "next": "Feed this exact packed weight and activation to the already-validated 24-block QKV kernel on one card, read back all 344,064 I32 words twice with distinct sentinels, and compare against 897ca992d6c425498bb32b75cc252d62afca2f93d3226585a5dc980521b16412; that requires a new registered run and launcher mode.",
+  "qkv_scale": {
+    "bytes": 86016,
+    "dtype": "F32",
+    "name": "blocks.0.attn.qkv_proj.weight_scale",
+    "sha256": "2ce37d1796e822f7ee809aa21f04bd075c1ac6943caebbc86a61d63baac4e90e",
+    "shape": [
+      21504,
+      1
+    ]
+  },
+  "qkv_weight": {
+    "bytes": 115605504,
+    "dtype": "I8",
+    "name": "blocks.0.attn.qkv_proj.weight",
+    "sha256": "dd89453b4fafaac7aa6b3431b08b9dc3c2a65880396da10a21d445f89f64ff83",
+    "shape": [
+      21504,
+      5376
+    ]
+  },
+  "reference_path": {
+    "accumulation": "int32; worst-case bound K*127*128 < 2^31 asserted",
+    "engine": "NumPy int32 matmul on the leased host",
+    "panels": 336,
+    "role": "reference only; the deployed projection stays on the device integer kernel"
+  },
+  "schema": "h3.convrot.real_qkv_audit/v1",
+  "weights_bytes": 20970379616,
+  "weights_file": {
+    "file_mode": "0400",
+    "inode": 74973186,
+    "mtime_host": "2026-12-08 06:36:16.756 +0800",
+    "read_only": true,
+    "transfer_receipt": "https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-7500792381",
+    "ts133_baseline_full_sha256": "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a",
+    "ts133_baseline_header_sha256_matches": true
+  },
+  "weights_path": "/home/h3-weights/transformer.safetensors",
+  "witness_first_last": [
+    138414,
+    180631
+  ],
+  "worst_abs_accumulator": 1141776
+}
