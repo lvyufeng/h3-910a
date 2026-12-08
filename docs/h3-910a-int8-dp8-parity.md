@@ -58,6 +58,16 @@
 - 该形状在 Ada（算力 8.9）上走 CUTLASS 尾声：Turing 分支只匹配 (7,5)，cuBLAS 偏好函数恒为 false，CUTLASS 需 major ≥ 8 且扩展已编译、环境开关未关。这三项是**未观测的依赖**，不能当作已证实。
 - 适用范围可核：C01 参考的最坏 `|acc| = 1,141,776 < 2²⁴`，故 I32→F32 精确、末尾只有一次 bf16 舍入。block 0 QKV 的已审计张量对只有权重与 scale，没有 bias；其他投影未审计。cuBLAS 回落路径（INT32 GEMM + 独立反量化）有各自的舍入顺序，**未建模**。
 
+**两段契约合龙与逐站清单。** [合龙模型](<../artifacts/deploy/variants/convrot/ck_projection_model.py>)把「激活契约 → I8/行 scale → INT8×INT8→I32 → CUTLASS 尾声 → 输出 dtype」串成一条，并冻结成五站清单：`float_input`、`activation_i8`、`activation_row_scale`、`accumulator_i32`、`output`。[回执](<../artifacts/deploy/variants/convrot/ck_projection_model_20261208.json>)用 256 宽合成用例给出两条结论：
+
+| 合龙检查 | 结果 |
+| --- | --- |
+| 同一契约自比 | 五站全同（`all_stations_equal: true`），模型自洽。 |
+| 同浮点输入、仅换激活契约 | `float_input` 相同；I8 512 个输入中 166 个不同、I32 16 个累加器中 16 个不同（最大差 1,760）。**契约不一致时两端数值对照无意义**。 |
+| 清单守卫 | 契约、dtype、形状、站集合任一不符即拒绝比较（`activation_contracts_differ` 等固定码），不会把不可比的回执算成“差异”。 |
+
+这就是后续真机配对采集的载体：两侧各填五站摘要，先验契约与输入一致，再逐站判等；任何一站不等都能定位到具体阶段，而不是只给一个端到端结论。
+
 ## 怎样才算“至少追平”
 
 逐档成对测同一发布制品、输入和参考图 SHA、种子、步表、实际 NFE、几何/音轨、缓存状态、请求到达模式及重试策略。首个主测档取 [已见于 4090 日志的 `800×448 / 107f / 24 fps`](<../artifacts/deploy/variants/convrot/ts133_baseline_20261207.json#L59-L69>)，双声道 32 kHz；如测其他规格须另列。历史日志的 `50/50` 不等于新请求的实际 NFE；旧约 150 秒不是当前基线。冷启动/首次编译、热态无参考缓存与命中缓存分开；不拼接两侧不同批次的最好结果。

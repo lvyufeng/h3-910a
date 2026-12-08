@@ -1,0 +1,46 @@
+{
+  "contract_delta_on_identical_floats": {
+    "accumulator_i32": {
+      "compared": 16,
+      "differing": 16,
+      "exact": false,
+      "max_abs_difference": 1760
+    },
+    "activation_i8": {
+      "compared": 512,
+      "differing": 166,
+      "exact": false,
+      "max_abs_difference": 1
+    },
+    "note": "Same float rows and same weights, only the activation contract differs: the I8 inputs and the int32 accumulators diverge, so a paired run must agree on the contract before comparing numbers."
+  },
+  "limits": [
+    "Synthetic 256-wide case only; no production activation, weight, scale or bias is loaded.",
+    "No GPU ran: both contracts are source-fidelity emulators, and timings are absent by construction.",
+    "The cuBLAS INT32 + separate-dequant fallback route is not modelled."
+  ],
+  "pipeline": [
+    "activation contract -> I8 rows + float32 row scales",
+    "exact signed INT8xINT8->INT32 accumulation",
+    "CUTLASS dequant epilogue -> output dtype"
+  ],
+  "schema": "h3.convrot.projection_model/v1",
+  "self_consistency": {
+    "all_stations_equal": true
+  },
+  "stations": [
+    "float_input",
+    "activation_i8",
+    "activation_row_scale",
+    "accumulator_i32",
+    "output"
+  ],
+  "synthetic_case": {
+    "seed": 20261208,
+    "shape": {
+      "k": 256,
+      "m": 2,
+      "n": 8
+    }
+  }
+}
