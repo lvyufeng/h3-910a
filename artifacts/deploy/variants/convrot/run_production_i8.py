@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import traceback
 import sys
 import time
 from pathlib import Path
@@ -27,11 +28,11 @@ else:
     import production_packer as packer
 
 need = common.require
-RUN_ID = 'i8prod20261208c03'
+RUN_ID = 'i8prod20261208c03d'
 SCOPE = 'convrot_ts58_card0_production_i8'
 ROOT = Path('/home/h3-convrot-i8-' + RUN_ID)
 M, K, N, BLOCKS, K_CHUNK = 256, 7168, 5376, 21, 896
-KERNEL = f'h3_convrot_i8_m{m}_k{K}_n{N}_b{BLOCKS}_kc{K_CHUNK}'
+KERNEL = f'h3_convrot_i8_m{M}_k{K}_n{N}_b{BLOCKS}_kc{K_CHUNK}'
 WARMUP, MEASURE = 2, 5
 SEED = 20261208
 VERIFY_ROWS, VERIFY_COLS = 4, 256
@@ -78,10 +79,12 @@ def build(tik, row):
     row['phase'] = 'emit_and_build'
     os.chdir(work)
     try:
+        row['phase'] = 'emit'
         instance, name, inputs, outputs = chunked.emit_chunked_kernel(
             tik, M, K, N, BLOCKS, K_CHUNK, KERNEL)
         need(name == KERNEL and len(inputs) == 4 and len(outputs) == 1, 'emitter_shape_changed')
         start = clock()
+        row['phase'] = 'build_cce'
         instance.BuildCCE(kernel_name=name, inputs=list(inputs), outputs=list(outputs),
                           config={'dump_cce_code': False, 'save_temp_cce_file': True})
         row['build_cce_returned'] = True
@@ -200,7 +203,7 @@ def main():
     report.clear()
     report.update(schema='h3.convrot.production_i8_probe/v1', scope=SCOPE, run_id=RUN_ID,
                   completed=False, kernel=KERNEL, shape_mkn=[M, K, N], blocks=BLOCKS,
-                  k_chunk=K_CHUNK, warmup=WARMUP, measure=MEASURE,
+                  k_chunk=K_CHUNK, warmup=WARMUP, measure=MEASURE, trials=[],
                   model_forward=False, full_model=False, service_started=False)
     started = clock()
     rc = 1
@@ -211,6 +214,8 @@ def main():
     except Exception as exc:
         report['error_type'] = type(exc).__name__
         report['error_code'] = common.native_failure_code(exc)
+        common.write_new(ROOT / 'traceback.txt',
+                         traceback.format_exc().encode(errors='replace')[:8192])
     report['wall_s'] = clock() - started
     record('receipt.json', report)
     return rc

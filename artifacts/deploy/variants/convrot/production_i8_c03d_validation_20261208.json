@@ -1,0 +1,88 @@
+{
+  "attempts": {
+    "c03": "refused at staging (private dirs)",
+    "c03b": "refused at staging then NameError (f-string used lowercase m)",
+    "c03c": "KeyError trials (receipt report missing key)",
+    "c03d": "PASS"
+  },
+  "blocks": 21,
+  "build": {
+    "build_cce_returned": true,
+    "build_wall_s": 0.5324181504547596,
+    "kernel_symbol": "h3_convrot_i8_m256_k7168_n5376_b21_kc896__kernel0",
+    "metadata_sha256": "0125fecb417ca206b35ba22b7adaaa9db276f0c2bbcf851d9cadba23d8ef5aed",
+    "object_bytes": 4656,
+    "object_sha256": "8aa53fa4cb06bcb6c4e916d8acf1a6ad714ea7ead30ec75d97084ee0a00519f9"
+  },
+  "host_side": {
+    "operand_wall_s": 9.289113779552281,
+    "verify_wall_s": 3.7635179702192545
+  },
+  "k_chunk": 896,
+  "kernel": "h3_convrot_i8_m256_k7168_n5376_b21_kc896",
+  "memory": {
+    "peak_allocated_bytes": 45878272,
+    "peak_reserved_bytes": 62914560
+  },
+  "not_claimed": [
+    "not a full layer, model, offload path, clip or concurrency result",
+    "other three projections and other M tiles were not measured",
+    "no 4090 execution or paired comparison",
+    "launch timing is a single-kernel submit+sync measurement"
+  ],
+  "reading": "one production projection (out), one M tile; the chunked kernel compiled, verified exactly and sustained 116.2 TOPS = 22.7% of the 910A dense INT8 peak. The 150 s parity target needs 146.15 TOPS sustained across all four projections, so this single-shape number is 0.795x of that requirement, not a parity result",
+  "receipt": {
+    "bytes": 2186,
+    "file": "ts58_i8prod20261208c03d.json",
+    "sha256": "5aecea7ef5939a573a18d651e6686e3920782a44635ca0cc8acb835d0d742985"
+  },
+  "run_id": "i8prod20261208c03d",
+  "schema": "h3.convrot.production_i8_validation/v1",
+  "shape_mkn": [
+    256,
+    7168,
+    5376
+  ],
+  "target": {
+    "arch": "dav-c100",
+    "card": 0,
+    "host": "ts-58",
+    "hostname": "ascend58",
+    "npu": "Ascend910A",
+    "soc": "Ascend910A",
+    "torch": "2.10.0+cpu",
+    "torch_npu": "2.10.0.post7"
+  },
+  "timing": {
+    "first": [
+      0.0002943994477391243,
+      0.00018358975648880005
+    ],
+    "max_s": 0.00017318036407232285,
+    "measured": [
+      0.00017318036407232285,
+      0.00016976986080408096,
+      0.00016351044178009033,
+      0.00017173029482364655,
+      0.0001661796122789383
+    ],
+    "median_s": 0.00016976986080408096,
+    "min_s": 0.00016351044178009033
+  },
+  "tops": {
+    "achieved_over_required": 0.7951788748703307,
+    "formula": "2 * M*K*N / median_launch_s",
+    "fraction_of_910a_dense_peak": 0.22698474168197988,
+    "integer_multiply_adds_per_launch": 9865003008,
+    "required_tops_for_150s_clip": 146151000000000.0,
+    "sustained_tops": 116216187741173.7
+  },
+  "verification": {
+    "columns": 256,
+    "evaluated": 1024,
+    "exact": true,
+    "mismatched": 0,
+    "note": "K-chunked accumulation across 8 chunks compared to host integer oracle",
+    "rows": 4
+  }
+}
