@@ -1,0 +1,41 @@
+{
+  "completed": false,
+  "config_sha256": "3edd2cdd1ebc823c868be55ef917e1b3b8a398fde4d3150dae44a3bf05d9f627",
+  "device": "Ascend910A/physical0",
+  "dtype": "fp32 params, fp16 autocast",
+  "error": "NPU out of memory. Tried to allocate 239.31 GiB (NPU 0; 31.97 GiB total capacity; 13.17 GiB already allocated; 13.17 GiB current active; 17.25 GiB free; 14.37 GiB reserved in total by PyTorch).If reserved memory is >> allocated memory try setting max_split_size_mb to avoid fragmentation.",
+  "error_type": "OutOfMemoryError",
+  "frames": 107,
+  "height": 448,
+  "latent_sha256": "76ad3ff54f41a2c28726e35eac022858309d0fd8a68526479b83267029431b0d",
+  "latent_shape": [
+    1,
+    24,
+    32,
+    28,
+    50
+  ],
+  "load_cpu_wall_s": 45.673245480284095,
+  "measure": 3,
+  "model_weights_copied": false,
+  "parameter_count": 2603868984,
+  "parameter_dtype": [
+    "torch.float32"
+  ],
+  "phase": "decode",
+  "run_id": "vae20261209c06",
+  "schema": "h3.convrot.vae_probe/v1",
+  "to_device_wall_s": 165.7491114391014,
+  "torch": "2.10.0+cpu",
+  "torch_npu": "2.10.0.post7",
+  "traceback": "Traceback (most recent call last):\n  File \"/home/h3-convrot-i8-vae20261209c06/run_vae_probe.py\", line 103, in main\n    out = one()\n          ^^^^^\n  File \"/home/h3-convrot-i8-vae20261209c06/run_vae_probe.py\", line 100, in one\n    out = model.decode(z)\n          ^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/klvae.py\", line 1223, in decode\n    dec = self.decoder(z2)\n          ^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/vae_vit.py\", line 344, in forward\n    hidden_states = maybe_checkpoint(\n                    ^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 34, in maybe_checkpoint\n    return function(*args)\n           ^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/base_module.py\", line 269, in forward\n    attn_output = self.attn(norm_hidden_states, rotary_pos_emb, pack_info)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 155, in forward\n    hidden_states = self.perform_attention(query, key, value, pack_info)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 126, in perform_attention\n    return self._perform_attention(query, key, value, pack_info)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 117, in _perform_attention\n    hidden_states = flash_attn(\n                    ^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/_dynamo/eval_frame.py\", line 1181, in _fn\n    return fn(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/flash.py\", line 178, in flash_attn\n    return _sdpa_attention(query, key, value, causal=causal)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/flash.py\", line 64, in _sdpa_attention\n    out = F.scaled_dot_product_attention(\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntorch.OutOfMemoryError: NPU out of memory. Tried to allocate 239.31 GiB (NPU 0; 31.97 GiB total capacity; 13.17 GiB already allocated; 13.17 GiB current active; 17.25 GiB free; 14.37 GiB reserved in total by PyTorch).If reserved memory is >> allocated memory try setting max_split_size_mb to avoid fragmentation.\n",
+  "wall_s": 390.75029492378235,
+  "warmup": 1,
+  "weights": {
+    "bytes": 10415548320,
+    "mtime_ns": 1796054754984000000,
+    "path": "/home/h3-variants-437-fl2va-source/FL2VA/video_vae/source/model.safetensors"
+  },
+  "width": 800,
+  "wrapper_sha256": "77fdea69a48485b5434f65d08096657b5d78b78b7cdf24e1241038f237720138"
+}

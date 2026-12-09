@@ -1,0 +1,61 @@
+{
+  "attempts": {
+    "c06": {
+      "completed": false,
+      "error_head": "NPU out of memory. Tried to allocate 239.31 GiB (NPU 0; 31.97 GiB total capacity; 13.17 GiB already allocated; 13.17 GiB current active; 17.25 GiB free; 14.37 G",
+      "error_type": "OutOfMemoryError",
+      "phase": "decode",
+      "receipt": "ts58_vaeprobe_c06_20261209.json",
+      "sha256": "f4a747f2451fa90081018f491ca737118de026befaf9dde4626a1d391932090e"
+    },
+    "c06b": {
+      "completed": false,
+      "error_head": "The Inner error is reported as above. The process exits for this inner error, and the current working operator name is BatchMatMul.",
+      "error_type": "OutOfMemoryError",
+      "phase": "decode",
+      "receipt": "ts58_vaeprobe_c06b_20261209.json",
+      "sha256": "dedf7eb1c237eb409a66d52cbd4772cbf0f896f914b6eca2048ca0007a0a0b31"
+    },
+    "c06c": {
+      "completed": true,
+      "error_head": null,
+      "error_type": null,
+      "phase": "complete",
+      "receipt": "ts58_vaeprobe_c06c_20261209.json",
+      "sha256": "6488663ba55e867d6658dc129aecd0e19fef003deb085279a762955092de2204"
+    }
+  },
+  "component": "FL2VA video VAE, FP32 parameters, Half autocast, production latent 1x24x32x28x50 (107 frames, 448x800)",
+  "consequence": "the single-card video VAE decode cannot be timed until the VAE attention is routed through a 910A-capable path. This does not change the parity budget (the 45-60 s estimate still stands) but it adds a concrete integration task",
+  "date": "2026-12-09",
+  "next": [
+    "patch video_vae attention to a manual matmul/softmax blocked implementation on 910A and measure the same latent",
+    "or reuse the user-accepted TBE FA kernel for the VAE attention shapes",
+    "then combine the measured VAE time with the measured DiT core for a full single-clip budget"
+  ],
+  "not_claimed": [
+    "no VAE decode time measured",
+    "no full model or clip",
+    "no 4090 comparison in this step"
+  ],
+  "schema": "h3.convrot.vae_single_card_finding/v1",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "npu": "Ascend910A",
+    "torch": "2.10.0+cpu",
+    "torch_npu": "2.10.0.post7"
+  },
+  "what_blocks": {
+    "error": "torch.nn.functional.scaled_dot_product_attention inside the VAE attention fails on 910A with ERR01007 OPS feature not supported: can not cast format when output is input",
+    "match": "this is the known 910A limit recorded in docs/910a_ops_notes.md: SDPA and fused FA are unavailable, attention must run as a blocked matmul/softmax (or the accepted TBE FA)",
+    "scope": "fails for every latent size tried (4x4x4, 8x8x8, and the 256px tile 32x16x16); the tile case also OOMs on a BatchMatMul workspace, the tiny cases fail at the same format cast"
+  },
+  "what_works": {
+    "code_import": "video_vae wrapper + diffusers 0.42.0 from the staged pika runtime imports cleanly",
+    "model_to_npu_s": 166.2,
+    "parameters": 2603868984,
+    "weight_file_bytes": 10415548320,
+    "weight_load_cpu_s": 65.2
+  }
+}

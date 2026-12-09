@@ -1,0 +1,47 @@
+{
+  "completed": false,
+  "config_sha256": "3edd2cdd1ebc823c868be55ef917e1b3b8a398fde4d3150dae44a3bf05d9f627",
+  "decode_entry": "tiled_decode",
+  "device": "Ascend910A/physical0",
+  "dtype": "fp32 params, fp16 autocast",
+  "error": "The Inner error is reported as above. The process exits for this inner error, and the current working operator name is BatchMatMul.\nSince the operator is called asynchronously, the stacktrace may be inaccurate. If you want to get the accurate stacktrace, please set the environment variable ASCEND_LAUNCH_BLOCKING=1.\nNote: ASCEND_LAUNCH_BLOCKING=1 will force ops to run in synchronous mode, resulting in performance degradation. Please unset ASCEND_LAUNCH_BLOCKING in time after debugging.\n[ERROR] 2026-12-09-09:43:58 (PID:58021, Device:0, RankID:-1) ERR00100 PTA call acl api failed.\n[PID: 58021] 2026-12-09-09:39:13.128.701 Invalid_Argument(EH0012): aclrtAllocatorGetByStream failed. Parameter stream is invalid. Reason: The stream is not registered with any allocator.\nTraceBack (most recent call last):\n        Failed to allocate 8690794496 bytes device memory requested by the GE module.\n        Failed to allocate memory requested by GE module.\n        Call aclrtMalloc fail, purpose: page caching, type = 2, size:8690794496, device_id:0[FUNC:Alloc][FILE:device_allocator.cc][LINE:71]\n        Assert ((mem) != nullptr) failed[FUNC:DoMallocMemory][FILE:stream_resource.cc][LINE:165]\n        Assert ((mem) != nullptr) failed[FUNC:MallocOnExecute][FILE:single_op.cc][LINE:439]\n        Assert ((MallocOnExecute()) == ge::SUCCESS) failed[FUNC:ExecuteAsync][FILE:single_op.cc][LINE:364]\n        [Exec][Op]Execute op failed. op type = BatchMatMul, ge result = 1343225857[FUNC:ReportCallError][FILE:log_inner.cpp][LINE:138]\n",
+  "error_type": "OutOfMemoryError",
+  "frames": 107,
+  "height": 448,
+  "latent_sha256": "76ad3ff54f41a2c28726e35eac022858309d0fd8a68526479b83267029431b0d",
+  "latent_shape": [
+    1,
+    24,
+    32,
+    28,
+    50
+  ],
+  "load_cpu_wall_s": 48.32787490077317,
+  "measure": 3,
+  "model_weights_copied": false,
+  "parameter_count": 2603868984,
+  "parameter_dtype": [
+    "torch.float32"
+  ],
+  "phase": "decode",
+  "run_id": "vae20261209c06b",
+  "schema": "h3.convrot.vae_probe/v1",
+  "tile_config": {
+    "decoder_tile_overlap_min": 64,
+    "decoder_tile_size": 256
+  },
+  "to_device_wall_s": 163.99372889008373,
+  "torch": "2.10.0+cpu",
+  "torch_npu": "2.10.0.post7",
+  "traceback": " hidden_states = maybe_checkpoint(\n                    ^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 34, in maybe_checkpoint\n    return function(*args)\n           ^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/base_module.py\", line 269, in forward\n    attn_output = self.attn(norm_hidden_states, rotary_pos_emb, pack_info)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 155, in forward\n    hidden_states = self.perform_attention(query, key, value, pack_info)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 126, in perform_attention\n    return self._perform_attention(query, key, value, pack_info)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/attention.py\", line 117, in _perform_attention\n    hidden_states = flash_attn(\n                    ^^^^^^^^^^^\n  File \"/home/h3-variants-437-copied-runtime/site/torch/_dynamo/eval_frame.py\", line 1181, in _fn\n    return fn(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/flash.py\", line 178, in flash_attn\n    return _sdpa_attention(query, key, value, causal=causal)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/h3-variants-437-fl2va-source/FL2VA/video_vae/flash.py\", line 64, in _sdpa_attention\n    out = F.scaled_dot_product_attention(\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntorch.OutOfMemoryError: The Inner error is reported as above. The process exits for this inner error, and the current working operator name is BatchMatMul.\nSince the operator is called asynchronously, the stacktrace may be inaccurate. If you want to get the accurate stacktrace, please set the environment variable ASCEND_LAUNCH_BLOCKING=1.\nNote: ASCEND_LAUNCH_BLOCKING=1 will force ops to run in synchronous mode, resulting in performance degradation. Please unset ASCEND_LAUNCH_BLOCKING in time after debugging.\n[ERROR] 2026-12-09-09:43:58 (PID:58021, Device:0, RankID:-1) ERR00100 PTA call acl api failed.\n[PID: 58021] 2026-12-09-09:39:13.128.701 Invalid_Argument(EH0012): aclrtAllocatorGetByStream failed. Parameter stream is invalid. Reason: The stream is not registered with any allocator.\nTraceBack (most recent call last):\n        Failed to allocate 8690794496 bytes device memory requested by the GE module.\n        Failed to allocate memory requested by GE module.\n        Call aclrtMalloc fail, purpose: page caching, type = 2, size:8690794496, device_id:0[FUNC:Alloc][FILE:device_allocator.cc][LINE:71]\n        Assert ((mem) != nullptr) failed[FUNC:DoMallocMemory][FILE:stream_resource.cc][LINE:165]\n        Assert ((mem) != nullptr) failed[FUNC:MallocOnExecute][FILE:single_op.cc][LINE:439]\n        Assert ((MallocOnExecute()) == ge::SUCCESS) failed[FUNC:ExecuteAsync][FILE:single_op.cc][LINE:364]\n        [Exec][Op]Execute op failed. op type = BatchMatMul, ge result = 1343225857[FUNC:ReportCallError][FILE:log_inner.cpp][LINE:138]\n\n",
+  "vae_ratio": 16,
+  "wall_s": 395.84538865089417,
+  "warmup": 1,
+  "weights": {
+    "bytes": 10415548320,
+    "mtime_ns": 1796054754984000000,
+    "path": "/home/h3-variants-437-fl2va-source/FL2VA/video_vae/source/model.safetensors"
+  },
+  "width": 800,
+  "wrapper_sha256": "77fdea69a48485b5434f65d08096657b5d78b78b7cdf24e1241038f237720138"
+}
