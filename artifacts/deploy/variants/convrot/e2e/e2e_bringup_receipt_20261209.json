@@ -1,0 +1,40 @@
+{
+  "constraints": [
+    "16 GB per-process limit per card",
+    "no SDPA on 910A, attention must use the accepted TBE FA",
+    "62 GB transformer and 63 GB text encoder must stream from host memory"
+  ],
+  "date": "2026-12-09",
+  "decision": {
+    "note": "correctness first, performance recorded as measured",
+    "route": "B",
+    "source": "user choice, 2026-12-09 20:49 +08"
+  },
+  "import_probe": {
+    "blocker_fixed": "the venv CPython build lacks _lzma; the stub in this directory restores diffusers/transformers imports",
+    "command": "PYTHONPATH=/home/h3-e2e-site:/home/h3-variants-437-copied-runtime/site python -s -B import_probe.py (CANN 9.2.0 set_env.sh sourced)",
+    "result": {
+      "diffusers": "0.42.0",
+      "elapsed_s": 29.8,
+      "pipeline_class": "MiniMaxH3ModularPipeline",
+      "scheduler_class": "MiniMaxH3Scheduler",
+      "torch": "2.10.0+cpu",
+      "torch_npu": "2.10.0.post7",
+      "transformer_class": "MiniMaxH3Transformer3DModel"
+    }
+  },
+  "not_claimed": [
+    "no pipeline instance loaded yet",
+    "no full clip yet",
+    "no quality comparison yet"
+  ],
+  "plan_file": "bringup_plan_20261209.md",
+  "schema": "h3.convrot.e2e_bringup_receipt/v1",
+  "weights_on_host": {
+    "audio_vae": ".../audio_vae (578 MB)",
+    "processor_tokenizer": "11 MB each",
+    "text_encoder": ".../text_encoder (63 GB)",
+    "transformer": "/home/h3-variants-437-fl2va-source/FL2VA/transformer (13 shards, 62 GB)",
+    "video_vae": ".../video_vae (10.4 GB)"
+  }
+}
