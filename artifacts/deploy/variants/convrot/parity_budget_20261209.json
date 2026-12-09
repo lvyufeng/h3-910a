@@ -7,7 +7,9 @@
     "sources": [
       "artifacts/deploy/variants/convrot/production_i8_c03_validation_20261208.json",
       "artifacts/deploy/variants/convrot/fa_segment_validation_20261209.json"
-    ]
+    ],
+    "video_vae_cold_compile_s": 96.29,
+    "video_vae_warm_s_per_clip": 10.02
   },
   "not_claimed": [
     "no 910A full model or clip yet",
@@ -15,12 +17,14 @@
     "the 4090 numbers are a bounded benchmark of the live reference deployment, not a public spec"
   ],
   "projection": {
-    "all_resident_best_s": 339.9,
-    "all_resident_worst_s": 362.4,
-    "ratio_best": 1.0048337746395999,
-    "ratio_worst": 0.9424475717439295,
-    "reading": "the 910A single-card path projects to roughly parity with the real 4090 reference only if the single-card VAE decode lands near the low end and the DiT stays all-resident. The decisive unknown is the single-card VAE decode; it must be measured before any parity claim",
-    "ten_of_forty_offload_s": 385.4
+    "all_resident_best_s": 304.91999999999996,
+    "all_resident_worst_s": 312.41999999999996,
+    "measured_core_plus_vae_s": 299.41999999999996,
+    "ratio_best": 1.1201069132887316,
+    "ratio_with_offload": 0.9945343893774389,
+    "ratio_worst": 1.0932174636707,
+    "reading": "with the VAE measured, the 910A single-card path projects between 0.99x and 1.12x of the real 4090 baseline depending on the encoder cost and whether the DiT stays all-resident; the remaining unknown is the DiT integration overhead",
+    "ten_of_forty_offload_s": 343.41999999999996
   },
   "reference": {
     "clips_per_hour": 75.82,
@@ -54,18 +58,8 @@
       ]
     },
     "video_vae_single_card": {
-      "basis": "R126 measured 20.756 s warm sharded over 8 ranks at 124x768x1344 = 1.2797e8 px; this clip is 3.834e7 px (0.30x). Linear per-pixel scaling with a single card gives about 50 s; the range is 45-60 s",
-      "estimate_s": [
-        45,
-        60
-      ],
-      "measured_manual_attention": {
-        "full_clip_s": 1266.9972599223256,
-        "note": "blocked attention substitute; not viable, fused attention required",
-        "tile_decode_median_s": 158.3746574902907,
-        "tiles": 8
-      },
-      "source": "artifacts/diagnostics/round126/vae_observe_native126/rank0.json"
+      "measured_warm_s": 10.02,
+      "note": "measured through the accepted TBE FA integration; cold compile 96.3 s once per process"
     }
   }
 }

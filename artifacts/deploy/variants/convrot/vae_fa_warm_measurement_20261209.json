@@ -1,0 +1,75 @@
+{
+  "component": "FL2VA video VAE full decode, FP32 params, Half autocast, shipped tiling (8 x 256px tiles)",
+  "copy_probe": {
+    "chunk_contiguous": [
+      false,
+      false,
+      false
+    ],
+    "note": "the non-contiguous qkv copy pattern costs about 1 ms, not the anomaly",
+    "permute_median_s": 0.0007167700678110123,
+    "strided_median_s": 0.001048780046403408
+  },
+  "date": "2026-12-09",
+  "evidence": {
+    "c16": {
+      "file": "ts58_vaefa_c16_20261209.json",
+      "sha256": "aa3099f0e6e8249d192e82b0e9c8dd805b6fe73339a5d49ddf0b144dbd7274df"
+    },
+    "c17": {
+      "file": "ts58_copyprobe_c17_20261209.json",
+      "sha256": "fe657aae69bc21047b3c78c593fcfe33c3c6fb46be1d7d7f1a36a7129181de8f"
+    },
+    "c18": {
+      "file": "ts58_vaefa_c18_20261209.json",
+      "sha256": "8cd490a2034d111925a2a21f13003d66530ef069e30104997cc0179d52e4e729"
+    },
+    "c19": {
+      "file": "ts58_vaefa_c19_20261209.json",
+      "sha256": "572164d9d2b15c6c131305dc2b8552a1635d82be87d572c60f243906f1fa8ac3"
+    }
+  },
+  "full_clip": {
+    "attention_calls_total": 972,
+    "cold_s": 96.28765586018562,
+    "output_finite": true,
+    "output_shape": [
+      1,
+      3,
+      128,
+      448,
+      800
+    ],
+    "peak_allocated_bytes": 18653019136,
+    "warm_median_s": 10.020101589150727,
+    "warm_s": [
+      10.020101589150727,
+      10.008439269848168
+    ]
+  },
+  "not_claimed": [
+    "no numeric comparison of the FA VAE output against the manual path yet",
+    "no audio VAE, text encoder or DiT integration in this number",
+    "cold compile time is per process, excluded from the warm 10 s"
+  ],
+  "reading": [
+    "warm full-clip VAE decode on one 910A card is 10.01-10.02 s, with a one-time 96.3 s graph compile on the first decode",
+    "attention inside the decode is 19.79 ms per call and about 0.7 s per tile; the conv stack is cheap",
+    "the earlier 158-170 s per-tile numbers were cold-compile artefacts, not steady-state cost",
+    "VAE is no longer a parity blocker: it is about 10 s per clip against the 45-60 s estimate"
+  ],
+  "schema": "h3.convrot.vae_fa_warm_measurement/v1",
+  "single_tile": {
+    "fa_event_median_ms": 19.790000915527344,
+    "note": "first decode pays graph compile (170.6 s); the two warm decodes are 1.269 / 1.267 s",
+    "tile_decode_s": 170.5966930501163,
+    "tile_decode_second_s": 1.2686448600143194,
+    "tile_decode_third_s": 1.266953630372882
+  },
+  "substitution": "VAE attention torch SDPA -> accepted TBE FA kernel, same shape [1,8197,32,64], full attention, no mask",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "npu": "Ascend910A"
+  }
+}
