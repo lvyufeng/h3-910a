@@ -1,0 +1,111 @@
+{
+  "evidence": {
+    "bytes": 11499,
+    "file": "ts133_benchmark_20261209.json",
+    "sha256": "ec7a4cbbef49713cd473038d1d78ee426217e4a77a23241a68de901364cbb1ee"
+  },
+  "gpu": "8 x RTX 4090 (1 worker per GPU)",
+  "host": "ts-133",
+  "launch_flags": {
+    "attention_backend": "fa",
+    "comfy_kitchen": "0.2.42",
+    "dit_layerwise_offload": true,
+    "dit_layerwise_resident_layers": 10,
+    "layerwise_offload_components": [
+      "text_encoder",
+      "vae"
+    ],
+    "performance_mode": "speed",
+    "prefetch": {
+      "text_encoder": 1,
+      "vae": 1
+    },
+    "sglang": "0.5.23",
+    "transformer_weights_path": "/data/h3-int8/transformer.safetensors"
+  },
+  "new_gpu_work": true,
+  "notes": [
+    "each lane runs one clip at a time; all eight submitted together per wave",
+    "submit_wall includes queueing and HTTP overhead on top of server inference_time_s",
+    "the historical 150 s reference does not correspond to this 50-step / 800x448 / 107-frame profile",
+    "lanes 6-7 were consistently faster (264-289 s) than lanes 0-5 (317-425 s), so the mean is the fair 8-lane number"
+  ],
+  "request": {
+    "aspect_ratio": "auto",
+    "conditions": "two synthetic 800x448 keyframe images (first frame index 0, last index -1)",
+    "fps": 24,
+    "frames": 107,
+    "num_inference_steps": 50,
+    "prompt": "A calm seascape at sunrise, gentle waves, distant gulls, soft ambient sound.",
+    "requested_duration_s": 4.458333333333333,
+    "seeds": "1200+100*wave+lane",
+    "server_seconds": "4.458333",
+    "server_size": "800x448",
+    "short_edge": 448,
+    "task": "fl2va"
+  },
+  "schema": "h3.convrot.ts133_reference_benchmark/v1",
+  "scope": "bounded benchmark of the existing ts-133 reference deployment, no model or config changes",
+  "workload": {
+    "clips": 24,
+    "clips_per_hour_8_lanes": 75.82,
+    "elapsed_s": 1139.486,
+    "lanes": 8,
+    "server_inference_s_sorted": [
+      264.59125707903877,
+      266.8276340989396,
+      269.16711214277893,
+      273.79239069577307,
+      281.81275764107704,
+      286.51667595421895,
+      308.2163505991921,
+      317.5243520117365,
+      317.80499464599416,
+      320.3962153373286,
+      320.4328317567706,
+      323.0287874657661,
+      329.5576534932479,
+      333.45051033375785,
+      340.221110469196,
+      345.7930463501252,
+      375.5991507959552,
+      381.27800010098144,
+      395.273794145789,
+      396.22697055898607,
+      397.70120560983196,
+      398.0489785489626,
+      403.2896868418902,
+      418.0847500413656
+    ],
+    "submit_wall_mean_s": 341.543,
+    "submit_wall_median_s": 331.62,
+    "submit_wall_p95_s": 410.059,
+    "submit_wall_sorted": [
+      271.289,
+      271.317,
+      274.316,
+      280.375,
+      286.511,
+      292.594,
+      313.454,
+      322.488,
+      322.502,
+      325.513,
+      325.544,
+      328.673,
+      334.568,
+      337.712,
+      346.769,
+      352.911,
+      379.775,
+      385.742,
+      400.855,
+      400.873,
+      403.93,
+      404.081,
+      410.059,
+      425.17
+    ],
+    "waves": 3
+  }
+}
