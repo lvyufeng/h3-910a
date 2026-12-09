@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-09",
+  "evidence": {
+    "c12": {
+      "attention_total_s": 173.6543135708198,
+      "completed": true,
+      "fa_median_s": 0.019961460493505,
+      "file": "ts58_vaefa_c12_20261209.json",
+      "sha256": "c63a7ca1c7853c72a00bf4270193c872e3601cad204f0a780116ea7288ee9870",
+      "tile_decode_conv_only_s": null,
+      "tile_decode_s": 189.36041872017086
+    },
+    "c13": {
+      "attention_total_s": 156.55115731898695,
+      "completed": true,
+      "fa_median_s": 0.01996507029980421,
+      "file": "ts58_vaefa_c13_20261209.json",
+      "sha256": "fee703ebed6eedd2d19c74358c75906b23bcd31fb3e5e097758dc1bd65daa6eb",
+      "tile_decode_conv_only_s": null,
+      "tile_decode_s": 172.09068393986672
+    },
+    "c14": {
+      "attention_total_s": 152.08389403112233,
+      "completed": true,
+      "fa_median_s": 0.019982370547950268,
+      "file": "ts58_vaefa_c14_20261209.json",
+      "sha256": "3397159a18a3b8208ed2e956a665536cbd7ec1e89129a79d46561bba63e75399",
+      "tile_decode_conv_only_s": 1.2753493301570415,
+      "tile_decode_s": 167.05602307990193
+    },
+    "c15": {
+      "attention_total_s": 150.74288526084274,
+      "completed": true,
+      "fa_median_s": 0.019976479932665825,
+      "file": "ts58_vaefa_c15_20261209.json",
+      "sha256": "eb7ff9bcc13d6aa9f64157cc77b558e2984599f41a56d650707121d49909e840",
+      "tile_decode_conv_only_s": null,
+      "tile_decode_s": 165.81309209018946
+    }
+  },
+  "next": [
+    "profile the in-context FA call (msprof or ASCEND_LAUNCH_BLOCKING with a single synced call) to locate the 4.2 s",
+    "check whether the decode graph runs on a non-default stream and whether the driver stream argument is wrong there",
+    "then re-run the same tile decode and confirm the conv-only plus FA budget"
+  ],
+  "not_claimed": [
+    "no correct full VAE decode through FA yet (timing only, no numeric comparison against the manual path)",
+    "no full clip",
+    "the in-context FA anomaly is not diagnosed yet"
+  ],
+  "reading": [
+    "the VAE conv stack is not the problem: 1.275 s per tile means about 10 s per clip",
+    "the TBE FA kernel itself is fast at this shape: 19.98 ms per call, 0.72 s per tile",
+    "but inside the decode graph the same cached kernel call measures about 4.2 s, so the integration overhead is the open problem, not the kernel or the model",
+    "if that overhead is removed the VAE could land near 11-15 s per clip, comfortably inside the 45-60 s budget"
+  ],
+  "schema": "h3.convrot.vae_fa_integration_finding/v1",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "npu": "Ascend910A"
+  },
+  "what_is_wrong": {
+    "in_context_fa_cost": {
+      "buffer_reuse_test": "preallocating and reusing the padded buffers did not help (c15 repeats c13 within noise)",
+      "factor": "about 210x slower in context than standalone for the same shape and the same cached kernel",
+      "measured_attention_total_s": 150.74288526084274,
+      "per_call_s": 4.187302368356743,
+      "standalone_per_call_s": 0.019961460493505
+    },
+    "tile_decode_with_fa_s": 165.81309209018946
+  },
+  "what_worked": {
+    "conv_stack_only": {
+      "note": "with attention removed the 256px tile decode is 1.275 s, so the VAE conv stack is cheap (about 10 s for 8 tiles)",
+      "tile_decode_conv_only_s": 1.2753493301570415
+    },
+    "fa_microbench": {
+      "build_s": 30.9,
+      "median_s": 0.019961460493505,
+      "note": "the accepted TBE FA kernel compiles and runs at the VAE attention shape",
+      "shape": "[1,32,8320,64] fp16, full attention, no mask",
+      "tflops": 14.19
+    },
+    "vae_attention_shape": {
+      "calls_per_tile": 36,
+      "mask": "none",
+      "shape": "[1,8197,32,64]"
+    }
+  }
+}
