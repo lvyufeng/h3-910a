@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-09",
+  "measured_910a_segments": {
+    "attention_s_per_clip": 154.5,
+    "core_total_s_per_clip": 289.4,
+    "projections_s_per_clip": 134.9,
+    "sources": [
+      "artifacts/deploy/variants/convrot/production_i8_c03_validation_20261208.json",
+      "artifacts/deploy/variants/convrot/fa_segment_validation_20261209.json"
+    ]
+  },
+  "not_claimed": [
+    "no 910A full model or clip yet",
+    "VAE and encoder numbers are estimates from other geometry, not measurements",
+    "the 4090 numbers are a bounded benchmark of the live reference deployment, not a public spec"
+  ],
+  "projection": {
+    "all_resident_best_s": 339.9,
+    "all_resident_worst_s": 362.4,
+    "ratio_best": 1.0048337746395999,
+    "ratio_worst": 0.9424475717439295,
+    "reading": "the 910A single-card path projects to roughly parity with the real 4090 reference only if the single-card VAE decode lands near the low end and the DiT stays all-resident. The decisive unknown is the single-card VAE decode; it must be measured before any parity claim",
+    "ten_of_forty_offload_s": 385.4
+  },
+  "reference": {
+    "clips_per_hour": 75.82,
+    "host": "ts-133",
+    "profile": "fl2va 800x448 107f 50 steps, 8 lanes",
+    "source": "artifacts/deploy/variants/convrot/ts133_benchmark_20261209.json",
+    "submit_wall_mean_s": 341.543,
+    "submit_wall_p95_s": 410.059
+  },
+  "schema": "h3.convrot.parity_budget/v1",
+  "unmeasured_910a_segments": {
+    "audio_vae_single_card": {
+      "basis": "R126 audio path was sub-second across ranks",
+      "estimate_s": [
+        0.5,
+        3
+      ]
+    },
+    "dit_offload_traffic": {
+      "basis": "the 910A card has 32 GiB HBM and the whole DiT payload is 20.97 GB, so all-resident is possible and removes the 774.7 GB/clip offload traffic; 31 s is the cost if the 10/40 recipe is kept at 25 GB/s",
+      "estimate_s": [
+        0,
+        31
+      ]
+    },
+    "text_encoder_single_card": {
+      "basis": "66.7 GB bf16 streamed from host plus a single-card encoder forward; at 25 GB/s the transfer alone is 2.7 s",
+      "estimate_s": [
+        4,
+        10
+      ]
+    },
+    "video_vae_single_card": {
+      "basis": "R126 measured 20.756 s warm sharded over 8 ranks at 124x768x1344 = 1.2797e8 px; this clip is 3.834e7 px (0.30x). Linear per-pixel scaling with a single card gives about 50 s; the range is 45-60 s",
+      "estimate_s": [
+        45,
+        60
+      ],
+      "source": "artifacts/diagnostics/round126/vae_observe_native126/rank0.json"
+    }
+  }
+}
