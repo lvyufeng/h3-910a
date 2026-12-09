@@ -1,0 +1,62 @@
+{
+  "best_attention": {
+    "fraction_of_fp16_peak": 0.2404711471950855,
+    "per_call_ms": 61.810179613530636,
+    "per_clip_s": 154.5254490338266,
+    "per_step_s": 3.090508980676532,
+    "tflops": 61.56061368194189
+  },
+  "combined_core_budget": {
+    "attention_s_per_clip": 154.5254490338266,
+    "core_seconds_per_clip": 289.42544903382657,
+    "excluded": [
+      "video VAE",
+      "audio VAE",
+      "text encoder",
+      "all offload traffic",
+      "launch overhead"
+    ],
+    "projections_s_per_clip": 134.9
+  },
+  "geometry": {
+    "b": 1,
+    "blocks": 50,
+    "d": 128,
+    "dtype": "float16",
+    "fa_calls_per_clip": 2500,
+    "h": 56,
+    "kernel_tokens": 11520,
+    "source_tokens": 11378,
+    "steps": 50
+  },
+  "kernels": {
+    "bc288": {
+      "finite": true,
+      "median_ms": 69.24838945269585,
+      "per_clip_s": 173.12097363173962,
+      "receipt": "ts58_fa_bc288_20261209.json",
+      "receipt_sha256": "26faabfcf63c88305e8a393bd6a65c904832121b2a40d867b0241060613922a6",
+      "tflops": 54.94817451890743
+    },
+    "bc384": {
+      "finite": true,
+      "median_ms": 61.810179613530636,
+      "per_clip_s": 154.5254490338266,
+      "receipt": "ts58_fa_bc384_20261209.json",
+      "receipt_sha256": "8e36e3e035115bb43821519ceafbdd1cbacc22d0b1899ef5a07ac2ee4020070c",
+      "tflops": 61.56061368194189
+    },
+    "bc480": "build or launch rejected; see ts58_fa_bc480_failed_20261209.json"
+  },
+  "not_claimed": [
+    "not a full layer, model, clip, concurrency or throughput result",
+    "no 4090 execution here; 150 s is historical and unreconciled",
+    "VAE/text-encoder/offload costs are outside these numbers"
+  ],
+  "parity_reading": {
+    "estimated_ratio": 0.518268177524599,
+    "note": "with 150 s as the unreconciled historical 4090 reference, the measured core segments alone put the 910A single-card path at roughly half the reference rate; parity needs about a 2x improvement, mostly from attention and mlp_up",
+    "reference_4090_historical_s_per_clip": 150
+  },
+  "schema": "h3.convrot.fa_segment_validation/v1"
+}
