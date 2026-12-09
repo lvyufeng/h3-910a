@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-09",
+  "decomposition_per_layer": {
+    "assembled_total": 246.456079185009,
+    "assembly_overhead": 124.756079185009,
+    "int8_projections_isolated": 59.5,
+    "note": "quant/dequant/elementwise/pack/cat and about 90 small vector kernels per layer",
+    "tbe_fa_tuned": 62.2,
+    "total_isolated_frontier": 121.7
+  },
+  "evidence": {
+    "c20": {
+      "file": "ts58_layer_c20_20261209.json",
+      "sha256": "13959e098f994e8fb01ef950ecbc043aa9d717eaea3a41ae4bce9cc6e3026726"
+    },
+    "c20b": {
+      "file": "ts58_layer_c20b_20261209.json",
+      "sha256": "560503498867f83c232a23e4f70c0f118f8c6799496f9e5e96d27ce948dcc814"
+    },
+    "c21": {
+      "file": "ts58_layer_c21_20261209.json",
+      "sha256": "2bfcec9b6ef08fba86907b073c28be2ab2a26804c7625ef2901d3cadbee72861"
+    }
+  },
+  "measurement": {
+    "c20_sync_per_tile": {
+      "fa_call_s": [
+        0.06968910992145538,
+        0.06963533069938421,
+        0.06960697006434202
+      ],
+      "layer_eval_s": [
+        0.26056951005011797,
+        0.260570109821856,
+        0.26055833976715803
+      ],
+      "median_s": 0.26056951005011797,
+      "stage_totals_s": {
+        "calls": 192,
+        "fa": 0.27861680928617716,
+        "layers_measured": 4,
+        "proj_per_kind": {
+          "mlp_down": 0.04319255705922842,
+          "mlp_up": 0.11189889162778854,
+          "out": 0.02330563310533762,
+          "qkv": 0.05953720770776272
+        }
+      }
+    },
+    "c21_async_launch_tuned_fa": {
+      "fa_call_s": [
+        0.062242540530860424,
+        0.062203080393373966,
+        0.0621937895193696
+      ],
+      "layer_eval_s": [
+        0.246456079185009,
+        0.2465527504682541,
+        0.2462814999744296
+      ],
+      "median_s": 0.246456079185009,
+      "stage_totals_s": {
+        "calls": 0,
+        "dequant": 0.05638109799474478,
+        "elementwise": 0.02549686748534441,
+        "fa": 0.24923962820321321,
+        "launch_loop": 6.2462577586993575,
+        "launches": 192,
+        "layers_measured": 4,
+        "proj_per_kind": {},
+        "quant": 0.02969622053205967
+      }
+    },
+    "extrapolation": {
+      "c20b_clip_core_s": 651.4237751252949,
+      "c21_clip_core_s": 616.1401979625225,
+      "clip_with_vae_and_encoder_audio_s": 634.6601979625225,
+      "ratio_c20b": 0.5163598371385425,
+      "ratio_c21": 0.5381509681818247
+    }
+  },
+  "next": [
+    "cut the per-layer op count: fuse dequant/quant into the int8 kernel epilogue and fold norm/gate into fewer vector kernels",
+    "test whether the ~1.3 ms per small vector op is launch overhead (torch_npu ACL) by counting ops and timing a serial chain, then use graph capture or a fused AscendC elementwise kernel",
+    "retune FA to bc=384 (measured 62.2 ms vs 69.6 ms default) and keep 11378 tokens without padding copies",
+    "only after that re-run the same layer-eval probe; parity is not claimed until it lands under 129 ms"
+  ],
+  "not_claimed": [
+    "no full model or clip",
+    "no 4090 paired run in this step",
+    "the layer-eval uses synthetic weights and torch fallbacks for the ConvRot rotation and epilogues"
+  ],
+  "schema": "h3.convrot.layer_assembly_finding/v1",
+  "target": {
+    "blocks": 50,
+    "card": 0,
+    "host": "ts-58",
+    "npu": "Ascend910A",
+    "steps": 50,
+    "tokens": 11378
+  },
+  "verdict": "Reject the current naive assembly as a parity path: at 246 ms per layer-eval the clip core projects to 616 s, about 0.54x of the 4090 baseline. The measured isolated frontiers (INT8 projections 59.5 ms + TBE FA 62.2 ms = 121.7 ms) would already be marginal; the assembly doubles it. Parity needs roughly 129 ms per layer-eval, so about 117 ms of per-layer overhead has to disappear."
+}
