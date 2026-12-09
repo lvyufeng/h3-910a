@@ -1,0 +1,56 @@
+{
+  "component": "FL2VA video VAE decoder, FP32 parameters, Half autocast, 256x256 output tile from latent (1,24,32,16,16)",
+  "date": "2026-12-09",
+  "evidence": {
+    "bytes": 1165,
+    "file": "ts58_vaeprobe_c10_20261209.json",
+    "sha256": "81bc8717d8f9d14085fe217eb2f25f23d87eaf90bb43c64995b18fc41aca076e"
+  },
+  "measurement": {
+    "attention_calls": 1836,
+    "attention_max_scores_bytes": 268599296,
+    "attention_shape": [
+      1,
+      8197,
+      32,
+      64
+    ],
+    "attention_share": 0.8140601812899585,
+    "attention_total_s": 386.7795071648434,
+    "full_clip_estimate_s_8_tiles": 1266.9972599223256,
+    "load_cpu_wall_s": 50.02571805007756,
+    "peak_allocated_bytes": 17644188672,
+    "tile_decode_median_s": 158.3746574902907,
+    "tile_decode_s": [
+      158.31928533967584,
+      158.5677099796012,
+      158.31031635962427
+    ],
+    "tile_output_shape": [
+      1,
+      3,
+      128,
+      256,
+      256
+    ],
+    "to_device_wall_s": 163.24358461983502
+  },
+  "not_claimed": [
+    "this is not the production VAE path (attention substituted)",
+    "no full clip decoded end to end",
+    "no conclusion about the fused-kernel VAE time yet"
+  ],
+  "reading": [
+    "one 256x256 output tile takes 158.4 s, of which 129 s is the substituted attention; eight tiles give about 1267 s per clip",
+    "the naive blocked attention is not viable: it is about 25x the whole reference clip budget and would dominate any parity attempt",
+    "the bottleneck is the blocked-attention path itself (612 attention calls of shape [1,8197,32,64] per tile, mask evaluated per query chunk), not the VAE conv stack",
+    "a fused attention kernel for these shapes (TBE FA or AscendC) is required before VAE timing can enter the parity budget"
+  ],
+  "schema": "h3.convrot.vae_manual_attention_measurement/v1",
+  "substitution": "VAE attention torch SDPA replaced with a query-chunked (512 rows) blocked matmul/softmax; model, tiling, weights and autocast otherwise unchanged",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "npu": "Ascend910A"
+  }
+}
