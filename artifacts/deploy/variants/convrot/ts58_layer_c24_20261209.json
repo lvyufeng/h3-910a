@@ -1,0 +1,213 @@
+{
+  "actual_compile_arch": "dav-c100",
+  "actual_compile_full_soc": "Ascend910A",
+  "amp_enabled": false,
+  "compiler_tool_sha256": "1c5c3632e8168ee23e443d5047102e525928b45b34b689161487540ff8534409",
+  "completed": true,
+  "device_scope": "Ascend910A/physical0",
+  "fa_build_and_first_s": 30.45477783959359,
+  "fa_call_s": [
+    0.06225283071398735,
+    0.06220680009573698,
+    0.06220267992466688
+  ],
+  "kernels": {
+    "mlp_down": {
+      "build_s": 9.271854070015252,
+      "name": "h3_convrot_i8_m1024_k14336_n5376_b21_kc128"
+    },
+    "mlp_up": {
+      "build_s": 1.1056297896429896,
+      "name": "h3_convrot_i8_m1024_k5376_n28672_b16_kc384"
+    },
+    "out": {
+      "build_s": 3.338741509243846,
+      "name": "h3_convrot_i8_m1024_k7168_n5376_b21_kc128"
+    },
+    "qkv": {
+      "build_s": 1.0743016302585602,
+      "name": "h3_convrot_i8_m1024_k5376_n21504_b24_kc384"
+    }
+  },
+  "layer_eval_median_s": 0.2369300602003932,
+  "layer_eval_s": [
+    0.2369300602003932,
+    0.236615770496428,
+    0.2370918495580554
+  ],
+  "m_tile": 1024,
+  "measure": 3,
+  "original_modes": [
+    false,
+    true,
+    false
+  ],
+  "peak_allocated_bytes": 10863215616,
+  "peak_reserved_bytes": 13270777856,
+  "phase": "complete",
+  "process_math_modes_restored": true,
+  "projection": {
+    "clip_core_s": 592.325150500983,
+    "clip_with_vae_s": 602.345150500983,
+    "layer_eval_s": 0.2369300602003932,
+    "ratio_with_encoder_and_audio": 0.5591318842752283
+  },
+  "run_id": "layer20261209c24",
+  "schema": "h3.convrot.layer_eval_fused_probe/v1",
+  "segment_ms_per_layer": [
+    [
+      -0.073,
+      "out.sync"
+    ],
+    [
+      -0.086,
+      "mlp_up.sync"
+    ],
+    [
+      -0.101,
+      "end"
+    ],
+    [
+      -0.106,
+      "mlp_down.sync"
+    ],
+    [
+      -0.123,
+      "qkv.sync"
+    ],
+    [
+      -0.3,
+      "mlp_up.pack"
+    ],
+    [
+      -0.375,
+      "residual2"
+    ],
+    [
+      -0.376,
+      "residual1"
+    ],
+    [
+      -0.397,
+      "out.pack"
+    ],
+    [
+      -0.686,
+      "out.gather"
+    ],
+    [
+      -0.701,
+      "mlp_down.gather"
+    ],
+    [
+      -0.765,
+      "mlp_down.pack"
+    ],
+    [
+      -0.802,
+      "fa.reshape"
+    ],
+    [
+      -0.92,
+      "out.dequant"
+    ],
+    [
+      -0.921,
+      "mlp_down.dequant"
+    ],
+    [
+      -1.216,
+      "norm2"
+    ],
+    [
+      -1.219,
+      "fa.pad"
+    ],
+    [
+      -1.247,
+      "norm1"
+    ],
+    [
+      -1.932,
+      "out.launch"
+    ],
+    [
+      -2.057,
+      "qkv.pack"
+    ],
+    [
+      -2.585,
+      "gelu"
+    ],
+    [
+      -2.73,
+      "qkv.gather"
+    ],
+    [
+      -3.43,
+      "mlp_up.gather"
+    ],
+    [
+      -3.836,
+      "qkv.dequant"
+    ],
+    [
+      -5.096,
+      "mlp_up.dequant"
+    ],
+    [
+      -5.115,
+      "mlp_down.launch"
+    ],
+    [
+      -5.277,
+      "qkv.launch"
+    ],
+    [
+      -5.658,
+      "mlp_up.quant"
+    ],
+    [
+      -5.75,
+      "qkv.quant"
+    ],
+    [
+      -7.001,
+      "out.quant"
+    ],
+    [
+      -13.441,
+      "mlp_down.quant"
+    ],
+    [
+      -13.693,
+      "mlp_up.launch"
+    ],
+    [
+      -31.039,
+      "fa.call"
+    ]
+  ],
+  "segment_total_ms": -119.056,
+  "small_op_s": {
+    "tile_1024x5376": 2.9141195118427276e-05,
+    "tiny_hidden": 2.6661152951419353e-05
+  },
+  "stage_totals_s": {
+    "dequant": 0.0,
+    "elementwise": 0.0,
+    "fa": 0.0,
+    "launch": 0.0,
+    "launches": 0,
+    "layers_measured": 4,
+    "quant": 0.0
+  },
+  "tbe_initial_full_soc": "Ascend910A",
+  "tik_matmul_s8s8s32_capability": true,
+  "tiles": 12,
+  "tokens": 11378,
+  "torch": "2.10.0+cpu",
+  "torch_npu": "2.10.0.post7",
+  "wall_s": 92.1638008095324,
+  "warmup": 1
+}

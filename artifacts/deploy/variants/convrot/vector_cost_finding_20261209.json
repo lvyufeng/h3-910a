@@ -1,0 +1,90 @@
+{
+  "assembled_measurements": {
+    "c22_fused_epilogues": {
+      "clip_core_s": 593.4088979847729,
+      "layer_eval_s": 0.23736355919390917,
+      "ratio": 0.5581416421495735
+    },
+    "c23_profiler_attempt": {
+      "note": "torch_npu profiler object has no key_averages; no table produced"
+    },
+    "c24_event_segments": {
+      "note": "NPU-event segment deltas came out negative because the ctypes launches and torch events do not share an orderable timeline; attribution unusable"
+    },
+    "small_op_overhead_s": {
+      "tile_1024x5376": 2.633800730109215e-05,
+      "tiny_hidden": 2.448319923132658e-05
+    }
+  },
+  "benchmarks_s": {
+    "dequant_qkv_21504": 0.011104750446975231,
+    "dequant_up_28672": 0.014494120143353939,
+    "gelu_mul_14336": 0.005100429989397526,
+    "pack_qkv_5376": 0.0003840401768684387,
+    "quant_down_14336": 0.026655320078134537,
+    "quant_qkv_5376": 0.011432960629463196,
+    "quant_up_5376": 0.011326209641993046,
+    "residual_add": 0.0006126007065176964,
+    "rmsnorm_5376": 0.002554609440267086
+  },
+  "date": "2026-12-09",
+  "decomposition": {
+    "int8_gemm_s": 0.0582,
+    "measured_layer_s": 0.23736355919390917,
+    "parity_layer_budget_s": 0.1292,
+    "sum_s": 0.22918069465979934,
+    "tbe_fa_s": 0.0622,
+    "vector_work_s": 0.10878069465979934
+  },
+  "evidence": {
+    "c22": {
+      "file": "ts58_layer_c22_20261209.json",
+      "sha256": "272150f23c23f1d0977209a5a347e3352d36445530d22d11be17d0c8b5a79db8"
+    },
+    "c23": {
+      "file": "ts58_layer_c23_20261209.json",
+      "sha256": "6d2704e3c62ff13c79f00605c4fd3abd9ee9d59a14c683a29e75ef08fd5b462b"
+    },
+    "c24": {
+      "file": "ts58_layer_c24_20261209.json",
+      "sha256": "7a7b29637941795e31437f63b9ddaa77f08bc68487663ca6299d649b70ba4635"
+    },
+    "c25": {
+      "file": "ts58_vector_c25_20261209.json",
+      "sha256": "5d645bfa79dd316bdec8a583600cf82ee2834a1bde14d9616ed30a344182f241"
+    }
+  },
+  "not_claimed": [
+    "no fused epilogue implemented",
+    "no full clip",
+    "the vector estimates for out/down dequant are scaled by element count, not measured at those shapes"
+  ],
+  "options": [
+    "A: invest in TIK-fused epilogues (dequant + activation quant inside the int8 kernels) and fp16-FP32-minimal vector paths. Realistic layer estimate 140-160 ms -> ratio 0.8-0.9x, still short of parity unless FA/GEMM also improve.",
+    "B: keep the single-card-per-worker topology but relax the parity target to about 1.5x reference latency (33-38 clips/h vs 75.8/h).",
+    "C: revisit the topology: the same eight cards as TP2+USP4 workers would change the compute-per-worker budget, but conflicts with the stated eight independent single-card lanes."
+  ],
+  "per_layer_vector_estimate_s": {
+    "dequant_down_est": 0.002776187611743808,
+    "dequant_out_est": 0.002776187611743808,
+    "dequant_qkv": 0.011104750446975231,
+    "dequant_up": 0.014494120143353939,
+    "gelu_mul": 0.005100429989397526,
+    "pack_four": 0.0015361607074737549,
+    "quant_down": 0.026655320078134537,
+    "quant_out_est": 0.015243947505950928,
+    "quant_qkv": 0.011432960629463196,
+    "quant_up": 0.011326209641993046,
+    "residuals": 0.0012252014130353928,
+    "rmsnorm_twice": 0.005109218880534172
+  },
+  "python_per_layer_vector_s": 0.10878069465979934,
+  "schema": "h3.convrot.vector_cost_finding/v1",
+  "target": {
+    "card": 0,
+    "host": "ts-58",
+    "npu": "Ascend910A",
+    "tokens": 11378
+  },
+  "verdict": "the assembled layer is explained: FA 62 ms + INT8 GEMM 58 ms + vector work about 113 ms = about 233 ms, matching the 237 ms measured. The vector pipelines (activation quant 60 ms, dequant/gather 36 ms) run at only tens of GB/s effective because they are separate torch kernels with FP32 intermediates. Parity needs the whole layer under 129 ms, so quant/dequant must be fused into the kernels (TIK epilogue) and even then the frontier (FA 62 + GEMM 58 = 120 ms) leaves only 9 ms for everything else."
+}
