@@ -47,6 +47,9 @@ def main(key):
             old.need((entry,seconds,margin,cases.parent(key))==('c119_native_update',2100,2240,rid),'wrong two-step C119')
             c112_sources={**c112_sources,'c119_native_update.py':'4e58891ff8e90f717b90b34b13928aef4e43e7f851d5fafe16bfe55b08cdbc82','c119-admission.json':'ba36c6d58bf84a582b9090678ff955c5e3dbeefda1051a6b95e434020d4bb42e'}
             c112_json=c112_json|{'c119-admission.json'}
+    if key=='c121':
+        import c121_launch_plan as recovery
+        c112_sources,c112_json,env=recovery.prepare(cases,E,'6864c983241cbaac6384f18d054b6c82fe7fb9758bdd0966a458204e5feef3f2')
     with tarfile.open(fileobj=payload,mode='w:gz',compresslevel=6) as tf:
         for n in cases.files(key):
             p=SPECIAL.get(n,E/n if (E/n).is_file() else CV/n);old.need(p.resolve()==p and p.is_file() and (p.name==n or (n=='vae_decode_r124.py' and p==CV.parents[2]/'diagnostics/round124/NPU_vae_before124.py')) and n not in sources and (n.endswith('.py') or n in c112_json or n=='component-identities-323.json' or (key in ('c89','c92','c100','c105','c109') and n=='c89-admission.json') or (key in ('c92','c100','c105','c109') and n=='c92-admission.json') or (key in ('c100','c105','c109') and n=='c100-admission.json') or (key in ('c105','c109') and n=='c105-admission.json') or (key=='c109' and n=='c109-admission.json') or (key in ('c113','c116','c117','c118') and n in ('c89-admission.json','c92-admission.json','c100-admission.json','c105-admission.json','c109-admission.json','c113-admission.json')) or (key in ('c116','c117','c118') and n==key+'-admission.json') or (key=='c110' and n in ('c31_close_20261210.json','native_serve_progress_20261210.json','c110-ingress.json'))),'unexpected source');data=p.read_bytes();old.need(0<len(data)<=131072,'source cap');sources[n]=hashlib.sha256(data).hexdigest();f=tarfile.TarInfo(n);f.size=len(data);f.mode=0o600;tf.addfile(f,io.BytesIO(data))
