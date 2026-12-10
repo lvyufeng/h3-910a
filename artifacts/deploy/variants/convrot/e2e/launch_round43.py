@@ -14,8 +14,10 @@ def main(key):
     entry,seconds,margin,_=cases.CASES[key];rid='e2e20261210'+key;root=old.PREFIX+key;scope='convrot_ts58_card0_'+key;url=old.BASEURL+cases.comment(key);l=live(margin+30);dest=E/('ts58_'+key+'_20261210.json');old.need(not dest.exists(),'receipt already collected')
     old.need(sp.check_output(['gh','api','repos/'+REPO+'/issues/comments/'+cases.comment(key),'--jq','.html_url']).decode().strip()==url,'bad registration');v=json.loads(sp.check_output(['gh','issue','view','30','--repo',REPO,'--json','state,projectItems,assignees']));old.need(v['state']=='OPEN' and any(p['login']=='lvyufeng' for p in v['assignees']) and any(p['status']['name']=='In Progress' and p['title']=='MiniMax-H3 910A 原模型优化' for p in v['projectItems']),'issue not admitted')
     sources={};payload=io.BytesIO();env=''
-    if key=='c53':
+    if key in ('c53','c56'):
         raw=(E/'ts58_c52_20261210.json').read_bytes();old.need(json.loads(raw)['completed'] is True,'C52 did not pass');env='H3_C52_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()+' VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1'
+    if key=='c56':
+        raw=(E/'ts58_c53_20261210.json').read_bytes(); prior=json.loads(raw);old.need(prior['completed'] is False and prior['error']=='tensor model parallel group is not initialized','missing C53 rejection');env+=' H3_C53_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()
     with tarfile.open(fileobj=payload,mode='w') as tf:
         for n in cases.files(key):
             p=SPECIAL.get(n,E/n if (E/n).is_file() else CV/n);old.need(p.resolve()==p and p.is_file() and p.name==n and n not in sources and (n.endswith('.py') or n=='component-identities-323.json'),'unexpected source');data=p.read_bytes();old.need(0<len(data)<=131072,'source cap');sources[n]=hashlib.sha256(data).hexdigest();f=tarfile.TarInfo(n);f.size=len(data);f.mode=0o600;tf.addfile(f,io.BytesIO(data))
