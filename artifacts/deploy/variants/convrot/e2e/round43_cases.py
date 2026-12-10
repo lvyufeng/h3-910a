@@ -12,11 +12,14 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61') else PARENT
+    return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
     if key in ('c57','c59'):return '7580053496'
+    if key=='c65':return '7580541203'
+    if key=='c67':return '7580610050'
     if key=='c60':return '7580203515'
+    if key=='c62':return '7580421901'
     if key=='c61':return '7580222399'
     if key=='c58':return '7580115664'
     if key=='c56':return '7579512146'
@@ -32,5 +35,10 @@ CASES['c59']=('c59_encoder',900,1040,list(dict.fromkeys(CASES['c56'][3]+CASES['c
 CASES['c60']=('c60_padded_fa',420,550,CASES['c57'][3]+['c60_padded_fa'])
 CASES['c61']=('c61_causal_gate',180,420,BASE+['run_i8_micro','conditioning','encoder_wide_attention','c61_causal_gate'])
 
+CASES['c62']=('c62_encoder',900,1040,CASES['c59'][3]+['c61_causal_gate','c62_encoder'])
+
+CASES['c65']=('c65_global_fa_oracle',300,420,CASES['c57'][3]+['c65_global_fa_oracle'])
+CASES['c67']=('c67_encoder',600,730,CASES['c62'][3]+['c67_encoder'])
+
 def files(key):
-    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59') else ())
+    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67') else ())
