@@ -63,6 +63,15 @@ class Offline(unittest.TestCase):
                 c.collect_ingress(SimpleNamespace(read_generated=lambda path,*a,**k:rr[path]),native,ss,pp,jj,ROOT)
 
     def test_original_dependency_import_no_parent_init(self):
+        # The real host worker starts before torch is imported. An all-module
+        # test discovery can already have imported torch for unrelated tests;
+        # exercise this particular import contract in its own cold interpreter.
+        if any(n.split('.')[0] in c.DENY+('torch',) for n in sys.modules):
+            import subprocess
+            result=subprocess.run([sys.executable,'-B','-S','-m','unittest',self.id()],
+                                  cwd=HERE.parents[4],capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr)
+            return
         fname=Path('/tmp/fixture-time.py')
         raw=b'from vllm_omni.diffusion.sched.sigma_schedule import DMD2SigmaSchedule\ndef binding(): return DMD2SigmaSchedule\n'
         code, found=c.preflight_code('time_request.py',fname,raw)
