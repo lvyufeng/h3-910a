@@ -21,6 +21,8 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c110':return '7587652331'
+    if key=='c111':return '7587653179'
     if key=='c109':return '7587596418'
     if key=='c103':return '7587597203'
     if key=='c105':return '7586822047'
@@ -121,9 +123,13 @@ CASES['c106']=('c106_audio_decoder',300,420,BASE+['run_i8_micro','decode_av','va
 
 CASES['c109']=('c109_tail_layout',600,730,CASES['c105'][3]+['c109_tail_layout'])
 
+CASES['c111']=('c111_audio_wide',900,1040,CASES['c106'][3]+['c96_real_input','c102_deterministic_pair','c111_audio_wide'])
+CASES['c110']=('c110_native_setup',120,420,['c110_native_setup','c108_native_request','run_i8_micro','_lzma'])
+
 def files(key):
     names=CASES[key][3]
+    if key=='c110':return tuple(n+'.py' for n in names)+('c31_close_20261210.json','native_serve_progress_20261210.json','c110-ingress.json')
     lineage=('c89','c92','c100','c105','c109')
     extra=tuple(f'{name}-admission.json' for name in lineage[:lineage.index(key)+1]) if key in lineage else ()
-    component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106')
+    component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106','c111')
     return tuple(n+'.py' for n in names)+extra+(('component-identities-323.json',) if component else ())
