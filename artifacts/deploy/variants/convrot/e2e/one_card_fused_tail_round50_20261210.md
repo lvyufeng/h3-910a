@@ -1,0 +1,30 @@
+# Round 50 — one real fused tail site and one complete spatial decoder tile
+
+All accelerator measurements below used only ts-58 physical Ascend910A card 0 under the exclusive C109 lease. No production or shared-runtime change. The CPU setup check used no model weights or accelerator. An independent live probe found ts-133 offline. There is no single-worker CUDA comparison, full sampler run or end-to-end AV timing this round.
+
+## The corrected fused attention now executes at block index 45
+
+[C109 original](ts58_c109_20261210.json) reproduces the same C51 full-geometry synthetic hidden input on the real ConvRot INT8 checkpoint `e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a`. It computed all 45 preceding blocks and the next 13 QKV projections on the device (2,353 INT8 dispatches total). Fixing the C105 compile-time view-stride error allowed the original dual probability limbs to execute in a single private fused object. Target build: 11.484 s, object SHA `a8c3af6faa401b6b241be3a77595c8df8cd11f6a1e00a802c2d67ae305799b69`, metadata `9989086c0b6f6ec25137b2bb034229a526aba6bbf89da3f67d2500474afceaff`.
+
+| On the same real Q/K/V | Measured wall | What it includes |
+|---|---:|---|
+| C109 fused, 3 timed calls | 0.496574 s median | Prepacked, synchronized raw kernel only |
+| C109 fused, clean / changed padding / restored input | 0.66146 / 0.65758 / 0.65729 s | Pack existing scaled Q/K/V, initialize outputs, execute, unpack, check finite. Excludes independent scoring and source range certification |
+| Passing C100 dense comparator | 38.8354 s | Dense attention with per-row coefficient/denominator checks; 28,392 wide matrix calls; **not** the same timed scope as the raw C109 kernel |
+| Numerically rejected C79, before / restored | 0.18314 / 0.18316 s | Prepacked raw medians; the old implementation failed accuracy here and is not an eligible speed baseline |
+
+Both independent FP32 references passed (0 / 3,328 component violations each). The two particular old errors became 0.00002063 and 0.00001702. Clean, invalid-key poison and repeat gave identical complete **93,126,656 Half output** and **727,552 FP32 log-normalizer** words. The four synthetic controls passed separately. The C109 and C100 results were not bit-identical to each other: 49,589 / 93,126,656 output words differed (max absolute 0.125, RMSE 0.0003325); the reductions differ. No C109 result entered downstream model layers in this experiment. Neither full-forward speed nor a 38.84 ÷ 0.497 speedup follows. A new full-forward comparison must qualify each downstream block and compare the final heads with each implementation's own audited outputs.
+
+## Video: all 36 decoder blocks returned one raw tile
+
+[C103 original](ts58_c103_20261210.json) passed the complete native decode of the predeclared normalized `[1,24,7,16,16]` diagnostic latent. The decoder staged 9,694,132,608 bytes of original FP32 storage (0.511 s staging) and retained native post-quant, block, projection and unpatch operations. The returned raw FP32 tile was `[1,3,28,256,256]`, **5,505,024 finite elements** (range −4.53125 to 6.16797, before blending/trim/color conversion). At every one of the 36 actual sites, 768 components passed two independent full-key references; all 3,680,256 live Half outputs and 57,504 FP32 log-normalizers repeated on clean/duplicate/pad-poison/restore before the original graph consumed the output. Worst sampled absolute discrepancy across references/sites 0.00179101 < 0.001953125. Audited tile walk 43.747 s; total diagnostic including initialization 163.491 s; peak reservation 15,569,256,448 bytes. This is **one tile**, not an entire temporal window or a 107-frame video. The readback SHA check timed out once and was repeated read-only; the job was never replayed.
+
+## Audio: real original graph returns stereo, but repeat gate fails
+
+[C111 original](ts58_c111_20261210.json) replaced Conv1d and transposed convolution arithmetic on-device in the original DAC/BigVGAN graph. The exact cancellation/range/tiny controls passed 16 / 16. All 136 trainable convolution sites ran; across the 390 convolution operations (including filters) the audited pass checked 2,340 outputs against independent complete receptive fields. Two nonterminal diagnostic PCM buffers returned with the expected shape `[1,2,142400]` at 32 kHz, both channels nonzero and in range. The first (audited) took 68.030 s; the next 63.409 s. Their channel hashes differed; exact per-sample magnitude and the first differing operator were **not captured** by this worker. Differences between channel extrema do not measure pointwise error. The subsequent repeats/stereo-swap did not run, so no qualified audio decode, median, or audible quality result. Both buffers stayed private; no PCM or generated clip was delivered. Offload and math modes restored.
+
+## Request initialization: original CPU results, not effective NFE
+
+[C110 original](ts58_c110_20261210.json) checked the actual C31 failed-request ledger against the retained summary, seed 20261210, red-fox prompt, first/last image identities, 800×448, 107f/24 and shifts 12/3. The pinned R437 scheduler callable was executed separately for each modality, along with the original CPU random-initialization method body and patchifier. Video and audio each returned **51 FP32 sigma boundaries / 50 nominal intervals**. The raw table hashes are `9f5aed90908ca1571d5d00365722d83dbf5b37c02c7e9782ec6bfb9c32361f53` (video) and `acef7cee872f06e6f2a8f88c092e9d5b827ea91f33ed2f9c37636b61aa5b5643` (audio). Actual patched initial video rows `[11200,96]` and audio rows `[356,32]` were hashed without exporting their data. **Zero model forwards, zero sampler updates, first role clocks and effective NFE unknown.** No red-fox text embedding or 4090 result is implied.
+
+All original receipt/gate SHA pairs were read back on the still-leased host. Final closeout found no private experiment processes, card 0 had 0 MiB HBM in use and no NPU compute process, and the fleet arbiter confirmed zero leases after release. Original TP baseline and other variants were not changed.
