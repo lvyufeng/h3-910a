@@ -12,7 +12,8 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key in ('c100','c102','c103','c105','c106'):return 'e2e20261210c100'
+    if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
+    if key in ('c100','c102','c105','c106'):return 'e2e20261210c100'
     if key in ('c92','c95','c96','c101'):return 'e2e20261210c92'
     if key in ('c85','c86','c87','c89','c90','c91','c93','c94'):return 'e2e20261210c85'
     if key in ('c76','c77','c78','c79','c81','c82','c83','c84'):return 'e2e20261210c76'
@@ -20,7 +21,8 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
-    if key=='c103':return '7586494772'
+    if key=='c109':return '7587596418'
+    if key=='c103':return '7587597203'
     if key=='c105':return '7586822047'
     if key=='c106':return '7586495529'
     if key=='c101':return '7585930174'
@@ -117,9 +119,11 @@ CASES['c103']=('c103_decoder_tile',600,730,CASES['c101'][3]+['c103_decoder_tile'
 CASES['c105']=('c105_fused_tail',600,730,CASES['c100'][3]+['c105_tik_limb','c105_fused_tail'])
 CASES['c106']=('c106_audio_decoder',300,420,BASE+['run_i8_micro','decode_av','vae_decode_r124','c106_audio_decoder'])
 
+CASES['c109']=('c109_tail_layout',600,730,CASES['c105'][3]+['c109_tail_layout'])
+
 def files(key):
     names=CASES[key][3]
-    lineage=('c89','c92','c100','c105')
+    lineage=('c89','c92','c100','c105','c109')
     extra=tuple(f'{name}-admission.json' for name in lineage[:lineage.index(key)+1]) if key in lineage else ()
     component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106')
     return tuple(n+'.py' for n in names)+extra+(('component-identities-323.json',) if component else ())

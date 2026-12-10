@@ -28,7 +28,7 @@ else:
     import c101_decoder_fast as fa
 
 need, sha, pin = fa.need, fa.sha, fa.pin
-RUN, PARENT = 'e2e20261210c103','e2e20261210c100'
+RUN, PARENT = 'e2e20261210c103','e2e20261210c109'
 ROOT = Path('/home/h3-convrot-i8-'+RUN)
 BUDGET, MARGIN = 600, 730
 C101_ROOT = Path('/home/h3-convrot-i8-e2e20261210c101')
