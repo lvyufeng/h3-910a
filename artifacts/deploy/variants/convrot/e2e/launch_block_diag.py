@@ -11,6 +11,7 @@ CV=Path(__file__).resolve().parent.parent
 CASES={
     'c37':('block_projections.py','--diagnostic-only','7577693110',[]),
     'c39':('real_block_c39.py','--diagnostic','7577927365',['e2e/real_block_c39.py','fa910a.py']),
+    'c42':('c42_integrated_block.py','--diagnostic','7578057388',['e2e/real_block_c39.py','fa910a.py','e2e/bench_fused_c36.py','e2e/c42_integrated_block.py']),
     'c41':('fenced_c41.py','', '7577999541',['e2e/fenced_c41.py','e2e/bench_fused_c36.py','e2e/run_resident_qkv.py','e2e/bench_packed_qkv.py','packed_epilogue.py']),
     'c40':('writeback_difference_c40.py','', '7577926780',['e2e/writeback_difference_c40.py','e2e/run_resident_qkv.py','e2e/bench_fused_c36.py','packed_epilogue.py']),
 }

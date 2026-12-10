@@ -1,4 +1,6 @@
-# MiniMax-H3 FL2VA on 910A: end-to-end bringup plan (correctness first)
+# MiniMax-H3 FL2VA on 910A: historical bring-up plan (2026-12-09)
+
+**Superseded status, 2026-12-10.** Keep the historical estimates below for provenance only. They are not 4090 parity measurements. The exact deployment DiT is the 20.97 GB ConvRot artifact, not the native 62 GB sharded DiT. No 16 GB process limit has been established. The decode number is for its stated latent/output shape, not a verified 107-frame AV clip. Use the [single-card baseline](single_card_c35_20261210.md), [real block-0 diagnostic](ts58_c39_diagnostic_20261210.json), and [fenced QKV benchmark](ts58_c41_diagnostic_20261210.json) for measured scope. The next acceptance gate is **one physical card against one physical card on matched, complete AV requests**; do not extrapolate a block measurement to claim it.
 
 Decision (user, 2026-12-09): take route **B** — get the encoder -> DiT -> VAE path
 running end to end on one 910A card / 8 lanes first, record the measured
