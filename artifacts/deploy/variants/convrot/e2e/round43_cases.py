@@ -12,6 +12,7 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
+    if key=='c112':return 'e2e20261210c112'
     if key in ('c113','c114','c115'):return 'e2e20261210c113'
     if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
     if key in ('c100','c102','c105','c106'):return 'e2e20261210c100'
@@ -22,6 +23,7 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c112':return '7589105055'
     if key=='c114':return '7588794651'
     if key=='c115':return '7588795838'
     if key=='c113':return '7588452119'
@@ -135,7 +137,11 @@ CASES['c113']=('c113_full_fused_dit',1500,1640,CASES['c109'][3]+['c107_confirmed
 CASES['c114']=('c114_video_window',600,730,CASES['c103'][3]+['c114_video_window'])
 CASES['c115']=('c115_audio_repeat',900,1040,CASES['c111'][3]+['c115_audio_repeat'])
 
+_C112_EXTRA=['c104_true_request_front','c108_native_request','c98_sampler_trace','lane_sampler','sgl_schedule','c112_local_first_forward']
+CASES['c112']=('c112_local_first_forward',1800,1940,list(dict.fromkeys(CASES['c94'][3]+CASES['c100'][3]+CASES['c102'][3]+_C112_EXTRA)))
+
 def files(key):
+    if key=='c112':return tuple(dict.fromkeys(files('c94')+files('c100')+files('c102')+tuple(k+'.py' for k in _C112_EXTRA)+('c112-admission.json',)))
     names=CASES[key][3]
     if key=='c110':return tuple(n+'.py' for n in names)+('c31_close_20261210.json','native_serve_progress_20261210.json','c110-ingress.json')
     lineage=('c89','c92','c100','c105','c109','c113')
