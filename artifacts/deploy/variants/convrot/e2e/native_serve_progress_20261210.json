@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-10",
+  "not_claimed": [
+    "no completed clip yet",
+    "no quality comparison yet",
+    "no timing result yet"
+  ],
+  "observed": {
+    "all_eight_npus_utilization_percent": [
+      70.8,
+      67.5,
+      68.7,
+      67.6,
+      70.1,
+      66.3,
+      68.0,
+      67.0
+    ],
+    "note": "first request on the native base still in flight; cold TIK/CANN compile expected"
+  },
+  "request": {
+    "audio_shift": 3.0,
+    "fps": 24,
+    "job_id": "video_gen_192ed16fccf0448b8509c8b7d7ecc948",
+    "keyframes": [
+      "inputs/first.png",
+      "inputs/last.png"
+    ],
+    "num_frames": 107,
+    "num_inference_steps": 50,
+    "prompt": "a red fox running through a snowy pine forest at sunrise, cinematic wide shot, gentle camera dolly, natural light",
+    "seed": 20261210,
+    "size": "800x448",
+    "task": "fl2va",
+    "video_shift": 12.0
+  },
+  "route": "B (user choice) - end-to-end first, performance recorded",
+  "schema": "h3.convrot.e2e_native_serve_progress/v1",
+  "service": {
+    "api_ready": "09:37+08 (about 9 min startup)",
+    "backend": "vllm_omni diffusion (R437 copied runtime)",
+    "host": "ts-58",
+    "model": "/home/h3-variants-437-fl2va-source/FL2VA (native FL2VA partition)",
+    "model_class": "MiniMaxH3Pipeline",
+    "npu": "8x Ascend910A",
+    "port": 28490,
+    "private_root": "/home/h3-convrot-i8-e2e20261210c31",
+    "shims": [
+      "VLLM_OMNI_910A_FLASH_ATTN=1 (accepted TBE FA)",
+      "VLLM_OMNI_910A_FP16_SEQ=1",
+      "VLLM_OMNI_910A_TE_DTYPE=fp16",
+      "VLLM_OMNI_910A_NO_FUSED_ACT/NORM=1",
+      "H3_FA_BC_CAP=384",
+      "H3_FORCE_STREAM_DECODE=1"
+    ],
+    "start_epoch": "2026-12-10T09:28+08",
+    "topology": "TP8 / USP1 / encoder TP8"
+  }
+}
