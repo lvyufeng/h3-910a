@@ -150,7 +150,7 @@ reviewed run/trace and all acceptance evidence.
   [bit-verified](../../../../diagnostics/round126/integration_hooks126.py#L150-L159).
   The accepted original TP path had **49 actual forwards**, not proof about the
   4090 FL2VA ConvRot request. Do not run R126 again to fill C98.
-- Native SGL-attempt C31 on ts-58 is a separate [TP8/USP1 failed request](c31_close_20261210.json#L6-L15),
+- Native vLLM-Omni attempt C31 on ts-58 is a separate [TP8/USP1 failed request](c31_close_20261210.json#L6-L15),
   ending in an unsupported VAE encode `reflection_pad3d`, without a completed
   native schedule+model capture. C49 archive pins are not proof that an
   installed SGL full-loop worker is available in the authorized staging tree.
