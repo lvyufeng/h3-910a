@@ -19,6 +19,7 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c101':return '7585930174'
     if key=='c102':return '7585830115'
     if key=='c100':return '7585685823'
     if key=='c95':return '7585513318'
@@ -103,7 +104,9 @@ CASES['c96']=('c96_real_input',900,1040,CASES['c50'][3]+['c96_real_input'])
 CASES['c95']=('c95_decoder_split',420,550,CASES['c83'][3]+['c79_tik_softmax','c88_tik_decoder','c88_fused_decoder','c95_decoder_split'])
 CASES['c92']=('c92_certified_domain',900,1040,CASES['c89'][3]+['c92_certified_domain'])
 
+CASES['c101']=('c101_decoder_fast',420,550,CASES['c95'][3]+['c101_decoder_fast'])
+
 CASES['c100']=('c100_tail_precision',1200,1340,CASES['c92'][3]+['c100_tail_precision'])
 
 def files(key):
-    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('c89-admission.json','c92-admission.json','c100-admission.json') if key=='c100' else ('c89-admission.json','c92-admission.json') if key=='c92' else ('c89-admission.json',) if key=='c89' else ())+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95') else ())
+    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('c89-admission.json','c92-admission.json','c100-admission.json') if key=='c100' else ('c89-admission.json','c92-admission.json') if key=='c92' else ('c89-admission.json',) if key=='c89' else ())+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101') else ())
