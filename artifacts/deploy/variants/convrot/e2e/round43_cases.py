@@ -12,10 +12,14 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
+    if key in ('c76','c77','c78','c79','c81','c83'):return 'e2e20261210c76'
     if key in ('c64','c68','c70','c71','c72','c73','c74','c75'):return 'e2e20261210c63'
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key in ('c79','c81'):return '7582343517'
+    if key=='c83':return '7582428427'
+    if key in ('c76','c77','c78'):return '7582203851'
     if key in ('c73','c75'):return '7581560810'
     if key=='c74':return '7581443707'
     if key=='c72':return '7581357472'
@@ -58,5 +62,13 @@ CASES['c74']=('c74_tree_reference',600,730,CASES['c72'][3]+['c74_tree_reference'
 CASES['c73']=('c73_refiner_oracle',600,730,CASES['c67'][3]+['c73_refiner_oracle'])
 CASES['c75']=('c75_reciprocal_fa',420,550,CASES['c71'][3]+['c75_reciprocal_fa'])
 
+CASES['c76']=('c76_attention_roundoff',300,420,list(dict.fromkeys(CASES['c75'][3]+CASES['c74'][3]+['c76_attention_roundoff'])))
+CASES['c77']=('c77_decoder_source_pin',420,550,CASES['c70'][3]+['c77_decoder_source_pin'])
+CASES['c78']=('c78_short_refiner',600,730,CASES['c73'][3]+['wide_global_attention','c78_short_refiner'])
+
+CASES['c79']=('c79_centered_fa',600,730,CASES['c76'][3]+['c79_tik_softmax','c79_centered_fa'])
+CASES['c81']=('c81_deterministic_primary',420,550,CASES['c74'][3]+['c81_deterministic_primary'])
+CASES['c83']=('c83_wide_decoder',420,550,CASES['c77'][3]+['wide_global_attention','c83_wide_decoder'])
+
 def files(key):
-    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73') else ())
+    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83') else ())
