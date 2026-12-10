@@ -84,6 +84,7 @@ CASES['c85']=('c85_compensated_short',900,1040,CASES['c82'][3]+['c85_compensated
 CASES['c86']=('c86_qualified_block',300,420,CASES['c79'][3]+['c80_corrected_stack','c86_qualified_block'])
 CASES['c87']=('c87_conditioning_join',600,730,CASES['c84'][3]+['c87_conditioning_join'])
 
+CASES['c90']=('c90_fast_guard',300,420,CASES['c86'][3]+['c90_tik_guard','c90_fast_guard'])
 CASES['c89']=('c89_primary_join',900,1040,list(dict.fromkeys(CASES['c79'][3]+CASES['c85'][3]+['c80_corrected_stack','c89_primary_join'])))
 
 def files(key):
