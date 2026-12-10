@@ -12,7 +12,7 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key in ('c112','c116','c117','c118','c119','c121'):return 'e2e20261210'+key
+    if key in ('c112','c116','c117','c118','c119','c120','c121'):return 'e2e20261210'+key
     if key=='c114':return 'e2e20261210c112'
     if key in ('c113','c115'):return 'e2e20261210c113'
     if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
@@ -24,6 +24,7 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c120':return '7593036477'
     if key=='c121':return '7592384358'
     if key=='c119':return '7590979008'
     if key=='c118':return '7590473291'
@@ -155,6 +156,8 @@ CASES['c119']=('c119_native_update',2100,2240,CASES['c112'][3]+['c119_native_upd
 
 CASES['c121']=('c121_request_fused_steps',2100,2240,list(dict.fromkeys(CASES['c119'][3]+CASES['c113'][3]+['c121_request_fused_steps'])))
 
+CASES['c120']=('c120_video_temporal',2100,2240,CASES['c114'][3]+['c120_video_temporal'])
+
 def files(key):
     if key=='c121':return tuple(dict.fromkeys(files('c119')+files('c113')+('c121_request_fused_steps.py','c121-admission.json')))
     if key=='c119':return files('c112')+('c119_native_update.py','c119-admission.json')
@@ -166,5 +169,5 @@ def files(key):
     if key=='c110':return tuple(n+'.py' for n in names)+('c31_close_20261210.json','native_serve_progress_20261210.json','c110-ingress.json')
     lineage=('c89','c92','c100','c105','c109','c113')
     extra=tuple(f'{name}-admission.json' for name in lineage[:lineage.index(key)+1]) if key in lineage else ()
-    component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106','c111','c114','c115')
+    component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106','c111','c114','c115','c120')
     return tuple(n+'.py' for n in names)+extra+(('component-identities-323.json',) if component else ())
