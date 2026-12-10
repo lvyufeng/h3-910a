@@ -31,6 +31,10 @@ During each pass, 166,400 components were sampled against a full-key reference (
 
 Audited seconds per image: first **104.634/104.905**, last **104.513/104.670**. The full diagnostic used 107,244 limb-pair contractions split into 2,568,588 wide products. This is a correctness baseline, **not a speedup** over the numerically rejected C96 variant. Peak reservation 2,438,987,776 bytes. One readback SSH timed out; a read-only retry independently confirmed the original C102 receipt/gate `ff512403e20b00502f657f1993d8aeaa5202cb31709fa7c0c7026adf80ef38b9` / `0be54298f8f9879a599313882c5fcb92d222783a77a40272651802411a658aa1`. No model work was replayed.
 
+## What is still needed for a real request
+
+The [original native C31 request](native_serve_progress_20261210.json#L21-L35) used a red-fox prompt and seed 20261210; the [conditioning fixture](conditioning.py#L28) uses a seascape prompt. Reusing the PNG bytes does not make these the same request. A valid join must bind the actual incoming prompt/seed/images, observe the native noise, both sigma tables and the actual role clocks entering the model, and feed the matching text and anchor tensors without substituting C51 synthetic activations. A scheduler-setup call alone has no effective NFE. The isolated 4090 baseline still needs the corresponding independent trace and actual retrieved audio/video bytes. No scale-out before that single-worker comparison.
+
 ## Optimization attempts that did not qualify
 
 - **[C105 fused tail build rejected](ts58_c105_build_rejection_20261210.json)**. The target compiler rejected the generated FP32 subtraction operands at `h_sub(d,scores[g,:,:],w)` with “src0 and dst tensor should be the same step”. There was a real attempt and an original compiler log; the builder exited before writing a worker receipt. Read-only reconciliation found no object in the private cache and no surviving job. No fused kernel ran, no numerical comparison, no speed ratio, and no C107 enrollment. C100's passing dense implementation is unaffected. A distinct successor must fix the operand layout, then pass the same two independent references and all-word/poison controls.
