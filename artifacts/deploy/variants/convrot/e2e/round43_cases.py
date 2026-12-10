@@ -12,7 +12,7 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key=='c113':return 'e2e20261210c113'
+    if key in ('c113','c114','c115'):return 'e2e20261210c113'
     if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
     if key in ('c100','c102','c105','c106'):return 'e2e20261210c100'
     if key in ('c92','c95','c96','c101'):return 'e2e20261210c92'
@@ -22,6 +22,8 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c114':return '7588794651'
+    if key=='c115':return '7588795838'
     if key=='c113':return '7588452119'
     if key=='c110':return '7587652331'
     if key=='c111':return '7587653179'
@@ -130,10 +132,13 @@ CASES['c110']=('c110_native_setup',120,420,['c110_native_setup','c108_native_req
 
 CASES['c113']=('c113_full_fused_dit',1500,1640,CASES['c109'][3]+['c107_confirmed_dit','c113_full_fused_dit'])
 
+CASES['c114']=('c114_video_window',600,730,CASES['c103'][3]+['c114_video_window'])
+CASES['c115']=('c115_audio_repeat',900,1040,CASES['c111'][3]+['c115_audio_repeat'])
+
 def files(key):
     names=CASES[key][3]
     if key=='c110':return tuple(n+'.py' for n in names)+('c31_close_20261210.json','native_serve_progress_20261210.json','c110-ingress.json')
     lineage=('c89','c92','c100','c105','c109','c113')
     extra=tuple(f'{name}-admission.json' for name in lineage[:lineage.index(key)+1]) if key in lineage else ()
-    component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106','c111')
+    component = key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95','c101','c103','c106','c111','c114','c115')
     return tuple(n+'.py' for n in names)+extra+(('component-identities-323.json',) if component else ())
