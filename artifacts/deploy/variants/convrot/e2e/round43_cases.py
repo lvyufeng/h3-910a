@@ -12,13 +12,15 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key=='c92':return 'e2e20261210c92'
+    if key in ('c92','c95','c96','c100'):return 'e2e20261210c92'
     if key in ('c85','c86','c87','c89','c90','c91','c93','c94'):return 'e2e20261210c85'
     if key in ('c76','c77','c78','c79','c81','c82','c83','c84'):return 'e2e20261210c76'
     if key in ('c64','c68','c70','c71','c72','c73','c74','c75'):return 'e2e20261210c63'
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c95':return '7585513318'
+    if key=='c96':return '7585389292'
     if key=='c92':return '7585271213'
     if key in ('c93','c94'):return '7584784952'
     if key=='c91':return '7584580045'
@@ -95,7 +97,9 @@ CASES['c89']=('c89_primary_join',900,1040,list(dict.fromkeys(CASES['c79'][3]+CAS
 CASES['c94']=('c94_condition_entry',600,730,CASES['c91'][3]+['c94_condition_entry'])
 CASES['c93']=('c93_guard_witness',300,420,CASES['c90'][3]+['c93_guard_witness'])
 
+CASES['c96']=('c96_real_input',900,1040,CASES['c50'][3]+['c96_real_input'])
+CASES['c95']=('c95_decoder_split',420,550,CASES['c83'][3]+['c79_tik_softmax','c88_tik_decoder','c88_fused_decoder','c95_decoder_split'])
 CASES['c92']=('c92_certified_domain',900,1040,CASES['c89'][3]+['c92_certified_domain'])
 
 def files(key):
-    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('c89-admission.json','c92-admission.json') if key=='c92' else ('c89-admission.json',) if key=='c89' else ())+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94') else ())
+    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('c89-admission.json','c92-admission.json') if key=='c92' else ('c89-admission.json',) if key=='c89' else ())+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87','c91','c94','c95') else ())
