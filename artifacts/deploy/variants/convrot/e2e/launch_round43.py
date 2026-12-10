@@ -35,8 +35,10 @@ def main(key):
         prior=(E/'ts58_c84_20261210.json').read_bytes();r=json.loads(prior);h=hashlib.sha256(prior).hexdigest();old.need(h=='ea31dd4815780fff411aa57e09dc13399b164c7ff52f1d397c9ddd236664ee52' and r['disposition']=='PASS_SAMPLED_PROJECTION_ONLY' and r['candidate_repeat_different_bf16_words']==0,'wrong C84 independent control');env+=' H3_C84_RECEIPT_SHA256='+h
     if key in ('c91','c94'):
         prior=(E/'ts58_c87_20261210.json').read_bytes();h=hashlib.sha256(prior).hexdigest();old.need(h=='b35e1208b0a7e210b3e4449c731148c873f9c86d238ccdad9748d575e373ee46','wrong C87 control');env+=' H3_C87_RECEIPT_SHA256='+h
-    if key=='c96':
+    if key in ('c96','c102'):
         raw=(E/'ts58_c50_20261210.json').read_bytes();h=hashlib.sha256(raw).hexdigest();old.need(h=='4fb9b4495638d72f091a03b810d21013ab9b7bb624a77b6eede24d0bb7d34376' and json.loads(raw)['conv3d_witness']['matches_narrowed'] is True,'wrong original native conv witness');env='H3_C50_RECEIPT_SHA256='+h
+    if key=='c102':
+        raw=(E/'ts58_c96_20261210.json').read_bytes();h=hashlib.sha256(raw).hexdigest();old.need(h=='3c8eaf3aebecc710cf097dafbf902804dea31579c972cce70525dd05650df429' and json.loads(raw)['repeat_different_fp32_words']==dict(first=58,last=51),'wrong original C96');env+=' H3_C96_RECEIPT_SHA256='+h
     with tarfile.open(fileobj=payload,mode='w') as tf:
         for n in cases.files(key):
             p=SPECIAL.get(n,E/n if (E/n).is_file() else CV/n);old.need(p.resolve()==p and p.is_file() and (p.name==n or (n=='vae_decode_r124.py' and p==CV.parents[2]/'diagnostics/round124/NPU_vae_before124.py')) and n not in sources and (n.endswith('.py') or n=='component-identities-323.json' or (key in ('c89','c92','c100') and n=='c89-admission.json') or (key in ('c92','c100') and n=='c92-admission.json') or (key=='c100' and n=='c100-admission.json')),'unexpected source');data=p.read_bytes();old.need(0<len(data)<=131072,'source cap');sources[n]=hashlib.sha256(data).hexdigest();f=tarfile.TarInfo(n);f.size=len(data);f.mode=0o600;tf.addfile(f,io.BytesIO(data))

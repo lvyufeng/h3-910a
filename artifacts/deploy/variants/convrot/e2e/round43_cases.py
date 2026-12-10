@@ -12,7 +12,8 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key in ('c92','c95','c96','c100','c101','c102'):return 'e2e20261210c92'
+    if key in ('c100','c102'):return 'e2e20261210c100'
+    if key in ('c92','c95','c96','c101'):return 'e2e20261210c92'
     if key in ('c85','c86','c87','c89','c90','c91','c93','c94'):return 'e2e20261210c85'
     if key in ('c76','c77','c78','c79','c81','c82','c83','c84'):return 'e2e20261210c76'
     if key in ('c64','c68','c70','c71','c72','c73','c74','c75'):return 'e2e20261210c63'
@@ -20,8 +21,8 @@ def parent(key):
 
 def comment(key):
     if key=='c101':return '7585930174'
-    if key=='c102':return '7585830115'
-    if key=='c100':return '7585685823'
+    if key=='c102':return '7586374475'
+    if key=='c100':return '7586373676'
     if key=='c95':return '7585513318'
     if key=='c96':return '7585389292'
     if key=='c92':return '7585271213'
@@ -106,6 +107,7 @@ CASES['c92']=('c92_certified_domain',900,1040,CASES['c89'][3]+['c92_certified_do
 
 CASES['c101']=('c101_decoder_fast',420,550,CASES['c95'][3]+['c101_decoder_fast'])
 
+CASES['c102']=('c102_deterministic_pair',900,1040,CASES['c96'][3]+['c102_deterministic_pair'])
 CASES['c100']=('c100_tail_precision',1200,1340,CASES['c92'][3]+['c100_tail_precision'])
 
 def files(key):
