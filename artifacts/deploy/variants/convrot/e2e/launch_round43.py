@@ -1,0 +1,30 @@
+"""C50 lease: send only a declared small source/metadata manifest and admit one fresh attempt. Never replay a lost result."""
+import datetime as dt,hashlib,io,json,re,subprocess as sp,sys,tarfile
+from pathlib import Path
+import round43_cases as cases
+import launch_chain_diag as old
+CV=old.CV;E=CV/'e2e';SSH=old.SSH;REPO=old.REPO
+SPECIAL={'NPU_encoder_FP16_executed124.py':CV.parents[2]/'diagnostics/round124/NPU_encoder_FP16_executed124.py','component-identities-323.json':CV.parent/'fastvideo/release_metadata/component-identities-323.json'}
+
+def live(margin):
+    l=json.loads((Path.home()/'.local/share/ts-fleet-bridge/leases.json').read_bytes())['ts-58'];a,b=map(dt.datetime.fromisoformat,(l['claimed_at'],l['expires_at']));now=dt.datetime.now(dt.timezone.utc)
+    old.need((l['host'],l['note'],l['pool'])==('ts-58','#30:'+cases.PARENT,'dormant') and b-a==dt.timedelta(minutes=40) and a<=now<b-dt.timedelta(seconds=margin),'insufficient time or wrong lease');return l
+
+def main(key):
+    entry,seconds,margin,_=cases.CASES[key];rid='e2e20261210'+key;root=old.PREFIX+key;scope='convrot_ts58_card0_'+key;url=old.BASEURL+cases.comment(key);l=live(margin+30);dest=E/('ts58_'+key+'_20261210.json');old.need(not dest.exists(),'receipt already collected')
+    old.need(sp.check_output(['gh','api','repos/'+REPO+'/issues/comments/'+cases.comment(key),'--jq','.html_url']).decode().strip()==url,'bad registration');v=json.loads(sp.check_output(['gh','issue','view','30','--repo',REPO,'--json','state,projectItems,assignees']));old.need(v['state']=='OPEN' and any(p['login']=='lvyufeng' for p in v['assignees']) and any(p['status']['name']=='In Progress' and p['title']=='MiniMax-H3 910A 原模型优化' for p in v['projectItems']),'issue not admitted')
+    sources={};payload=io.BytesIO();env=''
+    if key=='c53':
+        raw=(E/'ts58_c52_20261210.json').read_bytes();old.need(json.loads(raw)['completed'] is True,'C52 did not pass');env='H3_C52_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()+' VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1'
+    with tarfile.open(fileobj=payload,mode='w') as tf:
+        for n in cases.files(key):
+            p=SPECIAL.get(n,E/n if (E/n).is_file() else CV/n);old.need(p.resolve()==p and p.is_file() and p.name==n and n not in sources and (n.endswith('.py') or n=='component-identities-323.json'),'unexpected source');data=p.read_bytes();old.need(0<len(data)<=131072,'source cap');sources[n]=hashlib.sha256(data).hexdigest();f=tarfile.TarInfo(n);f.size=len(data);f.mode=0o600;tf.addfile(f,io.BytesIO(data))
+    sp.run(SSH+[f'set -eu; test "$(hostname)" = ascend58; umask 077; mkdir -m 700 {root}; cd {root}; tar --keep-old-files -xf -'],input=payload.getvalue(),check=True,timeout=70)
+    py='/home/h3-variants-21-cpython-20261130/venv/bin/python';cy="import pathlib,time;print(pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),time.clock_gettime_ns(time.CLOCK_BOOTTIME))";utc=dt.datetime.now(dt.timezone.utc);clock=sp.check_output(SSH+[f'cd {root} && test "$(pwd -P)" = {root} && sha256sum --status -c - && {py} -I -B -c "{cy}"'],input=''.join(f'{h}  {n}\n' for n,h in sources.items()).encode(),timeout=25).decode().split();boot,ns=clock;old.need(re.fullmatch('[a-f0-9-]{36}',boot) and live(margin+8)==l,'stale handoff')
+    gate=dict(project_in_progress_verified=True,lease=l,scope=scope,run_id=rid,start_comment=url,sources=sources,clock=dict(controller_verified_at=utc.isoformat(),target_boot_id=boot,target_boottime_ns=int(ns)),cann_env_sha256='bbbda1c0f925b0e8673e8c83958d6bb333e0e7d3ed0eb389db1457d92b3c3b12',bridge_sha256='bd50d7005bf48e9a9a853c01750eaea4eefbb3e0f69abb2e7153aa7139e8b043')
+    cmd=f'''set -eu; umask 077; set -C; cd {root}; cat > execution-gate.json; mkdir -m 700 home tmp cache cann log extensions; printf '%s\\n' {rid} > launcher-started
+exec env -i {env} PATH=/usr/bin:/bin LC_ALL=C HOME={root}/home TMPDIR={root}/tmp XDG_CACHE_HOME={root}/cache ASCEND_CACHE_PATH={root}/cann ASCEND_WORK_PATH={root}/cann ASCEND_PROCESS_LOG_PATH={root}/log TORCH_EXTENSIONS_DIR={root}/extensions HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 TORCH_COMPILE_DISABLE=1 ASCEND_RT_VISIBLE_DEVICES=0 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 TBE_PARALLEL_COMPILER=1 timeout -k 10 {seconds} /bin/bash --noprofile --norc -c 'set -eo pipefail; sdk=/usr/local/Ascend/cann-9.2.0;rt=/home/h3-variants-437-copied-runtime;source "$sdk/set_env.sh";unset LD_PRELOAD ASCEND_CUSTOM_OPP_PATH ASCEND_VISIBLE_DEVICES;export ASCEND_RT_VISIBLE_DEVICES=0 PATH="{py.rsplit('/',1)[0]}:$PATH" PYTHONPATH="$rt/omni:$rt/site:$sdk/python/site-packages:$rt/compiler:$rt/fa${{PYTHONPATH:+:$PYTHONPATH}}";exec {py} -s -B {entry}.py --diagnostic' >log/native.log 2>&1'''
+    rc=sp.run(SSH+[cmd],input=json.dumps(gate).encode(),timeout=seconds+50).returncode;raw=sp.check_output(SSH+[f'cd {root}; test -f receipt.json && test ! -L receipt.json && test "$(stat -c %s receipt.json)" -lt 262144 && /bin/cat receipt.json'],timeout=25);r=json.loads(raw);old.need(r['run_id']==rid,'receipt mismatch')
+    with dest.open('xb') as f:f.write(raw)
+    print(json.dumps({k:r.get(k) for k in ('run_id','completed','phase','error')}));return rc
+if __name__=='__main__':sys.exit(main(sys.argv[1]))
