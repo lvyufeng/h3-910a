@@ -28,7 +28,7 @@ else:
     import c103_decoder_tile as tile
 
 fa, pin, need, sha = tile.fa, tile.pin, tile.need, tile.sha
-RUN, PARENT = 'e2e20261210c114', 'e2e20261210c113'
+RUN, PARENT = 'e2e20261210c114', 'e2e20261210c112'
 ROOT = Path('/home/h3-convrot-i8-'+RUN)
 BUDGET, MARGIN, CLEANUP_RESERVE = 600,730,20
 C103_ROOT = Path('/home/h3-convrot-i8-e2e20261210c103')
@@ -50,7 +50,7 @@ METHODS = ('split_tiles','_run_tile_tasks','decode','blend','tiled_decode')
 
 
 def registration(cases):
-    need('c114' in cases.CASES,'C114 fresh C113 lease/Issue case absent')
+    need('c114' in cases.CASES,'C114 fresh C112 lease/Issue case absent')
     files,comment=tuple(cases.files('c114')),cases.comment('c114')
     need(cases.CASES['c114'][:3]==('c114_video_window',BUDGET,MARGIN) and cases.parent('c114')==PARENT
          and set(files)==MANIFEST and len(files)==len(MANIFEST) and re.fullmatch('[1-9][0-9]{0,15}',comment)

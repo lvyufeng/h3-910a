@@ -13,7 +13,8 @@ CASES={
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
     if key in ('c112','c116'):return 'e2e20261210'+key
-    if key in ('c113','c114','c115'):return 'e2e20261210c113'
+    if key=='c114':return 'e2e20261210c112'
+    if key in ('c113','c115'):return 'e2e20261210c113'
     if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
     if key in ('c100','c102','c105','c106'):return 'e2e20261210c100'
     if key in ('c92','c95','c96','c101'):return 'e2e20261210c92'
@@ -25,7 +26,7 @@ def parent(key):
 def comment(key):
     if key=='c116':return '7589471778'
     if key=='c112':return '7589105055'
-    if key=='c114':return '7588794651'
+    if key=='c114':return '7590202630'
     if key=='c115':return '7588795838'
     if key=='c113':return '7588452119'
     if key=='c110':return '7587652331'
