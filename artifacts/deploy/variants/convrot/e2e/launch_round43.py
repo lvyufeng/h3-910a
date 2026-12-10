@@ -14,7 +14,7 @@ def main(key):
     entry,seconds,margin,_=cases.CASES[key];rid='e2e20261210'+key;root=old.PREFIX+key;scope='convrot_ts58_card0_'+key;url=old.BASEURL+cases.comment(key);l=live(margin+30,key);dest=E/('ts58_'+key+'_20261210.json');old.need(not dest.exists(),'receipt already collected')
     old.need(sp.check_output(['gh','api','repos/'+REPO+'/issues/comments/'+cases.comment(key),'--jq','.html_url']).decode().strip()==url,'bad registration');v=json.loads(sp.check_output(['gh','issue','view','30','--repo',REPO,'--json','state,projectItems,assignees']));old.need(v['state']=='OPEN' and any(p['login']=='lvyufeng' for p in v['assignees']) and any(p['status']['name']=='In Progress' and p['title']=='MiniMax-H3 910A 原模型优化' for p in v['projectItems']),'issue not admitted')
     sources={};payload=io.BytesIO();env=''
-    encoder62=key in ('c62','c67','c73','c78','c84','c87','c91')
+    encoder62=key in ('c62','c67','c73','c78','c84','c87','c91','c94')
     if key in ('c53','c56','c59') or encoder62:
         raw=(E/'ts58_c52_20261210.json').read_bytes();old.need(json.loads(raw)['completed'] is True,'C52 did not pass');env='H3_C52_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()+' VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1'
     if key in ('c56','c59') or encoder62:
@@ -23,17 +23,17 @@ def main(key):
         raw=(E/'ts58_c56_20261210.json').read_bytes();prior=json.loads(raw);old.need(prior['payloads_verified'] is True and prior['completed'] is False and '161002' in prior['error'] and prior['phase']=='encode_ids','missing actual C56 rejection');env+=' H3_C56_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()
     if encoder62:
         a=(E/'ts58_c59_20261210.json').read_bytes();b=(E/'ts58_c61_20261210.json').read_bytes();prior=json.loads(a);gate=json.loads(b);old.need(prior['completed'] is False and prior['error']=='causal GQA witness failed' and gate['completed'] is gate['candidate_passed'] is True and gate['c59_receipt_sha256']==hashlib.sha256(a).hexdigest(),'unverified C61 causal control');env+=' H3_C59_RECEIPT_SHA256='+hashlib.sha256(a).hexdigest()+' H3_C61_RECEIPT_SHA256='+hashlib.sha256(b).hexdigest()
-    if key in ('c67','c73','c78','c84','c87','c91'):
+    if key in ('c67','c73','c78','c84','c87','c91','c94'):
         raw=(E/'ts58_c62_20261210.json').read_bytes();r=json.loads(raw);old.need(r['completed'] is False and r['wide_attention']['vision_done']==54 and r['blocks_completed']=={'vision':list(range(27)),'text':[]} and r['callback_location'][-1].endswith(':forward:513'),'need actual C62 language RoPE failure');env+=' H3_C62_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()
-    if key in ('c73','c78','c84','c87','c91'):
+    if key in ('c73','c78','c84','c87','c91','c94'):
         dr=(E/'ts58_c65_20261210.json').read_bytes();en=(E/'ts58_c67_20261210.json').read_bytes();old.need(json.loads(dr)['disposition']=='REJECT_FOR_PROMOTION' and json.loads(en)['phase']=='actual_encoder_and_refiner_complete','missing C65/C67 control');env+=' H3_C65_RECEIPT_SHA256='+hashlib.sha256(dr).hexdigest()+' H3_C67_RECEIPT_SHA256='+hashlib.sha256(en).hexdigest()
-    if key in ('c78','c84','c87','c91'):
+    if key in ('c78','c84','c87','c91','c94'):
         prior=(E/'ts58_c73_20261210.json').read_bytes();r=json.loads(prior);old.need(r['disposition']=='REJECT_FOR_PROMOTION' and r['attention_oracles']['1']['checks']['normal']['violations']==11,'missing actual C73 error');env+=' H3_C73_RECEIPT_SHA256='+hashlib.sha256(prior).hexdigest()
-    if key in ('c84','c87','c91'):
+    if key in ('c84','c87','c91','c94'):
         prior=(E/'ts58_c78_20261210.json').read_bytes();r=json.loads(prior);old.need(r['completed'] is False and r['error']=='upstream station drift before attention' and all(r['passes']['first']['refiner']['candidate_attention'][i]['passed'] for i in ('0','1')),'wrong C78 stop condition');env+=' H3_C78_RECEIPT_SHA256='+hashlib.sha256(prior).hexdigest()
-    if key in ('c87','c91'):
+    if key in ('c87','c91','c94'):
         prior=(E/'ts58_c84_20261210.json').read_bytes();r=json.loads(prior);h=hashlib.sha256(prior).hexdigest();old.need(h=='ea31dd4815780fff411aa57e09dc13399b164c7ff52f1d397c9ddd236664ee52' and r['disposition']=='PASS_SAMPLED_PROJECTION_ONLY' and r['candidate_repeat_different_bf16_words']==0,'wrong C84 independent control');env+=' H3_C84_RECEIPT_SHA256='+h
-    if key=='c91':
+    if key in ('c91','c94'):
         prior=(E/'ts58_c87_20261210.json').read_bytes();h=hashlib.sha256(prior).hexdigest();old.need(h=='b35e1208b0a7e210b3e4449c731148c873f9c86d238ccdad9748d575e373ee46','wrong C87 control');env+=' H3_C87_RECEIPT_SHA256='+h
     with tarfile.open(fileobj=payload,mode='w') as tf:
         for n in cases.files(key):
