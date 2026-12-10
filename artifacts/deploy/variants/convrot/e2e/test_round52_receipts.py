@@ -25,4 +25,11 @@ class Round52(unittest.TestCase):
             for k in ('tree','vector'):self.assertTrue(r[k]['passed']);self.assertEqual((r[k]['words'],r[k]['violations']),(3328,0))
         self.assertEqual(last,w['last_live_sha256']);self.assertEqual((w['video']['shape'],w['audio']['shape']),([11200,96],[356,32]));self.assertEqual((w['video']['sha256'],w['audio']['sha256']),('11ccee8f71bafdbf48acbb56c166e21f40f3dd95b6259156588efb898a15e404','c7aec4cceb07e8878b84db577b2a1971d2c4ea4e8405c16a172b5566b21579bd'));self.assertTrue(all(w[k]['finite'] and w[k]['dtype']=='FP32' for k in ('video','audio')))
 
+    def test_original_spatial_window(self):
+        z=original('c114','e1f81a24086aa7a43f75ace064ff6b2511f6adb5243fc9349177bdd86f60ba39');w=z['spatial_walk'];out=w['native_window_output'];self.assertTrue(z['completed'] and z['runtime']['process_math_modes_restored'] and z['original_flash_hook_restored'] and z['native_methods_restored'] and z['residency']['restored']);self.assertEqual(z['phase'],'eight_original_tiles_native_blend_crop_return');self.assertFalse(z['full_clip'] or z['audio_decoded'] or z['temporal_stitching_or_trim'] or z['window_outputs_exported']);self.assertTrue(out['finite'] and out['nonzero']);self.assertEqual((out['shape'],out['elements']),([1,3,28,448,800],30105600));self.assertEqual(w['actual_tile_indices'],list(range(8)));self.assertEqual(w['actual_qualified_sites'],288);self.assertIsNone(w['first_failed_site']);self.assertEqual((w['native_crop_proof']['checked_words'],w['native_crop_proof']['different_words']),(30105600,0));self.assertEqual(len(w['native_blends']),10);self.assertTrue(all(v['passed'] and v['midpoint_word_differences']==v['first_line_word_differences']==v['unchanged_body_word_differences']==0 for v in w['native_blends']))
+        for tile in w['tiles']:
+            self.assertEqual(tile['blocks_completed'],list(range(36)));self.assertEqual(len(tile['sites']),36)
+            for s in tile['sites'].values():
+                self.assertTrue(s['passed']);self.assertEqual(s['half_word_differences'],[0]*4);self.assertEqual(s['lse_word_differences'],[0]*4);self.assertEqual(s['actual_keys'],1797);self.assertLessEqual(max(s['max_abs_each_ref']),2**-9)
+
 if __name__=='__main__':unittest.main()
