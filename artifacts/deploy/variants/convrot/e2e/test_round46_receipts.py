@@ -25,6 +25,11 @@ class Round46(unittest.TestCase):
             else:self.assertEqual(a['full_live_analytic_violations'],0)
     def test_immutable_banks_drift_even_without_poison(self):
         r=load('c81');self.assertTrue(r['unchanged_QKV']);self.assertFalse(r['completed'] or r['clean_repeat_pass'] or r['clean_to_poison_pass']);a=r['full_passes']['clean_repeat'];self.assertEqual((a['oracle']['violations'],a['output_words']['regions']['live']['different'],a['output_words']['regions']['live']['max_ulp']),(0,6010,1));self.assertTrue(all(z['denominator_words']['all_words_match'] for z in r['full_passes'].values()))
+    def test_actual_decoder_reaches_half_floor_but_full_poison_fails(self):
+        r=load('c83');a=r['actual_first_attention'];self.assertTrue(a['candidate_checks_complete']);self.assertFalse(a['sampled_attention_passed'] or r['completed'] or r['decoder_enrolled']);rows=a['candidate_runs'];self.assertEqual([rows[m]['full_live_half_word_differences_vs_clean'] for m in ('clean','poison_tail','restored')],[0,1,0]);
+        for row in rows.values():
+            for k in ('strict_c77_metrics','independent_tree_metrics'):
+                z=row[k];self.assertTrue(z['passed']);self.assertEqual((z['sampled_components'],z['abs_violations'],z['nearest_half_floor_above_cap']),(768,0,0));self.assertLessEqual(z['max_abs'],0.001953125)
     def test_projection_does_not_require_the_historical_output_as_truth(self):
         r=load('c84');self.assertEqual(r['disposition'],'PASS_SAMPLED_PROJECTION_ONLY');self.assertEqual((r['compared_bf16_words'],r['candidate_repeat_different_bf16_words'],r['old_new_different_bf16_words']),(3945984,0,820));self.assertEqual(r['legs']['candidate']['output'],r['legs']['repeat']['output']);self.assertEqual(r['actual_hidden']['words_sha256'],load('c78')['actual_hidden']['words_sha256']);self.assertTrue(all(len(r['legs'][s]['anchors'])==37 and all(a['passed'] and a['nearest_unambiguous'] and a['word_match'] for a in r['legs'][s]['anchors']) for s in ('candidate','repeat')))
     def test_partial_short_stack_not_a_qualification(self):
