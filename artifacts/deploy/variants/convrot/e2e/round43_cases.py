@@ -12,9 +12,15 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
+    if key in ('c64','c68','c70','c71','c72','c73','c74','c75'):return 'e2e20261210c63'
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key in ('c73','c75'):return '7581560810'
+    if key=='c74':return '7581443707'
+    if key=='c72':return '7581357472'
+    if key in ('c70','c71'):return '7581257942'
+    if key in ('c64','c68'):return '7581079151'
     if key in ('c57','c59'):return '7580053496'
     if key=='c65':return '7580541203'
     if key=='c67':return '7580610050'
@@ -40,5 +46,17 @@ CASES['c62']=('c62_encoder',900,1040,CASES['c59'][3]+['c61_causal_gate','c62_enc
 CASES['c65']=('c65_global_fa_oracle',300,420,CASES['c57'][3]+['c65_global_fa_oracle'])
 CASES['c67']=('c67_encoder',600,730,CASES['c62'][3]+['c67_encoder'])
 
+CASES['c64']=('c64_fenced_decode_fa',300,420,CASES['c58'][3]+['c64_fenced_decode_fa'])
+CASES['c68']=('c68_wide_global',600,730,CASES['c65'][3]+['wide_global_attention','c68_wide_global'])
+
+CASES['c72']=('c72_stable_reference',600,730,CASES['c68'][3]+['c72_stable_reference'])
+CASES['c70']=('c70_fenced_decoder_fa',420,550,CASES['c64'][3]+['fa_plain_scratch','decode_av','vae_decode_r124','c70_fenced_decoder_fa'])
+CASES['c71']=('c71_raw_primary',300,420,CASES['c65'][3]+['c58_decode_fa','c64_fenced_decode_fa','c71_raw_primary'])
+
+CASES['c74']=('c74_tree_reference',600,730,CASES['c72'][3]+['c74_tree_reference'])
+
+CASES['c73']=('c73_refiner_oracle',600,730,CASES['c67'][3]+['c73_refiner_oracle'])
+CASES['c75']=('c75_reciprocal_fa',420,550,CASES['c71'][3]+['c75_reciprocal_fa'])
+
 def files(key):
-    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67') else ())
+    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73') else ())

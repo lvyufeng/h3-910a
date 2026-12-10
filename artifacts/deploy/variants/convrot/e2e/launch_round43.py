@@ -4,7 +4,7 @@ from pathlib import Path
 import round43_cases as cases
 import launch_chain_diag as old
 CV=old.CV;E=CV/'e2e';SSH=old.SSH;REPO=old.REPO
-SPECIAL={'NPU_encoder_FP16_executed124.py':CV.parents[2]/'diagnostics/round124/NPU_encoder_FP16_executed124.py','component-identities-323.json':CV.parent/'fastvideo/release_metadata/component-identities-323.json'}
+SPECIAL={'vae_decode_r124.py':CV.parents[2]/'diagnostics/round124/NPU_vae_before124.py','NPU_encoder_FP16_executed124.py':CV.parents[2]/'diagnostics/round124/NPU_encoder_FP16_executed124.py','component-identities-323.json':CV.parent/'fastvideo/release_metadata/component-identities-323.json'}
 
 def live(margin,key):
     l=json.loads((Path.home()/'.local/share/ts-fleet-bridge/leases.json').read_bytes())['ts-58'];a,b=map(dt.datetime.fromisoformat,(l['claimed_at'],l['expires_at']));now=dt.datetime.now(dt.timezone.utc)
@@ -14,7 +14,7 @@ def main(key):
     entry,seconds,margin,_=cases.CASES[key];rid='e2e20261210'+key;root=old.PREFIX+key;scope='convrot_ts58_card0_'+key;url=old.BASEURL+cases.comment(key);l=live(margin+30,key);dest=E/('ts58_'+key+'_20261210.json');old.need(not dest.exists(),'receipt already collected')
     old.need(sp.check_output(['gh','api','repos/'+REPO+'/issues/comments/'+cases.comment(key),'--jq','.html_url']).decode().strip()==url,'bad registration');v=json.loads(sp.check_output(['gh','issue','view','30','--repo',REPO,'--json','state,projectItems,assignees']));old.need(v['state']=='OPEN' and any(p['login']=='lvyufeng' for p in v['assignees']) and any(p['status']['name']=='In Progress' and p['title']=='MiniMax-H3 910A 原模型优化' for p in v['projectItems']),'issue not admitted')
     sources={};payload=io.BytesIO();env=''
-    encoder62=key in ('c62','c67')
+    encoder62=key in ('c62','c67','c73')
     if key in ('c53','c56','c59') or encoder62:
         raw=(E/'ts58_c52_20261210.json').read_bytes();old.need(json.loads(raw)['completed'] is True,'C52 did not pass');env='H3_C52_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()+' VLLM_OMNI_910A_TE_DTYPE=fp16 VLLM_OMNI_910A_TEXT_HF_MATH=1'
     if key in ('c56','c59') or encoder62:
@@ -23,11 +23,13 @@ def main(key):
         raw=(E/'ts58_c56_20261210.json').read_bytes();prior=json.loads(raw);old.need(prior['payloads_verified'] is True and prior['completed'] is False and '161002' in prior['error'] and prior['phase']=='encode_ids','missing actual C56 rejection');env+=' H3_C56_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()
     if encoder62:
         a=(E/'ts58_c59_20261210.json').read_bytes();b=(E/'ts58_c61_20261210.json').read_bytes();prior=json.loads(a);gate=json.loads(b);old.need(prior['completed'] is False and prior['error']=='causal GQA witness failed' and gate['completed'] is gate['candidate_passed'] is True and gate['c59_receipt_sha256']==hashlib.sha256(a).hexdigest(),'unverified C61 causal control');env+=' H3_C59_RECEIPT_SHA256='+hashlib.sha256(a).hexdigest()+' H3_C61_RECEIPT_SHA256='+hashlib.sha256(b).hexdigest()
-    if key=='c67':
+    if key in ('c67','c73'):
         raw=(E/'ts58_c62_20261210.json').read_bytes();r=json.loads(raw);old.need(r['completed'] is False and r['wide_attention']['vision_done']==54 and r['blocks_completed']=={'vision':list(range(27)),'text':[]} and r['callback_location'][-1].endswith(':forward:513'),'need actual C62 language RoPE failure');env+=' H3_C62_RECEIPT_SHA256='+hashlib.sha256(raw).hexdigest()
+    if key=='c73':
+        dr=(E/'ts58_c65_20261210.json').read_bytes();en=(E/'ts58_c67_20261210.json').read_bytes();old.need(json.loads(dr)['disposition']=='REJECT_FOR_PROMOTION' and json.loads(en)['phase']=='actual_encoder_and_refiner_complete','missing C65/C67 control');env+=' H3_C65_RECEIPT_SHA256='+hashlib.sha256(dr).hexdigest()+' H3_C67_RECEIPT_SHA256='+hashlib.sha256(en).hexdigest()
     with tarfile.open(fileobj=payload,mode='w') as tf:
         for n in cases.files(key):
-            p=SPECIAL.get(n,E/n if (E/n).is_file() else CV/n);old.need(p.resolve()==p and p.is_file() and p.name==n and n not in sources and (n.endswith('.py') or n=='component-identities-323.json'),'unexpected source');data=p.read_bytes();old.need(0<len(data)<=131072,'source cap');sources[n]=hashlib.sha256(data).hexdigest();f=tarfile.TarInfo(n);f.size=len(data);f.mode=0o600;tf.addfile(f,io.BytesIO(data))
+            p=SPECIAL.get(n,E/n if (E/n).is_file() else CV/n);old.need(p.resolve()==p and p.is_file() and (p.name==n or (n=='vae_decode_r124.py' and p==CV.parents[2]/'diagnostics/round124/NPU_vae_before124.py')) and n not in sources and (n.endswith('.py') or n=='component-identities-323.json'),'unexpected source');data=p.read_bytes();old.need(0<len(data)<=131072,'source cap');sources[n]=hashlib.sha256(data).hexdigest();f=tarfile.TarInfo(n);f.size=len(data);f.mode=0o600;tf.addfile(f,io.BytesIO(data))
     sp.run(SSH+[f'set -eu; test "$(hostname)" = ascend58; umask 077; mkdir -m 700 {root}; cd {root}; tar --keep-old-files -xf -'],input=payload.getvalue(),check=True,timeout=70)
     py='/home/h3-variants-21-cpython-20261130/venv/bin/python';cy="import pathlib,time;print(pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),time.clock_gettime_ns(time.CLOCK_BOOTTIME))";utc=dt.datetime.now(dt.timezone.utc);clock=sp.check_output(SSH+[f'cd {root} && test "$(pwd -P)" = {root} && sha256sum --status -c - && {py} -I -B -c "{cy}"'],input=''.join(f'{h}  {n}\n' for n,h in sources.items()).encode(),timeout=25).decode().split();boot,ns=clock;old.need(re.fullmatch('[a-f0-9-]{36}',boot) and live(margin+8,key)==l,'stale handoff')
     gate=dict(project_in_progress_verified=True,lease=l,scope=scope,run_id=rid,start_comment=url,sources=sources,clock=dict(controller_verified_at=utc.isoformat(),target_boot_id=boot,target_boottime_ns=int(ns)),cann_env_sha256='bbbda1c0f925b0e8673e8c83958d6bb333e0e7d3ed0eb389db1457d92b3c3b12',bridge_sha256='bd50d7005bf48e9a9a853c01750eaea4eefbb3e0f69abb2e7153aa7139e8b043')
