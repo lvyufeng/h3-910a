@@ -29,5 +29,8 @@ def guard(root, key, scope, comment, names, margin):
     return valid
 
 def c44_guard(root):return guard(root,'c44','convrot_ts58_card0_dit_io','7578324941',C44,420)
+def c49_guard(root):return guard(root,'c49','convrot_ts58_card0_verified_pair','7578921632',C44+['condition_c49','conditioning','packed_fl2va','_lzma'],420)
+def c48_guard(root):return guard(root,'c48','convrot_ts58_card0_immutable_transients','7578789188',BASE+['chain_c43','layer_staging','real_block_c39','fa910a','host_pack_cache','lease_guard','cached_c46','immutable_pack_cache','immutable_c48'],730)
+def c47_guard(root):return guard(root,'c47','convrot_ts58_card0_conditioning','7578696187',['lease_guard','run_i8_micro','_lzma','condition_c47','conditioning'],420)
 def c46_guard(root):return guard(root,'c46','convrot_ts58_card0_cached_transients','7578593244',BASE+['chain_c43','layer_staging','real_block_c39','fa910a','host_pack_cache','lease_guard','cached_c46'],730)
 def c45_guard(root):return guard(root,'c45','convrot_ts58_card0_coupled_forward','7578526030',C45,730)

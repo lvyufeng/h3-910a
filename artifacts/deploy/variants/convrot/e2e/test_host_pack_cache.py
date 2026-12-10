@@ -33,10 +33,16 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(m[:],golden); m[:2]=b'xx'  # deliberate MAP_PRIVATE mutation
         try:
             c.transfer('k',(n,k),read,put); ent=c.entries['k']; self.assertEqual((ent.source_sha256,ent.packed_sha256),(sha(buf),sha(golden)))
-            with self.assertRaises(OSError) as error: os.pwrite(ent.fd,b'X',0)
-            self.assertEqual(error.exception.errno,errno.EPERM)
             c.transfer('k',(n,k),read,put)
             self.assertEqual((c.bytes,c.misses,c.hits,c.hit_bytes),(len(buf),1,1,len(buf)));read.assert_called_once()
+            # A rejected pwrite can still change timestamps on some kernels.
+            # Test normal reuse first, then denial; don't require the identity
+            # guard to accept a post-tamper stamp even if data remained sealed.
+            with self.assertRaises(OSError) as error: os.pwrite(ent.fd,b'X',0)
+            self.assertEqual(error.exception.errno,errno.EPERM)
+            self.assertEqual(os.pread(ent.fd,len(golden),0),golden)
+            if mod.ls.bp.rq._file_stamp(os.fstat(ent.fd))!=ent.stamp:
+                with self.assertRaisesRegex(ValueError,'identity lost'): c.transfer('k',(n,k),read,put)
         finally: c.close()
         self.assertFalse(c.entries);self.assertEqual(c.bytes,0)
         with self.assertRaises(OSError): os.fstat(ent.fd)

@@ -17,6 +17,9 @@ BASE=['e2e/real_block_c39.py','e2e/layer_staging.py','e2e/block_projections.py',
 CORE=BASE[2:-1]
 CASES={'c43':('chain_c43.py','convrot_ts58_card0_chain50','7578324941',600,730,BASE+['e2e/chain_c43.py']),
        'c44':('dit_io.py','convrot_ts58_card0_dit_io','7578324941',300,420,CORE+['e2e/dit_io.py','e2e/lease_guard.py']),
+       'c49':('condition_c49.py','convrot_ts58_card0_verified_pair','7578921632',300,420,CORE+['e2e/dit_io.py','e2e/lease_guard.py','e2e/condition_c49.py','e2e/_lzma.py','e2e/conditioning.py','e2e/packed_fl2va.py']),
+       'c48':('immutable_c48.py','convrot_ts58_card0_immutable_transients','7578789188',600,730,BASE+['e2e/chain_c43.py','e2e/host_pack_cache.py','e2e/lease_guard.py','e2e/cached_c46.py','e2e/immutable_pack_cache.py','e2e/immutable_c48.py']),
+       'c47':('condition_c47.py','convrot_ts58_card0_conditioning','7578696187',300,420,['e2e/lease_guard.py','run_i8_micro.py','e2e/_lzma.py','e2e/condition_c47.py','e2e/conditioning.py']),
        'c46':('cached_c46.py','convrot_ts58_card0_cached_transients','7578593244',600,730,BASE+['e2e/chain_c43.py','e2e/host_pack_cache.py','e2e/lease_guard.py','e2e/cached_c46.py']),
        'c45':('coupled_c45.py','convrot_ts58_card0_coupled_forward','7578526030',600,730,BASE+['e2e/chain_c43.py','e2e/dit_io.py','e2e/lease_guard.py','e2e/coupled_c45.py'])}
 
