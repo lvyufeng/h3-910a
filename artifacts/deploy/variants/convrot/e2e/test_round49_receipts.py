@@ -35,6 +35,19 @@ class Round49(unittest.TestCase):
                 else:r['generation_nfe']=1
                 with self.assertRaises(ValueError):ev.summarize_tail(r,neg)
 
+    def test_real_pair_requires_four_encodes_and_all_trace_boundaries(self):
+        r=load('c102','ff512403e20b00502f657f1993d8aeaa5202cb31709fa7c0c7026adf80ef38b9')
+        self.assertTrue(r['completed']);out=ev.summarize_pair(r)
+        self.assertEqual(out['repeat_different_fp32_words'],{'first':0,'last':0})
+        self.assertEqual(set(out['trace_counts'].values()),{279})
+        self.assertEqual(r['published_pair_sha256'],'8e23bca8258e78a3c1788f0e6bf1514f699b6d0f3e18594691caf326f7ecff9f')
+        r['trace_drift']['first']['different_outputs']=1
+        with self.assertRaises(ValueError):ev.summarize_pair(r)
+
+    def test_compiler_rejection_is_not_a_kernel_and_audio_failure_is_not_a_decode(self):
+        d=json.loads((HERE/'ts58_c105_build_rejection_20261210.json').read_bytes());self.assertTrue(d['attempt_marker_present']);self.assertFalse(d['worker_receipt_present'] or d['object_in_private_build_cache'] or d['candidate_speed_measured']);self.assertEqual(d['compiler_error'],'src0 and dst tensor should be the same step')
+        r=load('c106','9870130fdd4fb8dcb879e9d497f752b22279b7232f20f69656efdef3a1fd88ce');self.assertEqual(r['verified_audio_objects'],13);self.assertFalse(r['completed'] or r['weight_loaded']);self.assertTrue(r['runtime']['process_math_modes_restored']);self.assertIn('Conv2D',r['native_controls']['conv1d']['groups1_activation']['error']);self.assertNotIn('original_pcm',r)
+
     def test_partial_pass_is_not_two_full_passes(self):
         r=load('c100',C100);del r['walks']['repeat'];neg=load('c92',C92)
         with self.assertRaises(ValueError):ev.summarize_tail(r,neg)
