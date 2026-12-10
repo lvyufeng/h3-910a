@@ -12,11 +12,13 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
+    if key in ('c85','c86','c87'):return 'e2e20261210c85'
     if key in ('c76','c77','c78','c79','c81','c82','c83','c84'):return 'e2e20261210c76'
     if key in ('c64','c68','c70','c71','c72','c73','c74','c75'):return 'e2e20261210c63'
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key in ('c85','c86','c87'):return '7584226907'
     if key in ('c79','c81'):return '7582343517'
     if key=='c82':return '7582721294'
     if key=='c84':return '7582556348'
@@ -76,5 +78,9 @@ CASES['c82']=('c82_small_stack',900,1040,CORE+BASE+'chain_c43 real_block_c39 lon
 
 CASES['c84']=('c84_condition_projection',600,730,CASES['c78'][3]+['c84_condition_projection'])
 
+CASES['c85']=('c85_compensated_short',900,1040,CASES['c82'][3]+['c85_compensated_short'])
+CASES['c86']=('c86_qualified_block',300,420,CASES['c79'][3]+['c80_corrected_stack','c86_qualified_block'])
+CASES['c87']=('c87_conditioning_join',600,730,CASES['c84'][3]+['c87_conditioning_join'])
+
 def files(key):
-    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84') else ())
+    names=CASES[key][3];return tuple(n+'.py' for n in names)+(('component-identities-323.json',) if key in ('c52','c53','c56','c59','c62','c67','c70','c73','c77','c78','c83','c84','c87') else ())
