@@ -12,7 +12,7 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key in ('c112','c116'):return 'e2e20261210'+key
+    if key in ('c112','c116','c117','c118'):return 'e2e20261210'+key
     if key=='c114':return 'e2e20261210c112'
     if key in ('c113','c115'):return 'e2e20261210c113'
     if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
@@ -24,6 +24,8 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c118':return '7590473291'
+    if key=='c117':return '7590474293'
     if key=='c116':return '7589471778'
     if key=='c112':return '7589105055'
     if key=='c114':return '7590202630'
@@ -144,7 +146,12 @@ CASES['c112']=('c112_local_first_forward',1800,1940,list(dict.fromkeys(CASES['c9
 
 CASES['c116']=('c116_lean_fused_guard',1500,1640,list(dict.fromkeys(CASES['c113'][3]+CASES['c93'][3]+['c97_warm_dit','c116_lean_fused_guard'])))
 
+CASES['c117']=('c117_head_deltas',900,1040,CASES['c113'][3]+['c117_head_deltas'])
+CASES['c118']=('c118_fused_pack_cache',1800,1940,list(dict.fromkeys(CASES['c113'][3]+['cached_c46','host_pack_cache','immutable_pack_cache','c118_fused_pack_cache'])))
+
 def files(key):
+    if key=='c117':return files('c113')+('c117_head_deltas.py','c117-admission.json')
+    if key=='c118':return tuple(dict.fromkeys(files('c113')+('cached_c46.py','host_pack_cache.py','immutable_pack_cache.py','c118_fused_pack_cache.py','c118-admission.json')))
     if key=='c116':return tuple(dict.fromkeys(files('c113')+files('c93')+('c97_warm_dit.py','c116_lean_fused_guard.py','c116-admission.json')))
     if key=='c112':return tuple(dict.fromkeys(files('c94')+files('c100')+files('c102')+tuple(k+'.py' for k in _C112_EXTRA)+('c112-admission.json',)))
     names=CASES[key][3]
