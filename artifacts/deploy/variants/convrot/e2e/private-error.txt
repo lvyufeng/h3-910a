@@ -1,0 +1,32 @@
+Traceback (most recent call last):
+  File "/home/h3-convrot-i8-e2e20261210c123/c123_native_prefix.py", line 228, in main
+    warnings.filterwarnings('error',message=r'(?is).*(fallback|fall\s*back|not.*supported).*CPU.*');c.with_checked_runtime(r['runtime'],c.SDK.resolve(strict=True),lambda t,n,p,k,l,lib:measure(t,n,lib,auth,ctrl,h,r,save,deadline,begin))
+                                                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/run_i8_micro.py", line 713, in with_checked_runtime
+    run_cases(torch, torch_npu, plat, tik, llvm, native_bridge())
+  File "/home/h3-convrot-i8-e2e20261210c123/c123_native_prefix.py", line 228, in <lambda>
+    warnings.filterwarnings('error',message=r'(?is).*(fallback|fall\s*back|not.*supported).*CPU.*');c.with_checked_runtime(r['runtime'],c.SDK.resolve(strict=True),lambda t,n,p,k,l,lib:measure(t,n,lib,auth,ctrl,h,r,save,deadline,begin))
+                                                                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/c123_native_prefix.py", line 210, in measure
+    full,ret=walk(t,npu,lib,auth,st,io,disp,handles,i,rows,cap,media,md,clocks,prior['walk'] if prior else None,detail);r['actual_positive_model_returns']+=1;seen={k:sum(z['backend']==k for z in detail['layers']) for k in ('sealed-C79','sealed-C109-dual-limb',fused.q100.BACKEND)};need(seen==counts(i) and sum('poison_o_sha256' in z for z in detail['layers'])==(0 if i<2 else 50),'unexpected routing/count');row['walk']={k:v for k,v in detail.items() if k!='layers'};row['walk']['consumed_attention']=seen;row['walk']['poison_launches']=0 if i<2 else 50
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/c123_native_prefix.py", line 166, in walk
+    with st.layer(i) as layer:y,_,ct=core.lb._once(t,layer,x,*aux,att,tile=1024,collect=False,poison=False)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/long_block.py", line 118, in _once
+    torch.npu.synchronize();attn=global_attention(*banks,n_pad=m-live);torch.npu.synchronize();banks.clear()
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/c123_native_prefix.py", line 165, in att
+    need('domain' not in z and tuple(disp.calls[at:])==core.KERNEL_ORDER[:13],'duplicate or premature attention');return attention(t,op,step,i,q,k,v,n_pad,z)
+                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/c123_native_prefix.py", line 128, in attention
+    s=fused.domain(op,q,k,v,pad,row);backend=row['backend']=route(step,i);need(op.guard() and row['domain']['certified'],'expired or uncertified attention');refs=prev.full_refs(t,q,k,v)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/c107_confirmed_dit.py", line 85, in domain
+    t=op.t;need(n_pad==2 and op.guard() and all(x.shape==core.raw.G.shape and x.device==t.device('npu:0') and x.dtype==t.float16 and x.is_contiguous() and bool(x.isfinite().all()) for x in (q,k,v)),'wrong QKV');s=(q*core.raw.q65.SCALE).contiguous();need(bool(s.isfinite().all()),'nonfinite scaled Q');d=row['domain']={};base.certify(t,s,k,op.guard,d,live=L);row['score_abs_bound']=d['cube_upper'];return s
+                                                                                                                                                                                                                                                                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c123/c92_certified_domain.py", line 131, in certify
+    need(report['certified'],'uncertified C79 domain before raw launch: head=%s query_tile=%s key_tile=%s upper=%s limit=16384'%(hd,qi,ki,report['cube_upper']))
+  File "/home/h3-convrot-i8-e2e20261210c123/c80_corrected_stack.py", line 61, in need
+    raise ValueError(msg)
+ValueError: uncertified C79 domain before raw launch: head=11 query_tile=8 key_tile=7 upper=17785.81717553994 limit=16384
