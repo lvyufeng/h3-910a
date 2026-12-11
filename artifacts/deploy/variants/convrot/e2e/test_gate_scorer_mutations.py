@@ -127,10 +127,11 @@ MUTANTS = (
 )
 
 
-# Defects the existing suite does NOT catch, each with an input that the mutant
-# admits. The real gate refuses all of them (asserted below), so these are
-# coverage gaps in the suite, not holes in the gate.
-KNOWN_UNCOVERED = {
+# Defects that were unguarded when this module was first written, each with an
+# input the mutant admits. test_one_lane_acceptance now carries one test per
+# entry, so every one of these is killed. The dict is retained as the regression
+# record: if a gap reopens, test_every_mutant_is_detected fails by name.
+FORMERLY_UNCOVERED = {
     'effective_forward_uncoupled': 'forwards_below_nfe',
     'dit_pin_dropped': 'wrong_dit',
     'independent_host_dropped': 'shared_host',
@@ -140,21 +141,19 @@ KNOWN_UNCOVERED = {
 
 
 class GateScorerIsProtected(unittest.TestCase):
-    """Every deliberate defect must be caught by the existing suite."""
+    """Every deliberate defect must be caught by the gate's own suite."""
 
-    def test_every_other_mutant_is_detected(self):
-        """All mutants except the recorded KNOWN_UNCOVERED set must be killed."""
+    def test_every_mutant_is_detected(self):
+        """All 29 defects must now be killed, with no exemption list."""
         survivors = []
         with tempfile.TemporaryDirectory() as tmp:
             for name, old, new in MUTANTS:
-                if name in KNOWN_UNCOVERED:
-                    continue
                 mod = load_mutant(name, old, new, tmp)
                 if mod is None:
                     survivors.append(f'{name}: anchor not unique in source')
                     continue
                 self._run_suite_against(mod, name, survivors)
-        self.assertEqual(survivors, [], 'mutants survived the existing suite:\n  ' + '\n  '.join(survivors))
+        self.assertEqual(survivors, [], 'mutants survived the gate suite:\n  ' + '\n  '.join(survivors))
 
     def _run_suite_against(self, mod, name, survivors):
         """Run the existing suite with the gate module swapped for the mutant."""
@@ -171,25 +170,45 @@ class GateScorerIsProtected(unittest.TestCase):
         finally:
             fixtures.g = original
 
-    def test_survivors_are_known_and_the_real_gate_still_refuses_them(self):
-        """Recorded defects the existing suite does not catch.
+    def test_the_five_former_gaps_are_now_killed_by_named_tests(self):
+        """Each formerly-unguarded defect must be killed by its own named test.
 
-        This is a recorded finding about the suite's coverage, not a request to
-        change the gate. Five such defects were found. For each one, the real gate must still refuse the input
-        the mutant would have admitted; if that ever stops being true, the gate
-        itself has regressed and this test fails.
+        These five were the only survivors of the first mutation run. Each is now
+        covered in test_one_lane_acceptance, and this asserts the specific test
+        that kills it, so a gap cannot silently reopen under a different name.
         """
-        for name, exploit in KNOWN_UNCOVERED.items():
+        expected = {
+            'effective_forward_uncoupled': 'test_fewer_effective_forwards_than_the_schedule_is_refused',
+            'dit_pin_dropped': 'test_a_different_checkpoint_is_refused_even_when_both_sides_agree',
+            'independent_host_dropped': 'test_candidate_and_reference_must_not_share_a_host',
+            'audio_sync_relaxed': 'test_audio_drifting_more_than_one_frame_is_refused',
+            'dispatch_gap_widened': 'test_dispatch_gap_above_one_second_is_refused',
+        }
+        by_name = dict((n, (o, w)) for n, o, w in MUTANTS)
+        for name, killer in expected.items():
             with self.subTest(mutant=name):
-                mutant = dict((n, (o, w)) for n, o, w in MUTANTS)[name]
+                self.assertIn(name, by_name, f'{name}: mutant no longer defined')
+                self.assertIn(name, FORMERLY_UNCOVERED, f'{name}: not in the regression record')
                 with tempfile.TemporaryDirectory() as tmp:
-                    mod = load_mutant(name, *mutant, tmp)
-                    admitted, refused = self._exploit(mod, exploit)
-                self.assertTrue(admitted, f'{name}: mutant should have admitted the input')
-                # The real gate must refuse exactly the same input.
-                real_admitted, real_refused = self._exploit(gate, exploit)
-                self.assertFalse(real_admitted, f'{name}: REAL gate admitted {exploit}')
-                self.assertIsNotNone(real_refused)
+                    mod = load_mutant(name, *by_name[name], tmp)
+                    killers = self._killers(mod)
+                self.assertIn(killer, killers, f'{name}: expected {killer}, got {sorted(killers)}')
+                # And the real gate must still refuse the input outright.
+                real_admitted, refused = self._exploit(gate, FORMERLY_UNCOVERED[name])
+                self.assertFalse(real_admitted, f'{name}: REAL gate admitted the input')
+                self.assertIsNotNone(refused)
+
+    def _killers(self, mod):
+        """Names of the gate-suite tests that fail against this mutant."""
+        original = fixtures.g
+        fixtures.g = mod
+        try:
+            suite = unittest.TestLoader().loadTestsFromTestCase(fixtures.SingleLane)
+            result = unittest.TestResult()
+            suite.run(result)
+            return {t[0].id().split('.')[-1] for t in result.failures + result.errors}
+        finally:
+            fixtures.g = original
 
     def _exploit(self, mod, exploit):
         """Return (admitted, refusal_message) for this module on this input."""

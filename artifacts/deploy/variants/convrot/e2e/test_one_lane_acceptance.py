@@ -137,4 +137,40 @@ class SingleLane(unittest.TestCase):
         with patch('builtins.open',return_value=StringIO('{"plan":1,"plan":2}')),patch('sys.stdout',new_callable=StringIO) as out:
             self.assertEqual(g.main(['in',self.pin,'a','b']),2); self.assertIn('duplicate JSON key',json.loads(out.getvalue())['invalid_evidence'])
 
+    # --- Coverage closed after mutation testing found these five unguarded. ---
+    # Each is a property the gate enforces but no test previously exercised.
+
+    def test_fewer_effective_forwards_than_the_schedule_is_refused(self):
+        # The existing 'forward' case only probes the too-high direction (50 vs
+        # a plan nfe of 49). A count BELOW the plan nfe must be refused too.
+        c=deepcopy(self.c)
+        for a in c['attempts']: a['denoise_counts']['effective_forwards']=40
+        with self.assertRaises(g.GateError): self.score(c)
+
+    def test_a_different_checkpoint_is_refused_even_when_both_sides_agree(self):
+        # The existing recipe case mutates the plan while the runs still carry the
+        # old loaded_recipe, so it is refused for that reason instead. Rebuilding
+        # both runs from the altered plan leaves only the DiT pin to catch it.
+        p=setup(); p['recipe']['dit_sha256']=h('other')
+        with self.assertRaises(g.GateError): g.score(p,g.canonical_sha(p),run(p,'ascend910a'),run(p,'rtx4090'))
+
+    def test_candidate_and_reference_must_not_share_a_host(self):
+        c=deepcopy(self.c); r=self.r
+        c['scope']['host_id']=r['scope']['host_id']; c['scope']['boot_id']=r['scope']['boot_id']
+        cid=r['scope']['host_id']+'/'+r['scope']['boot_id']+'/'+r['scope']['clock']
+        for a in [c['warmup'],*c['attempts']]: a['clock_id']=cid
+        with self.assertRaises(g.GateError): self.score(c)
+
+    def test_audio_drifting_more_than_one_frame_is_refused(self):
+        # The fixture's 142667 samples sit 8 off the 107*32000/24 target, far
+        # inside the tolerance, so the boundary was never exercised.
+        p=setup(); p['media']['audio_samples']=146800
+        with self.assertRaises(g.GateError): g.score(p,g.canonical_sha(p),run(p,'ascend910a'),run(p,'rtx4090'))
+
+    def test_dispatch_gap_above_one_second_is_refused(self):
+        # The existing idle-time case uses exactly 1 s, which is inside the
+        # budget; 1.5 s must be refused rather than silently accepted.
+        c=run(self.p,'ascend910a',gap=1500000000)
+        with self.assertRaises(g.GateError): self.score(c)
+
 if __name__=='__main__': unittest.main()
