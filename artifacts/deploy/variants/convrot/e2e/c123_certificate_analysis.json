@@ -1,0 +1,182 @@
+{
+  "decision": {
+    "explicitly_ruled_out": [
+      "routing layer 49 to the C100 dense path: the certificate runs before the backend branch in every route, so dense would meet the identical refusal",
+      "loosening or clamping the bound: not authorized",
+      "using the tiling ladder above as a result: it is a cost model, not a measurement"
+    ],
+    "finding": "The refusal is one layer. Layers 0..48 keep at least a 4.20x margin over all three real steps, while layer 49 alone is already past the limit at step 2 and grew at both measured steps. The sealed INT8 attention path therefore cannot certify a full 49-evaluation schedule for this request as the reviewed certificate stands.",
+    "next_control": "A separately reviewed certificate object with a finer extrema partition at this one site, measured against the recorded layer-49 ingress f091ef2f...1bb5. It must not edit c92_certified_domain.py, must not change TILE as a tuning knob, and must not relax 16384.",
+    "what_this_is_not": "Not proof that a real score exceeded 16384. The C92 docstring states a loose bound is an unresolved diagnostic, not a proof about the mathematical score."
+  },
+  "forward_projection_planning_only": {
+    "method": "geometric continuation of the measured step1->step2 whole-head ratio",
+    "per_step_factor": 1.1633140801872965,
+    "projected_cube_upper": {
+      "step_3": 21565.462161542164,
+      "step_4": 25087.405778268367,
+      "step_5": 29184.532377231735,
+      "step_6": 33950.777438115714,
+      "step_7": 39495.4174270652,
+      "step_8": 45945.575195779675
+    },
+    "warning": "planning arithmetic on two measured points, NOT a prediction of real activations and NOT evidence that any step was run. Step 3 and beyond have no measured bound."
+  },
+  "growth": {
+    "note": "the whole-head per-channel bound moved far more than the global scaled_q_max; head 11 channel maxima grew, not the single global extremum",
+    "scaled_q_max_step2_over_step1": 1.0087579617834395,
+    "step1_over_step0": 1.095804082331171,
+    "step2_over_step1": 1.116115201400197,
+    "whole_head_step2_over_step1": 1.1633140801872965
+  },
+  "kind": "offline reanalysis of existing receipts; no new execution, kernel or benchmark",
+  "largest_certifying_product_sum_units2": 4611536484846010367,
+  "layer49_sites": {
+    "step0": {
+      "certifies": true,
+      "cube_upper": 14542.25937826048,
+      "fraction_of_largest_certifying_n": 0.8875890733801562,
+      "headroom_to_limit": 1841.74062173952,
+      "key_tile": null,
+      "live_k_max": 376.0,
+      "max_product_sum_units2": 4093149395443253248,
+      "method": "per_head_channel",
+      "query_tile": null,
+      "scaled_q_max": 19.625,
+      "worst_head": 47
+    },
+    "step1": {
+      "certifies": true,
+      "cube_upper": 15935.46719301659,
+      "fraction_of_largest_certifying_n": 0.9726237300425165,
+      "headroom_to_limit": 448.5328069834104,
+      "key_tile": null,
+      "live_k_max": 376.0,
+      "max_product_sum_units2": 4485289817118081024,
+      "method": "per_head_channel",
+      "query_tile": null,
+      "scaled_q_max": 19.625,
+      "worst_head": 11
+    },
+    "step2": {
+      "certifies": false,
+      "cube_upper": 17785.81717553994,
+      "fraction_of_largest_certifying_n": 1.085560130343014,
+      "headroom_to_limit": -1401.8171755399417,
+      "key_tile": 7,
+      "live_k_max": 376.0,
+      "max_product_sum_units2": 5006100147570999296,
+      "method": "per_head_channel_and_tiles",
+      "query_tile": 8,
+      "scaled_q_max": 19.796875,
+      "worst_head": 11
+    }
+  },
+  "operation_source_sha256": {
+    "c92_certified_domain.py.py": "32304e345bd66a10005dd476bf7f06f6356e56b4293c2c03dd5709a065051bdc"
+  },
+  "other_layers": {
+    "interpretation": "layers 45, 48 and 49 are the only sites with live_k_max above 64; layer 49 is the only one near the limit, and it is the only layer the certificate cannot carry beyond two real steps",
+    "layer49_over_worst_other": 4.0829403120595735,
+    "live_k_max_outliers_above_64_step1": [
+      {
+        "layer": 49,
+        "live_k_max": 376.0
+      },
+      {
+        "layer": 45,
+        "live_k_max": 134.0
+      },
+      {
+        "layer": 48,
+        "live_k_max": 109.5
+      }
+    ],
+    "margin_factor_below_limit": 4.197862118664424,
+    "worst_cube_upper_layers_0_to_48": 3902.9390525129184,
+    "worst_layer_index": 3
+  },
+  "receipt_sha256": {
+    "ts58_c121_20261210.json": "dab4b857c3ab4b51d42bf10ad5a92441b1c9c2ceb62fcbe7086127bed19ea44b",
+    "ts58_c123_20261210.json": "202c0e3a4cd0cd0eb31bac1df1aa848fe3ca1545a33eaafb2d98764a25fafc68",
+    "walk-2.json": "c5d7598e6b419bbfa3daffbf9b8a7f356720c49427d02f121db317baeea9a509"
+  },
+  "refinement_cost_model": {
+    "ladder": [
+      {
+        "key_tiles": 13,
+        "query_tiles": 13,
+        "refined_head_extra_d2h_bytes": 13312,
+        "tile_pairs_per_head": 169,
+        "tile_rows": 1024
+      },
+      {
+        "key_tiles": 26,
+        "query_tiles": 26,
+        "refined_head_extra_d2h_bytes": 26624,
+        "tile_pairs_per_head": 676,
+        "tile_rows": 512
+      },
+      {
+        "key_tiles": 51,
+        "query_tiles": 51,
+        "refined_head_extra_d2h_bytes": 52224,
+        "tile_pairs_per_head": 2601,
+        "tile_rows": 256
+      },
+      {
+        "key_tiles": 102,
+        "query_tiles": 102,
+        "refined_head_extra_d2h_bytes": 104448,
+        "tile_pairs_per_head": 10404,
+        "tile_rows": 128
+      },
+      {
+        "key_tiles": 203,
+        "query_tiles": 203,
+        "refined_head_extra_d2h_bytes": 207872,
+        "tile_pairs_per_head": 41209,
+        "tile_rows": 64
+      },
+      {
+        "key_tiles": 406,
+        "query_tiles": 406,
+        "refined_head_extra_d2h_bytes": 415744,
+        "tile_pairs_per_head": 164836,
+        "tile_rows": 32
+      },
+      {
+        "key_tiles": 812,
+        "query_tiles": 812,
+        "refined_head_extra_d2h_bytes": 831488,
+        "tile_pairs_per_head": 659344,
+        "tile_rows": 16
+      }
+    ],
+    "matches_receipt": true,
+    "modelled_from_examined_heads": 25600,
+    "note": "a tighter bound needs per-row/per-tile Q extrema that are already resident on device; only their maxima leave it. Charging raw per-row Q D2H describes a different and far more expensive design than the current code.",
+    "per_head_whole_extrema_d2h_bytes": 1024,
+    "raw_q_d2h_if_charged_per_row_bytes": 18625331200,
+    "receipt_extra_extrema_d2h_bytes": 25600
+  },
+  "reviewed_c92_constants": {
+    "D": 128,
+    "LIMIT_QK": 16384,
+    "OPS": 272,
+    "TILE": 1024,
+    "UNIT": 16777216,
+    "frozen": "pinned as C92_RUNNER in c100_tail_precision.py",
+    "heads": 56,
+    "live_keys": 12990,
+    "rows": 12992
+  },
+  "tiling_effect_at_refused_site": {
+    "interpretation": "the only refinement step the reviewed code offers closed less than half the gap; a single further halving would have to be roughly twice as effective",
+    "measured_tiling_gain_fraction": 0.04057277358793804,
+    "needed_over_measured_gain": 1.9425976345364555,
+    "reduction_still_needed_fraction": 0.07881657399851161,
+    "tile_refined_bound": 17785.81717553994,
+    "whole_head_bound": 18537.953359998934
+  }
+}
