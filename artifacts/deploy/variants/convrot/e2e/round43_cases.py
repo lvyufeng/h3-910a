@@ -12,7 +12,7 @@ CASES={
 
 def parent(key):
     if key not in CASES:raise ValueError('unregistered case')
-    if key in ('c112','c116','c117','c118','c119','c120','c121','c122','c123'):return 'e2e20261210'+key
+    if key in ('c112','c116','c117','c118','c119','c120','c121','c122','c123','c124'):return 'e2e20261210'+key
     if key=='c114':return 'e2e20261210c112'
     if key in ('c113','c115'):return 'e2e20261210c113'
     if key in ('c103','c109','c110','c111'):return 'e2e20261210c109'
@@ -24,6 +24,7 @@ def parent(key):
     return 'e2e20261210c59' if key in ('c57','c58','c59','c60','c61','c62','c65','c67') else PARENT
 
 def comment(key):
+    if key=='c124':return '7648325508'
     if key=='c123':return '7612130145'
     if key=='c122':return '7593666297'
     if key=='c120':return '7593036477'
@@ -163,8 +164,11 @@ CASES['c120']=('c120_video_temporal',2100,2240,CASES['c114'][3]+['c120_video_tem
 CASES['c122']=('c122_lean_conditioning',1300,1440,CASES['c102'][3]+['c122_lean_conditioning'])
 
 CASES['c123']=('c123_native_prefix',2100,2240,CASES['c121'][3]+['c123_native_prefix'])
+_C124_EXTRA=('c124_abs_envelope','c124_readonly_site','c124_probe')
+CASES['c124']=('c124_probe',2100,2240,CASES['c123'][3]+list(_C124_EXTRA))
 
 def files(key):
+    if key=='c124':return files('c123')+tuple(n+'.py' for n in _C124_EXTRA)
     if key=='c123':return files('c121')+('c123_native_prefix.py','c123-admission.json')
     if key=='c122':return files('c102')+('c122_lean_conditioning.py',)
     if key=='c121':return tuple(dict.fromkeys(files('c119')+files('c113')+('c121_request_fused_steps.py','c121-admission.json')))
