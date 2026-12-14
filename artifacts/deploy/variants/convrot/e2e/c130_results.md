@@ -39,9 +39,10 @@ python3 -B -S -m unittest artifacts.deploy.variants.convrot.e2e.test_c130_observ
 - **C104 的独立输入张量见证仍未采集**：`input_witnesses_captured=False` 写在回执里。要在 4090 上
   取到 `video/audio/clean_cond/anchor/refined_bf16/live_front` 的字摘要，需要另外的只读生产者挂钩，
   尚未实现。
-- **末帧原始 PNG 字节仍未复原**：子代理离线复算命中了 C47/C55 的预处理后像素 SHA
-  `0af45f2129f3ca017e75bfc784b9bf628bedf778878bcd179c440ad1b7a7800e`（说明像素来自仓库里的
-  生成公式，差异在编码），但没有提交可复现的测试，因此**不作为已确立证据**；`c129_frames.py` 是未提交的
-  有界实验，未纳入本次提交。配对仍以实际 worker 入口的双 PNG SHA 断言为准（`c125_reference.ingress`）。
+- **末帧原始 PNG 字节仍未复原**：此前“子代理离线复算命中 C47/C55 预处理后像素 SHA
+  `0af45f2129f3ca017e75bfc784b9bf628bedf778878bcd179c440ad1b7a7800e`、差异只在编码”的说法，
+  已由 [C133](c133_results.md) 用 56 个明确口径组合独立复算，**均未命中，现予撤回**；不得声称原始
+  PNG 像素等于仓库生成公式。`c129_frames.py` 仍是未提交的有界实验。配对身份只认实际 worker 入口的
+  双 PNG 原始字节 SHA（`c125_reference.ingress`）。
 - **没有任何 4090 轨迹、媒体或性能数字**：ts-58 仍 `CI_ACTIVE`、ts-133/134 SSH 超时、租约 0。
   C124 原机复核仍未执行，端到端合格片/小时与 P95 仍未验收。

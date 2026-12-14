@@ -48,5 +48,6 @@ python3 -B -S -m unittest artifacts.deploy.variants.convrot.e2e.test_c130_observ
 ## 5. 仍然没有
 
 没有任何 4090 轨迹、媒体或性能数字；ts-58 仍 `CI_ACTIVE`、ts-133/134 仍 SSH 超时、租约 0；
-C124 原机复核仍未执行；末帧原始 PNG 字节仍未复原（配对仍以实际 worker 入口双 SHA 断言为准）。
+C124 原机复核仍未执行；末帧原始 PNG 字节仍未复原，且像素等价性已由 [C133](c133_results.md)
+用 56 个口径组合复算、均未命中（配对仍只认实际 worker 入口的原始字节双 SHA 断言）。
 单卡 910A 与 4090 的端到端合格片/小时、P95 仍未验收。
