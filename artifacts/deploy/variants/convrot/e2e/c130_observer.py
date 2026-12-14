@@ -113,7 +113,8 @@ def _sha_tensor(x):
 def _sha_bf16_words(torch, x):
     """Digest of BF16 words as signed int16, the convention of the 910A lane's word_store."""
     cpu = x.detach().to('cpu').contiguous()
-    need(cpu.dtype == torch.bfloat16, 'witness requires a BF16 tensor')
+    need(cpu.dtype == torch.bfloat16,
+         'witness requires a BF16 tensor, observed ' + str(cpu.dtype))
     return ref.digest(cpu.view(torch.int16).numpy().tobytes())
 
 

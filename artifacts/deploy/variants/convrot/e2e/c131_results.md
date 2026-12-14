@@ -2,7 +2,7 @@
 
 C130 的 `observe_one_request(..., witness=True)` 在**同一次**私有请求里额外记录 C104 所需的独立输入见证。
 只保留 SHA-256 摘要，不保存、不转发任何张量；本文件不构成运行许可，也不产生任何性能数字。
-`c130_observer.py` SHA `7f491e5bf5e082404edfe92a7c73899141ef1e667f306ddd2ec7ac22b5e0d080`，
+`c130_observer.py` SHA `77c45c29281b8b60dad2e8c0e80a8a687f8de009833a145f13580c603d3f186a`，
 `test_c130_observer.py` SHA `f25179c0ac4f3b6492a91611cb36b7973532d0c22c8a52e6d797307ff467b7a8`。
 C125 与 C124 的 93 项清单仍未触碰。
 
@@ -28,10 +28,12 @@ C125 与 C124 的 93 项清单仍未触碰。
 
 ## 3. 未在设备上验证的假设（全部 fail closed）
 
-`prompt_embeds` 是否 BF16、文本阶段返回帧是否确有 `pos_ids`/`pos_tags`/`image_token_counts`、
+`prompt_embeds` 是否 BF16（源侧只确认输入被转成 BF16，输出 dtype 取决于 `condition_proj` 与
+`token_refiner` 的权重/归一化精度，离线无法判定；被拒时错误信息会带出实际 dtype，若为 FP32 须单独
+记录 FP32 原始字节口径，不得与 int16 字口径混用）、文本阶段返回帧是否确有 `pos_ids`/`pos_tags`/`image_token_counts`、
 `img_position_ids` 是否为 `[1,S,3]`、分支是否保留 `static_kwargs`/`img_pos`/`update_mask`/`block_token_tags`。
 任一不成立都会抛错并且**不发布回执**；真实 4090 上第一次运行若被拒，即说明该假设不成立，需要按实测改绑定，
-而不是放宽判据。
+而不是放宽判据。执行程序见 [`c132_run_procedure.md`](c132_run_procedure.md)。
 
 ## 4. 测试
 
