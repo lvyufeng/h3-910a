@@ -13,8 +13,11 @@ C130 closes them and reuses C125's tensor/site/row-audit helpers unchanged:
    _minimax_h3_update_target_rows_ called with the loop's own target tensors, and the sigma_t /
    sigma_ratio / one_minus_sigma_ratio float32 words are recomputed here from the pinned sigma tables.
 
-Still not captured: the independent C104 input tensor witnesses. This module grants no launch
-authority, installs no override, and must never be timed or scored.
+With ``witness=True`` the same single request also records the independent C104 input tensor
+witnesses as digests only (no tensor is persisted or forwarded): presentation ids/tags from the
+text stage, clean keyframe rows from the batch extras, pure noise rows / noised anchors / refined
+BF16 text / packed layout from the loop entry, and the live first-block input of step 0. This
+module grants no launch authority, installs no override, and must never be timed or scored.
 """
 from collections import Counter
 from contextlib import contextmanager
@@ -39,6 +42,18 @@ WORKER_PIN = '30d6a6846e6bf7322310474e67acca3226fa4248013cc303704e8012ee2d89ee'
 STAGE_BASE = 'sglang.multimodal_gen.runtime.pipelines_core.stages.denoising'
 STAGE_BASE_PIN = '7616ec9ce0ff19c4a63107694785aaab8a2c258e7d18ba3ef3e07de1e2f00879'
 SCHEMA = 'h3.c130.untimed_sgl_observation/v1'
+TEXT_STAGE = c98.SGL_ROOT + '.stages.text_encoding'
+TEXT_STAGE_PIN = 'c1be177fd2e8c0d696392585a2d434d2955d1347fafac7c3bc7d8883e8914ab6'
+CONSTANTS = c98.SGL_ROOT + '.constants'
+CONSTANTS_PIN = '0b7978209dfad236d642f16ac1b2f6fd40a880d235e28e8a4568734818f5facd'
+KEYFRAME_ROWS_KEY = 'minimax_h3_keyframe_cond_rows'
+WITNESS_KEYS = frozenset({
+    'input_ids_sha256', 'presentation_tags_sha256', 'image_token_counts', 'text_len',
+    'clean_cond_sha256', 'clean_first_sha256', 'clean_last_sha256', 'semantic_frame_indices',
+    'pixel_frame_indices', 'frame_count', 'video_sha256', 'audio_sha256', 'anchor_sha256',
+    'refined_bf16_words_sha256', 'fp32_position_sha256', 'img_pos_sha256', 'audio_pos_sha256',
+    'update_mask_sha256', 'target_video_pos_sha256', 'packed_tags_clamped_sha256', 'pad_rows',
+    'live_front_bf16_words_sha256'})
 # role, target shape, full row shape, loop locals for state / velocity / scratch
 UPDATE_ROLES = (('video', (11200, 96), (11900, 96), 'video_target', 'mv_video_t', 'video_denoised_scratch'),
                 ('audio', (356, 32), (356, 32), 'audio_target', 'mv_audio_t', 'audio_denoised_scratch'))
@@ -85,6 +100,64 @@ def _local(locals_, name):
     return locals_[name]
 
 
+def _attr(obj, name):
+    need(hasattr(obj, name), 'missing native attribute: ' + name)
+    return getattr(obj, name)
+
+
+def _sha_tensor(x):
+    """Digest of a CPU tensor's little-endian bytes; the tensor itself never leaves the worker."""
+    return ref.digest(x.detach().to('cpu').contiguous().numpy().tobytes())
+
+
+def _sha_bf16_words(torch, x):
+    """Digest of BF16 words as signed int16, the convention of the 910A lane's word_store."""
+    cpu = x.detach().to('cpu').contiguous()
+    need(cpu.dtype == torch.bfloat16, 'witness requires a BF16 tensor')
+    return ref.digest(cpu.view(torch.int16).numpy().tobytes())
+
+
+def _witness_text(locals_):
+    pos_ids, pos_tags = _local(locals_, 'pos_ids'), _local(locals_, 'pos_tags')
+    counts = _local(locals_, 'image_token_counts')
+    need(isinstance(counts, (list, tuple)) and len(counts) == 2
+         and all(type(c) is int and c > 0 for c in counts), 'unexpected image token counts')
+    return dict(input_ids_sha256=_sha_tensor(pos_ids), presentation_tags_sha256=_sha_tensor(pos_tags),
+                image_token_counts=list(counts), text_len=int(pos_ids.shape[0]))
+
+
+def _witness_stage(batch):
+    extra = getattr(batch, 'extra', None)
+    need(isinstance(extra, dict) and KEYFRAME_ROWS_KEY in extra, 'missing keyframe condition rows')
+    payload = extra[KEYFRAME_ROWS_KEY]
+    frames = _local(payload, 'keyframes')
+    need(isinstance(frames, (list, tuple)) and len(frames) == 2, 'expected two encoded keyframes')
+    return dict(clean_cond_sha256=_sha_tensor(_local(payload, 'rows')),
+                clean_first_sha256=_sha_tensor(_local(frames[0], 'rows')),
+                clean_last_sha256=_sha_tensor(_local(frames[1], 'rows')),
+                semantic_frame_indices=list(_local(payload, 'semantic_frame_indices')),
+                pixel_frame_indices=list(_local(payload, 'pixel_frame_indices')),
+                frame_count=int(_local(payload, 'frame_count')))
+
+
+def _witness_loop(torch, kw, branch, text_len):
+    img_pos, audio_pos = _attr(branch, 'img_pos'), _attr(branch, 'audio_pos')
+    tags = _attr(branch, 'block_token_tags')
+    static = _attr(branch, 'static_kwargs')
+    video_slice, audio_slice = _attr(branch, 'video_target_slice'), _attr(branch, 'audio_target_slice')
+    pad_rows = int(tags.shape[0]) - text_len - int(img_pos.shape[0]) - int(audio_pos.shape[0])
+    need(pad_rows >= 0, 'inconsistent packed rows')
+    return dict(video_sha256=_sha_tensor(kw['initial_video_rows'][video_slice]),
+                audio_sha256=_sha_tensor(kw['initial_audio_rows'][audio_slice]),
+                anchor_sha256=_sha_tensor(kw['keyframe_cond_rows']),
+                refined_bf16_words_sha256=_sha_bf16_words(torch, _local(static, 'prompt_embeds')),
+                fp32_position_sha256=_sha_tensor(_local(static, 'img_position_ids')[0]),
+                img_pos_sha256=_sha_tensor(img_pos), audio_pos_sha256=_sha_tensor(audio_pos),
+                update_mask_sha256=_sha_tensor(_attr(branch, 'update_mask')),
+                target_video_pos_sha256=_sha_tensor(img_pos[_attr(branch, 'video_target_start'):]),
+                packed_tags_clamped_sha256=_sha_tensor(tags), pad_rows=pad_rows)
+
+
 def _update_words(update, table, idx):
     expected = expected_update_scalars(table, idx)
     got = tuple(float(_local(update, k)) for k in ('sigma_t', 'sigma_ratio', 'one_minus_sigma_ratio'))
@@ -93,7 +166,7 @@ def _update_words(update, table, idx):
     return struct.pack('<fff', *got).hex()
 
 
-def _bindings(t):
+def _bindings(t, witness=False):
     """Resolve code objects from the pinned local modules, importing the pinned ones explicitly."""
     need(sys.implementation.name == 'cpython' and sys.byteorder == 'little' and sys.modules['torch'] is t
          and os.environ.get('HF_HUB_OFFLINE') == os.environ.get('TRANSFORMERS_OFFLINE') == '1'
@@ -117,11 +190,21 @@ def _bindings(t):
     c98._verify_files(bpath.parent, {bpath.name: STAGE_BASE_PIN})
     branch, sink = native.MiniMaxH3DenoiseBranch, stage.MiniMaxH3DenoisingStage
     need(issubclass(sink, base.DenoisingStage), 'unexpected stage base')
+    functions = {}
+    if witness:
+        text_stage = import_module(TEXT_STAGE)
+        tpath = c98._verify_module(text_stage, TEXT_STAGE)
+        c98._verify_files(tpath.parent, {tpath.name: TEXT_STAGE_PIN})
+        consts = import_module(CONSTANTS)
+        cpath = c98._verify_module(consts, CONSTANTS)
+        c98._verify_files(cpath.parent, {cpath.name: CONSTANTS_PIN})
+        need(consts.MINIMAX_H3_KEYFRAME_COND_ROWS_EXTRA_KEY == KEYFRAME_ROWS_KEY, 'keyframe extra key drift')
+        functions['text'] = (text_stage, text_stage.MiniMaxH3TextEncodingStage._encode_fl2va_keyframes)
     dit, ck, linear = (sys.modules[n] for n in (c98.DIT_MODULE, c125.CK, c125.LINEAR))
     op = sys.modules[c125.OP]._op_int8_linear
     need(op._opoverload is t.ops.comfy_kitchen.int8_linear.default and ck._MAX_ROWS_PER_CALL == 0,
          'unverified CK registration or split rows')
-    functions = {
+    functions.update({
         'worker': (worker, worker.GPUWorker.execute_forward),
         'worker_common': (worker, worker.GPUWorker._execute_forward_common),
         'stage': (stage, sink._run_full_loop),
@@ -136,7 +219,7 @@ def _bindings(t):
         'op': (sys.modules[c125.OP], op._init_fn),
         'cuda': (sys.modules[c125.CUDA], sys.modules[c125.CUDA].int8_linear),
         'update': (native, native._minimax_h3_update_target_rows_),
-    }
+    })
 
     def code(mod, fn):
         return c98._verify_function(fn, mod, c98._verify_module(mod, mod.__name__), fn.__name__).__code__
@@ -227,7 +310,7 @@ def _projection(t, dev, layer, nk, caller):
 
 
 def _one_step(t, dev, idx, model, layers, blocks, branch, stage, batch, plan, callers, results, tables, auth,
-              loop_code, scalars):
+              loop_code, scalars, witness=None):
     c98._permit(auth)
     c98._rtx4090(t)
     a, _, _, _ = yield '+pack'
@@ -256,11 +339,16 @@ def _one_step(t, dev, idx, model, layers, blocks, branch, stage, batch, plan, ca
     # Only clock and routing metadata persist. No activation or weight archive.
     clocks, indices, routing = (x.detach().clone() for x in (u, inv, combined))
     routes = []
-    for block, group in zip(blocks, layers):
+    for position, (block, group) in enumerate(zip(blocks, layers)):
         b, _, _, _ = yield '+block'
         need(b['self'] is block and b['combined_indices'] is combined and not b['ulysses_active']
              and not b['ring_active'] and b['subblock_sparse_query_block_mask'] is None,
              'wrong block, routing map or parallel/sparse path')
+        if witness is not None and idx == 0 and position == 0:
+            front = _local(b, 'x')
+            _tensor(front, dev, t.bfloat16, (M, 5376))
+            need('live_front_bf16_words_sha256' not in witness, 'duplicate live front witness')
+            witness['live_front_bf16_words_sha256'] = _sha_bf16_words(t, front[:M - 2])
         for j, (layer, nk) in enumerate(zip(group, ref.PROJECTIONS.values())):
             route = yield from _projection(t, dev, layer, nk, callers[j % 2])
             routes.append('K' if route == 'cutlass' else 'B')
@@ -297,7 +385,7 @@ def _one_step(t, dev, idx, model, layers, blocks, branch, stage, batch, plan, ca
     results.append((roles, clocks, indices, routing, ''.join(routes)))
 
 
-def _request(t, batch, callers, r, results, auth, loop_code):
+def _request(t, batch, callers, r, results, auth, loop_code, witness=None):
     w, _, _, _ = yield '+worker'
     worker = w['self']
     need(type(_local(w, 'batch')) is list and len(w['batch']) == 1 and w['batch'][0] is batch
@@ -309,15 +397,24 @@ def _request(t, batch, callers, r, results, auth, loop_code):
     need(wc['self'] is worker and _local(wc, 'req') is batch and _local(wc, 'return_req') is False
          and _local(wc, 'defer_finalize') is False and _local(wc, 'log_reqs') == [batch],
          'wrong worker request binding')
+    if witness is not None:
+        yield '+text'
+        # The presentation ids/tags are locals assigned inside the stage: read them on return.
+        text, _, _, _ = yield '-text'
+        witness.update(_witness_text(text))
     scope, _, _, _ = yield '+stage'
     stage = scope['self']
     need(scope['batch'] is batch and batch.is_warmup is False and not batch.enable_spectrum,
          'warmup/wrong batch/cache')
     need(getattr(stage, 'transformer_2', None) is None, 'second transformer present')
+    if witness is not None:
+        witness.update(_witness_stage(scope['batch']))
     kw, _, _, _ = yield '+loop'
     model, branch = kw['model'], kw['positive']
     need(model is getattr(stage.transformer, 'model', stage.transformer),
          'loop model is not the stage transformer')
+    if witness is not None:
+        witness.update(_witness_loop(t, kw, branch, witness['text_len']))
     dev = t.device('cuda:0')
     need(not stage._cache_dit_enabled and c98._same_device(kw['device'], dev) and branch.seq_len == M
          and branch.video_target_start == 700 and branch.audio_target_start == 0
@@ -345,7 +442,7 @@ def _request(t, batch, callers, r, results, auth, loop_code):
         plans.append((roles, tuple(map(id, triple)), id(triple)))
     for i, plan in enumerate(plans):
         yield from _one_step(t, dev, i, model, layers, blocks, branch, stage, batch, plan, callers,
-                             results['steps'], tables, auth, loop_code, results['scalars'])
+                             results['steps'], tables, auth, loop_code, results['scalars'], witness)
     _, media, _, _ = yield '-loop'
     c98._cuda_rows(media, dev, (96, 32))
     need(results['sigma'] == schedule(), 'mutated native sigma')
@@ -355,7 +452,7 @@ def _request(t, batch, callers, r, results, auth, loop_code):
     yield 'END'
 
 
-def _evidence(results, r, runtime):
+def _evidence(results, r, runtime, witness=None):
     rows, maps, routing, routes = zip(*(_read_step(i, s, r) for i, s in enumerate(results['steps'])))
     trace = c98._make_receipt(results['sigma'], [.999, 1.], rows, runtime=runtime)
     fields = ref.reconcile(trace, install_sha256=runtime['install_receipt_sha256'],
@@ -367,6 +464,11 @@ def _evidence(results, r, runtime):
     need([role for role, _ in scalars] == ['video', 'audio'] * len(rows), 'incomplete native update coverage')
     words = b''.join(bytes.fromhex(w) for _, w in scalars)
     need(len(words) == 24 * len(rows), 'unexpected update scalar payload')
+    if witness is None:
+        captured, payload = False, None
+    else:
+        need(set(witness) == WITNESS_KEYS, 'incomplete or unexpected input witness')
+        captured, payload = True, dict(witness)
     return dict(schema=SCHEMA, c98_trace=trace, c123_sha256=ref.C123,
                 source_pins=dict(PINS, **{WORKER: WORKER_PIN, STAGE_BASE: STAGE_BASE_PIN}),
                 projection_order=list(ref.PROJECTIONS), inverse_i64le_sha256=list(maps),
@@ -379,14 +481,14 @@ def _evidence(results, r, runtime):
                 update_scalars_f32le=words.hex(), update_scalars_sha256=ref.digest(words),
                 update_operand_identity=dict(state_is_loop_target=True, velocity_is_loop_target=True,
                                              scratch_distinct=True),
-                input_witnesses_captured=False, c123_generation_nfe=None,
+                input_witnesses_captured=captured, input_witnesses=payload, c123_generation_nfe=None,
                 kernel_launch_counts_proven=False, c104_complete=False, benchmark_timing=False,
                 complete_av_proven=False, parity=None)
 
 
 @contextmanager
 def observe_one_request(*, torch, batch, authorized, observed_inputs, asset_sha256, install_sha256,
-                        execution_sha256):
+                        execution_sha256, witness=False):
     """Wrap GPUWorker.execute_forward([batch]) once. Nothing published on failure, omission or retry.
 
     `observed_inputs(batch)` must return kwargs for ref.ingress from actual dispatch and pre-transform
@@ -398,18 +500,20 @@ def observe_one_request(*, torch, batch, authorized, observed_inputs, asset_sha2
          and install_sha256 != execution_sha256, 'unbound install, execution or asset')
     req, r = ref.reference()
     need(ref.ingress(**observed_inputs(batch)) == req, 'wrong dispatched inputs')
-    watched, callers = _bindings(torch)
+    watched, callers = _bindings(torch, witness)
     loop_codes = [code for code, tag in watched.items() if tag == 'loop']
     need(len(loop_codes) == 1, 'ambiguous loop binding')
     c98._permit(authorized)
     results, published = {'steps': [], 'scalars': []}, {}
-    with _profile(watched, _request(torch, batch, callers, r, results, authorized, loop_codes[0])):
+    witness_out = {} if witness else None
+    with _profile(watched, _request(torch, batch, callers, r, results, authorized, loop_codes[0],
+                                    witness_out)):
         yield published
     c98._permit(authorized)
     torch.cuda.synchronize(torch.device('cuda:0'))
     runtime = dict(sglang='0.5.23', torch=str(torch.__version__), device=torch.cuda.get_device_name(0),
                    dit_source_sha256=c98.DIT_SOURCE, dit_release_revision=c98.MODEL_RELEASE,
                    install_receipt_sha256=install_sha256, execution_receipt_sha256=execution_sha256)
-    receipt = _evidence(results, r, runtime)
+    receipt = _evidence(results, r, runtime, witness_out)
     c98._permit(authorized)
     published.update(receipt)
