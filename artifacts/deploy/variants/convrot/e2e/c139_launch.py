@@ -76,14 +76,14 @@ def main():
             tf.addfile(f, io.BytesIO(data))
     sp.run(SSH + [f'set -eu; test "$(hostname)" = ascend58; umask 077; mkdir -m 700 {root}; '
                   f'cd {root}; tar -z --keep-old-files -xf -'],
-           input=payload.getvalue(), check=True, timeout=90)
+           input=payload.getvalue(), check=True, timeout=900)
     py = '/home/h3-variants-21-cpython-20261130/venv/bin/python'
     cy = ("import pathlib,time;print(pathlib.Path('/proc/sys/kernel/random/boot_id').read_text()."
           "strip(),time.clock_gettime_ns(time.CLOCK_BOOTTIME))")
     utc = dt.datetime.now(dt.timezone.utc)
     clock = sp.check_output(
         SSH + [f'cd {root} && test "$(pwd -P)" = {root} && sha256sum --status -c - && {py} -I -B -c "{cy}"'],
-        input=''.join(f'{h}  {n}\n' for n, h in sources.items()).encode(), timeout=25).decode().split()
+        input=''.join(f'{h}  {n}\n' for n, h in sources.items()).encode(), timeout=180).decode().split()
     boot, ns = clock
     old.need(re.fullmatch('[a-f0-9-]{36}', boot) and live(case.MARGIN + 8) == l, 'stale handoff')
     gate = dict(project_in_progress_verified=True, lease=l, scope=scope, run_id=rid, start_comment=url,
@@ -96,7 +96,7 @@ exec env -i {env} PATH=/usr/bin:/bin LC_ALL=C HOME={root}/home TMPDIR={root}/tmp
     rc = sp.run(SSH + [cmd], input=json.dumps(gate).encode(), timeout=case.SECONDS + 50).returncode
     raw = sp.check_output(
         SSH + [f'cd {root}; test -f receipt.json && test ! -L receipt.json && test "$(stat -c %s receipt.json)" -lt 1048576 && /bin/cat receipt.json'],
-        timeout=25)
+        timeout=600)
     r = json.loads(raw)
     old.need(r['run_id'] == rid, 'receipt mismatch')
     with dest.open('xb') as f:
