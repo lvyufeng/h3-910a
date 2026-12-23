@@ -1,7 +1,7 @@
 """C139 registration constants for the long-lease single-card full generation retry.
 
 The frozen C124/C135 registry in round43_cases.py is not edited.  C139 adds
-its own guard, cases, worker, decode_av.py and the original R124 VAE wrapper to
+its own guard, cases, worker, decode_av_c139.py and the original R124 VAE wrapper to
 the inherited 98-file C135 closure.  The single long lease is on dormant
 ts-58; no TP, no service, no shared SDK change.
 """
@@ -18,7 +18,7 @@ LEASE_MINUTES = 480
 ENTRY = 'c139_worker'
 COMMENT = '8005874951'
 NEW_FILES = ('c139_guard.py', 'c139_cases.py', 'c139_worker.py',
-             'decode_av.py', 'vae_decode_r124.py', 'c139-admission.json')
+             'decode_av_c139.py', 'vae_decode_r124.py', 'c139-admission.json')
 
 
 def manifest():

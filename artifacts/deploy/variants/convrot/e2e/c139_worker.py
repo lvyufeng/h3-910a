@@ -10,8 +10,11 @@ aborted with `NameError: name 'saved' is not defined` after all fifty steps and 
 `store_closed=true`.  C139 passes that same `saved` dict into `measure`; the
 `store_closed` sampling order, terminal row digest binding, and the documented
 C77/C114/C120 process-local correction of decode_av's historical 62-character CANN
-pin (restored afterwards) are retained unchanged.  The request, weights, schedules,
-routing, kernels, C135 four-step prefix replay and decode_av bytes are unchanged.
+pin (restored afterwards) are retained.  C139 uses decode_av_c139.py, a copy of the
+frozen decode_av.py with only two `.eval()` calls added to the wrapper constructions;
+that copy's historical 62-character CANN pin is corrected and restored in the worker
+exactly as before.  The request, weights, schedules, routing, kernels and C135
+four-step prefix replay are unchanged.
 
 One long-lease (480 min) registration on dormant ts-58 physical card 0.  The request,
 seed, weights, sigma tables, persistent 10+1 store, native Euler-eta0 updates and the
@@ -19,11 +22,12 @@ frozen C92/C134 domain certificates are the same ones used by C135.  Steps 0..3 
 the accepted C135 rows (C121/C123 chain and the two refined layer-49 sites); steps 4..49
 continue on the 50-layer sealed-C109-dual-limb backend with both full-key references,
 sampled LSE, pad-poison and the residual timer checks.  After the 50th native update the
-unchanged private decode_av module decodes the terminal FP32 target rows to H.264/AAC and
+private decode_av_c139 module (decode_av.py plus two wrapper .eval() calls) decodes
+the terminal FP32 target rows to H.264/AAC and
 publishes one clip.mp4.  The FA object needed by the native VAE decode is copied from the
 prior C58/C64-audited pair when its exact object+metadata SHAs match, or otherwise built
 in the private root from the pinned fa910a driver and required to match that same audited
-binary.  Both SHAs are recorded in the receipt and decode_av then uses only that verified
+binary.  Both SHAs are recorded in the receipt and the decoder module then uses only that verified
 private pair (it never compiles).  This is one single-card diagnostic, not a
 quality/throughput/P95/CUDA-parity claim or a production promotion.
 """
@@ -50,7 +54,7 @@ if __package__:
     from . import c123_native_prefix as p, c124_readonly_site as site
     from . import c134_refined_certificate as refined, c135_worker as w135
     from . import c139_cases as cases, c139_guard as guard
-    from . import decode_av as dec, sgl_schedule as sgl
+    from . import decode_av_c139 as dec, sgl_schedule as sgl
 else:
     import c123_native_prefix as p
     import c124_readonly_site as site
@@ -58,7 +62,7 @@ else:
     import c135_worker as w135
     import c139_cases as cases
     import c139_guard as guard
-    import decode_av as dec
+    import decode_av_c139 as dec
     import sgl_schedule as sgl
 
 c, need = p.c, p.need
@@ -82,8 +86,8 @@ C135_GUARD = '8cfd9657a260b8001a9f9c56dfde5bfc895423b1bea397c48b596c26cf99a341'
 C135_ADMISSION = '089d1162e601ba0f8ebe156b304e64db3c69d9979e0f016412fb1eed64a6002f'
 NEW_PINS = {
     'c139_guard.py': '10680d1223051c91787784ff1f639c915f6532b1f6dd855c9d06b1080458eefb',
-    'c139_cases.py': 'adbaeefe766a314a65109f490e614b5dbf9b9e5830333123100f9c03d80dfb53',
-    'decode_av.py': '347ff6062bbb848d9244fe8f257c76b622b4a3bf9b3aa6008d48b27b69612053',
+    'c139_cases.py': 'e2b65af721d2f8bd6cd1d1eb2252b27b6736ff114aca3952bbe77d7e4db239b7',
+    'decode_av_c139.py': 'e7b1286073a0d5888e24afabf7a55b4caabfe7da74ae622a5eb5139c47652010',
     'vae_decode_r124.py': '4d5bbe4ff0f4b5d00757682b76465a16356aff5cc28b40f3caeb53e858731827',
     ADMISSION: '3dcb49325fa1ddd1a071e5d6861a47a50310164defc65af1923f9ed8090cf172',
 }

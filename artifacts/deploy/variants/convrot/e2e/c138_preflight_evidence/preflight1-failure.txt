@@ -1,0 +1,21 @@
+181:[   124.8s] PREFLIGHT_FAILED: DecodeRefused('decoder remains original FP32 storage on the selected device')
+182-Traceback (most recent call last):
+183-  File "/home/h3-convrot-i8-e2e20261210c138preflight/preflight_decode.py", line 110, in <module>
+184-    main()
+185-  File "/home/h3-convrot-i8-e2e20261210c138preflight/preflight_decode.py", line 93, in main
+186-    decoded = dec.decode_and_write(
+187-              ^^^^^^^^^^^^^^^^^^^^^
+188-  File "/home/h3-convrot-i8-e2e20261210c138preflight/decode_av.py", line 723, in decode_and_write
+189-    return _decode_and_write(video_rows, audio_rows, private_root=private_root,
+190-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+191-  File "/home/h3-convrot-i8-e2e20261210c138preflight/decode_av.py", line 691, in _decode_and_write
+192-    frames, vs = _decode_video(torch, wrapper, v, roles, root, launch, authorize)
+193-                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+194-  File "/home/h3-convrot-i8-e2e20261210c138preflight/decode_av.py", line 437, in _decode_video
+195-    params = _fp32_modules(torch, model, torch.device('cpu'))
+196-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+197-  File "/home/h3-convrot-i8-e2e20261210c138preflight/decode_av.py", line 338, in _fp32_modules
+198-    _need(params and all(p.device == device and p.dtype == torch.float32 for p in params)
+199-  File "/home/h3-convrot-i8-e2e20261210c138preflight/decode_av.py", line 78, in _need
+200-    raise DecodeRefused(reason)
+201-decode_av.DecodeRefused: decoder remains original FP32 storage on the selected device

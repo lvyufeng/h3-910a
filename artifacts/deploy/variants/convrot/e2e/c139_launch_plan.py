@@ -1,8 +1,8 @@
 """Controller checks for C139 (long-lease single-card full generation retry).
 
 Never a lease or launch by itself.  Verifies the frozen C135 closure, then the
-six C139 additions (guard, cases, worker, the unchanged decode_av.py and R124
-VAE wrapper, and this admission) against pins.  Returns the full 104-file
+six C139 additions (guard, cases, worker, decode_av_c139.py — decode_av.py with only
+two wrapper .eval() calls added — the R124 VAE wrapper, and this admission) against pins.  Returns the full 104-file
 manifest hash map, 13 JSON metadata names and the inherited environment.
 """
 from pathlib import Path
@@ -16,9 +16,9 @@ else:
 source = prior.source
 PINS = {
     'c139_guard.py': '10680d1223051c91787784ff1f639c915f6532b1f6dd855c9d06b1080458eefb',
-    'c139_cases.py': 'adbaeefe766a314a65109f490e614b5dbf9b9e5830333123100f9c03d80dfb53',
-    'c139_worker.py': '87292517ef2eb10650935886014d3d8eb2e94d56c55918adcc9e83a517dcab9e',
-    'decode_av.py': '347ff6062bbb848d9244fe8f257c76b622b4a3bf9b3aa6008d48b27b69612053',
+    'c139_cases.py': 'e2b65af721d2f8bd6cd1d1eb2252b27b6736ff114aca3952bbe77d7e4db239b7',
+    'c139_worker.py': '416d80ef3a755f0f452f05637f85547bdffebbf929d6f8145584ae799bc485ac',
+    'decode_av_c139.py': 'e7b1286073a0d5888e24afabf7a55b4caabfe7da74ae622a5eb5139c47652010',
     'vae_decode_r124.py': '4d5bbe4ff0f4b5d00757682b76465a16356aff5cc28b40f3caeb53e858731827',
     'c139-admission.json': '3dcb49325fa1ddd1a071e5d6861a47a50310164defc65af1923f9ed8090cf172',
 }

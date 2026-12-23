@@ -16,14 +16,14 @@ import unittest
 
 if __package__:
     from . import c139_receipt as v, c139_worker as w, c139_launch_plan as plan
-    from . import c139_cases as case, decode_av as dec, sgl_schedule as sgl
+    from . import c139_cases as case, decode_av_c139 as dec, sgl_schedule as sgl
     from . import round43_cases as registry, test_c139_worker_verify as base
 else:
     import c139_receipt as v
     import c139_worker as w
     import c139_launch_plan as plan
     import c139_cases as case
-    import decode_av as dec
+    import decode_av_c139 as dec
     import sgl_schedule as sgl
     import round43_cases as registry
     import test_c139_worker_verify as base
@@ -155,7 +155,7 @@ def fixture():
     r['decode_cann_pin_correction'] = dict(
         before=w.DECODE_CANN_HISTORICAL, after=w.guard.CANN, guard=w.guard.CANN,
         observed_env_sha256=w.guard.CANN,
-        historical_source_sha256=sha((HERE / 'decode_av.py').read_bytes()), restored=True)
+        historical_source_sha256=sha((HERE / 'decode_av_c139.py').read_bytes()), restored=True)
     sources, metadata, env = plan.prepare(registry, HERE)
     gate = make_gate(sources)
     r['execution_gate_sha256'] = sha(gate)

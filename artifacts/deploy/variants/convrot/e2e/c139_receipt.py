@@ -18,13 +18,13 @@ from pathlib import Path
 
 if __package__:
     from . import c139_worker as w, c139_launch_plan as plan, c135_receipt as old
-    from . import decode_av as dec, sgl_schedule as sgl, round43_cases as registry
+    from . import decode_av_c139 as dec, sgl_schedule as sgl, round43_cases as registry
     from . import c124_readonly_site as site
 else:
     import c139_worker as w
     import c139_launch_plan as plan
     import c135_receipt as old
-    import decode_av as dec
+    import decode_av_c139 as dec
     import sgl_schedule as sgl
     import round43_cases as registry
     import c124_readonly_site as site
@@ -429,7 +429,7 @@ def validate(gate_raw, receipt_raw, walk_raws, step_raws, *, gate_pin=None, rece
          and corr['before'] == dec.CANN_SHA
          and corr['after'] == corr['guard'] == corr['observed_env_sha256'] == w.guard.CANN
          and len(corr['after']) == 64 and corr['restored'] is True
-         and corr['historical_source_sha256'] == _sha((HERE / 'decode_av.py').read_bytes()),
+         and corr['historical_source_sha256'] == _sha((HERE / 'decode_av_c139.py').read_bytes()),
          'decode CANN pin correction')
     need(dec.CANN_SHA == w.DECODE_CANN_HISTORICAL and len(dec.CANN_SHA) == 62,
          'historical decode_av pin changed in the frozen source')

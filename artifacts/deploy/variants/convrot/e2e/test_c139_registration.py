@@ -9,7 +9,7 @@ if __package__:
     from . import c139_cases as case, c139_guard as guard, c139_launch_plan as plan
     from . import c139_worker as worker, c135_cases as c135case
     from . import c135_launch_plan as c135plan, round43_cases as registry
-    from . import c124_readonly_site as site, decode_av as dec
+    from . import c124_readonly_site as site, decode_av_c139 as dec
 else:
     import c139_cases as case
     import c139_guard as guard
@@ -19,7 +19,7 @@ else:
     import c135_launch_plan as c135plan
     import round43_cases as registry
     import c124_readonly_site as site
-    import decode_av as dec
+    import decode_av_c139 as dec
 
 HERE = Path(__file__).resolve().parent
 
@@ -67,7 +67,7 @@ class Registration(unittest.TestCase):
         self.assertEqual(worker.ADMISSION_SHA, worker.NEW_PINS['c139-admission.json'])
         self.assertEqual(worker.ADMISSION_SHA, plan.PINS['c139-admission.json'])
         for name in ('c139_cases.py', 'c139_guard.py', 'c139_worker.py',
-                     'decode_av.py', 'vae_decode_r124.py'):
+                     'decode_av_c139.py', 'vae_decode_r124.py'):
             self.assertEqual(plan.PINS[name], sha(pin_path(name)), name)
 
     def test_controller_plan_locks_the_complete_104_file_manifest(self):
@@ -80,7 +80,7 @@ class Registration(unittest.TestCase):
         for name, pin in plan.PINS.items():
             self.assertEqual(sha(pin_path(name)), pin, name)
             self.assertEqual(sources[name], pin, name)
-        self.assertEqual(sources['decode_av.py'], worker.NEW_PINS['decode_av.py'])
+        self.assertEqual(sources['decode_av_c139.py'], worker.NEW_PINS['decode_av_c139.py'])
         self.assertEqual(sources['vae_decode_r124.py'], worker.NEW_PINS['vae_decode_r124.py'])
         self.assertIn('VLLM_OMNI_910A_TE_DTYPE=fp16', env)
         self.assertIn('H3_C96_RECEIPT_SHA256=', env)
@@ -203,8 +203,15 @@ class Registration(unittest.TestCase):
         self.assertEqual(worker.DECODE_CANN_FULL, 'bbbda1c0f925b0e8673e8c83958d6bb333e0e7d3ed0eb389db1457d92b3c3b12')
         self.assertEqual(sha(pin_path('decode_av.py')),
                          '347ff6062bbb848d9244fe8f257c76b622b4a3bf9b3aa6008d48b27b69612053')
+        self.assertEqual(sha(pin_path('decode_av_c139.py')),
+                         'e7b1286073a0d5888e24afabf7a55b4caabfe7da74ae622a5eb5139c47652010')
         self.assertIn("dec.CANN_SHA = measured_cann", text)
         self.assertIn("dec.CANN_SHA = old_dec_pin", text)
+        old = (HERE / 'decode_av.py').read_text()
+        cur = (HERE / 'decode_av_c139.py').read_text()
+        self.assertEqual(old.count('trust_remote_code=True).eval()'), 0)
+        self.assertEqual(cur.count('trust_remote_code=True).eval()'), 2)
+        self.assertIn('import decode_av_c139 as dec', text)
 
 
     def test_saved_is_passed_into_measure_and_no_implicit_globals_remain(self):
