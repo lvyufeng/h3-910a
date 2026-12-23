@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def fp32(shape, ch):
-    return dict(dtype='FP32', finite=True, sha256=ch * 64, shape=list(shape))
+    return dict(dtype='FP32', finite=True, sha256=(ch * 64)[:64], shape=list(shape))
 
 
 def synth_layers(step, start, coarse):
@@ -75,7 +75,7 @@ def fixture():
                 h2d_submit_sync_s=2.0, peak_reserved=9 << 30, wall_audited_s=277.0)
             row = dict(index=i, model_clocks_f32le=w._clocks(sigv, siga, i),
                        next_step_index=i + 1,
-                       next_targets=[fp32((11200, 96), 'c'), fp32((356, 32), 'd')],
+                       next_targets=[fp32((11200, 96), 'c0'), fp32((356, 32), 'd0')],
                        native_update=dict(
                            video=dict(words=11200 * 96, changed=1000000,
                                       delta=sigv[i] - sigv[i + 1], max_abs=4.7e-7,

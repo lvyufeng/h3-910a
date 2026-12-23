@@ -13,19 +13,14 @@ done
 echo "receipt_present=$([ -f "$R" ] && echo yes || echo no) at $(date -u +%H:%M:%SZ)"
 mkdir -m 700 -p "$D"
 if [ -f "$R" ]; then
-  for f in execution-gate.json attempt.json private-error.txt clip.mp4 \
-           $(for i in $(seq 0 49); do echo "walk-$i.json complete-step-$i.json"; done); do
-    info=$(ssh -o BatchMode=yes -o ConnectTimeout=12 ts-58 "cd $ROOT && if test -f $f && test ! -L $f; then stat -c %s $f; else echo missing; fi")
-    if [ "$info" = missing ]; then
-      echo "$f missing (optional or error)"
-      continue
-    fi
-    ssh -o BatchMode=yes -o ConnectTimeout=12 ts-58 "cd $ROOT && /bin/cat $f" > "$D/$f"
-    got=$(stat -c %s "$D/$f")
-    echo "$f remote=$info local=$got"
-    test "$info" = "$got"
-  done
+  # One SSH round-trip enumerates the bounded regular files, one tar stream
+  # pulls them; every byte is later covered by the receipt/walk/step pins.
+  LIST=$(ssh -o BatchMode=yes -o ConnectTimeout=12 ts-58 "cd $ROOT && for f in execution-gate.json attempt.json private-error.txt clip.mp4 \$(for i in \$(seq 0 49); do echo walk-\$i.json complete-step-\$i.json; done); do if test -f \"\$f\" && test ! -L \"\$f\"; then echo \"\$f\"; else echo \"missing \$f\" >&2; fi; done" 2>/dev/null)
+  echo "remote files: $(printf '%s\n' "$LIST" | grep -c . || true)"
+  printf '%s\n' "$LIST" | grep '^missing ' || true
+  ssh -o BatchMode=yes -o ConnectTimeout=12 ts-58 "cd $ROOT && tar -cf - \$(for f in execution-gate.json attempt.json private-error.txt clip.mp4 \$(for i in \$(seq 0 49); do echo walk-\$i.json complete-step-\$i.json; done); do test -f \"\$f\" && test ! -L \"\$f\" && printf '%s ' \"\$f\"; done)" | tar -C "$D" --no-same-owner --no-same-permissions -xf -
   ssh -o BatchMode=yes -o ConnectTimeout=12 ts-58 "cd $ROOT && if test -f log/native.log && test ! -L log/native.log && test \$(stat -c %s log/native.log) -lt 8388608; then /bin/cat log/native.log; fi" > "$D/native.log" || true
+  ls -l "$D" | head -20
   sha256sum "$D"/execution-gate.json "$D"/walk-*.json "$D"/complete-step-*.json "$D"/clip.mp4 2>/dev/null || true
   sha256sum "$R"
   PYTHONPATH="$PWD:$PWD/.." python3 -B -S - <<'PY'
