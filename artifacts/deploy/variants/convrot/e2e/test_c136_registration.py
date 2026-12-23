@@ -1,0 +1,191 @@
+"""Offline registration and lineage checks for C136 (long-lease full clip)."""
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+import unittest
+
+if __package__:
+    from . import c136_cases as case, c136_guard as guard, c136_launch_plan as plan
+    from . import c136_worker as worker, c135_cases as c135case
+    from . import c135_launch_plan as c135plan, round43_cases as registry
+    from . import c124_readonly_site as site
+else:
+    import c136_cases as case
+    import c136_guard as guard
+    import c136_launch_plan as plan
+    import c136_worker as worker
+    import c135_cases as c135case
+    import c135_launch_plan as c135plan
+    import round43_cases as registry
+    import c124_readonly_site as site
+
+HERE = Path(__file__).resolve().parent
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def pin_path(name):
+    if name == 'vae_decode_r124.py':
+        return HERE.parents[3] / 'diagnostics/round124/NPU_vae_before124.py'
+    return HERE / name
+
+
+def wire(x):
+    return (json.dumps(x, allow_nan=False, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+class Registration(unittest.TestCase):
+    def test_manifest_is_c135_closure_plus_six_files(self):
+        inherited = tuple(registry.files('c124'))
+        c135_manifest = c135case.manifest()
+        manifest = case.manifest()
+        self.assertEqual(len(inherited), 93)
+        self.assertEqual(len(c135_manifest), 98)
+        self.assertEqual(len(manifest), 104)
+        self.assertEqual(set(manifest) - set(c135_manifest), set(case.NEW_FILES))
+        self.assertEqual(set(manifest) - set(case.NEW_FILES), set(c135_manifest))
+        self.assertEqual(len(set(manifest) - set(case.NEW_FILES)), 98)
+        self.assertEqual(case.RUN, 'e2e20261210c136')
+        self.assertEqual(case.SCOPE, 'convrot_ts58_card0_c136')
+        self.assertEqual((case.SECONDS, case.MARGIN, case.ENTRY, case.LEASE_MINUTES),
+                         (23400, 23550, 'c136_worker', 480))
+        self.assertTrue(case.comment().isdecimal() and int(case.comment()) > 0)
+        self.assertNotEqual(case.comment(), 'PENDING_COMMENT')
+        self.assertEqual(case.parent(), case.RUN)
+
+    def test_worker_self_pin_is_the_only_unpinned_new_file(self):
+        self.assertEqual(set(case.NEW_FILES) - set(worker.NEW_PINS), {'c136_worker.py'})
+        self.assertEqual(len(worker.NEW_PINS), 5)
+        for name, pin in worker.NEW_PINS.items():
+            self.assertEqual(len(pin), 64)
+            self.assertRegex(pin, '^[0-9a-f]{64}$')
+            self.assertEqual(sha(pin_path(name)), pin, name)
+        self.assertEqual(worker.ADMISSION_SHA, worker.NEW_PINS['c136-admission.json'])
+        self.assertEqual(worker.ADMISSION_SHA, plan.PINS['c136-admission.json'])
+        for name in ('c136_cases.py', 'c136_guard.py', 'c136_worker.py',
+                     'decode_av.py', 'vae_decode_r124.py'):
+            self.assertEqual(plan.PINS[name], sha(pin_path(name)), name)
+
+    def test_controller_plan_locks_the_complete_104_file_manifest(self):
+        sources, metadata, env = plan.prepare(registry, HERE)
+        self.assertEqual(len(sources), 104)
+        self.assertEqual(set(sources), set(case.manifest()))
+        self.assertEqual(len(metadata), 13)
+        self.assertEqual(metadata - {'c136-admission.json'},
+                         {n for n in c135case.manifest() if n.endswith('.json')})
+        for name, pin in plan.PINS.items():
+            self.assertEqual(sha(pin_path(name)), pin, name)
+            self.assertEqual(sources[name], pin, name)
+        self.assertEqual(sources['decode_av.py'], worker.NEW_PINS['decode_av.py'])
+        self.assertEqual(sources['vae_decode_r124.py'], worker.NEW_PINS['vae_decode_r124.py'])
+        self.assertIn('VLLM_OMNI_910A_TE_DTYPE=fp16', env)
+        self.assertIn('H3_C96_RECEIPT_SHA256=', env)
+        self.assertEqual(sources['fa910a.py'],
+                         '937671efa50e20ce57c94477946d89e69b6c5e82d905ba41e5d5a203508853f1')
+        self.assertEqual(sources['component-identities-323.json'],
+                         '12056b003d5c8960faa869ba6f7cacecaa3ff02e3f68b3bc12b51c43b6f5a221')
+
+    def test_admission_bytes_are_exactly_the_worker_plan(self):
+        raw = (HERE / 'c136-admission.json').read_bytes()
+        self.assertEqual(raw, wire(worker.PLAN))
+        self.assertEqual(worker.ADMISSION_SHA, hashlib.sha256(raw).hexdigest())
+        self.assertEqual(worker.PLAN['scope'],
+                         'c136-single-card-full-50-step-generation-and-native-av-decode')
+        self.assertEqual((worker.PLAN['steps'], worker.PLAN['replay_steps'],
+                          worker.PLAN['novel_backend']),
+                         (50, 4, 'sealed-C109-all-50'))
+        self.assertEqual(worker.PLAN['terminal_decode'],
+                         'decode_av_private_native_decode_v1_h264_aac')
+        self.assertEqual(worker.PLAN['certificate'],
+                         'c134_refined_partition_of_c92_16384')
+        self.assertEqual(worker.PLAN['request_sha256'], site.REQUEST)
+        self.assertEqual(worker.PLAN['model_hash'], site.MODEL)
+        self.assertEqual(worker.PLAN['c135_original']['walks'],
+                         list(worker.C135_WALKS))
+        self.assertEqual(worker.PLAN['c135_original']['steps'],
+                         list(worker.C135_STEPS))
+
+    def test_c135_and_c123_originals_match_the_recorded_readbacks(self):
+        self.assertEqual(sha(HERE / 'c135_readback_20261217/execution-gate.json'),
+                         worker.C135_GATE)
+        self.assertEqual(sha(HERE / 'c135_readback_20261217/walk-0.json'),
+                         worker.C135_WALKS[0])
+        self.assertEqual(sha(HERE / 'c135_readback_20261217/complete-step-0.json'),
+                         worker.C135_STEPS[0])
+        self.assertEqual(sha(HERE / 'c135_readback_20261217/walk-2.json'),
+                         '45db24dc2e4c13416375478b8b728e7eee204f7172c16d617766a8712d792f44')
+        self.assertEqual(sha(HERE / 'c135_readback_20261217/complete-step-3.json'),
+                         '1ba00f4328f1a819cacd2085528e79dc374ad9c3f8d79ed4c5a15aa3e525e382')
+        self.assertEqual(worker.C135_WORKER, 'bd38ce282a141e40eb4fb2720a616387dc5c837ea2722e57a779aad4302172af')
+        self.assertEqual(worker.C135_WORKER, sha(HERE / 'c135_worker.py'))
+        self.assertEqual(worker.C135_CASES, sha(HERE / 'c135_cases.py'))
+        self.assertEqual(worker.C135_GUARD, sha(HERE / 'c135_guard.py'))
+        self.assertEqual(worker.C135_ADMISSION, sha(HERE / 'c135-admission.json'))
+        self.assertEqual(worker.C135_ADMISSION, c135plan.PINS['c135-admission.json'])
+        self.assertEqual(worker.PLAN['c123_original']['walks'], list(site.OLD_WALKS))
+        self.assertEqual(worker.PLAN['c123_original']['gate'], site.OLD_GATE)
+        self.assertEqual(worker.PLAN['c123_original']['receipt'], site.OLD_RECEIPT)
+
+    def test_fa_prerequisites_match_the_audited_c58_c64_object(self):
+        self.assertEqual(worker.FA_STEM, 'b1_h32_n1920_d64_br128_bc240_c32_k1797_v3')
+        self.assertEqual(worker.FA_KNOWN_OBJ,
+                         '13969fa67d3738217478e1ef12e3e33871ef555b0decb3295a6fe5fa4ceb335f')
+        self.assertEqual(worker.FA_KNOWN_META,
+                         '22f70fe265fcadf7a72860442e2ec4bcdfdfaf414dcef21e83de1998d3d0cfcd')
+        r58 = json.loads((HERE / 'ts58_c58_20261210.json').read_bytes())
+        built = r58['built_artifact']
+        self.assertEqual((built['object_sha256'], built['metadata_sha256'],
+                          built['cache_key'], built['block_dim']),
+                         (worker.FA_KNOWN_OBJ, worker.FA_KNOWN_META, worker.FA_STEM, 32))
+        self.assertEqual((worker.FA_ALLOC, worker.FA_ROWS, worker.FA_HEADS, worker.FA_DIM),
+                         (1920, 1797, 32, 64))
+
+    def test_guard_accepts_480_minutes_and_rejects_240_minutes(self):
+        now = dt.datetime(2026, 12, 23, 6, 0, tzinfo=dt.timezone.utc)
+        claimed = now
+        sources = {n: 'a' * 64 for n in case.manifest()}
+        clock = dict(controller_verified_at=now.isoformat(), target_boot_id='0' * 8 + '-0000-0000-0000-' + '0' * 12,
+                     target_boottime_ns=1_000_000_000)
+        value = dict(scope=case.SCOPE, run_id=case.RUN,
+                     start_comment='https://github.com/lvyufeng/h3-910a/issues/30#issuecomment-' + case.comment(),
+                     project_in_progress_verified=True,
+                     lease=dict(host='ts-58', pool='dormant', note='#30:' + case.RUN,
+                                claimed_at=claimed.isoformat(),
+                                expires_at=(claimed + dt.timedelta(minutes=480)).isoformat()),
+                     clock=clock, sources=sources, cann_env_sha256=guard.CANN,
+                     bridge_sha256=guard.c.BRIDGE_SHA)
+        got = guard._handoff(value, boot_id=clock['target_boot_id'], now_ns=5_000_000_000,
+                             source_hashes=sources, scope=case.SCOPE, run_id=case.RUN,
+                             sources=tuple(sources))
+        self.assertEqual(got['handoff_age_ns'], 4_000_000_000)
+        bad = json.loads(json.dumps(value))
+        bad['lease']['expires_at'] = (claimed + dt.timedelta(minutes=240)).isoformat()
+        with self.assertRaises(guard.c.Stop) as ctx:
+            guard._handoff(bad, boot_id=clock['target_boot_id'], now_ns=5_000_000_000,
+                           source_hashes=sources, scope=case.SCOPE, run_id=case.RUN,
+                           sources=tuple(sources))
+        self.assertEqual(str(ctx.exception), 'inactive_or_wrong_ttl')
+
+    def test_guard_module_binds_c136_constants(self):
+        self.assertEqual(guard.cases, case)
+        self.assertEqual(guard.CANN, 'bbbda1c0f925b0e8673e8c83958d6bb333e0e7d3ed0eb389db1457d92b3c3b12')
+        self.assertEqual(Path(guard.__file__).name, 'c136_guard.py')
+        self.assertEqual(worker.ROOT, Path('/home/h3-convrot-i8-e2e20261210c136'))
+        self.assertEqual(worker.LIMIT, 23400)
+        self.assertEqual(worker.MARGIN, 23550)
+
+    def test_controller_literals_match_the_guard_pins(self):
+        text = (HERE / 'c136_launch.py').read_text()
+        self.assertIn("cann_env_sha256='bbbda1c0f925b0e8673e8c83958d6bb333e0e7d3ed0eb389db1457d92b3c3b12'", text)
+        self.assertIn("bridge_sha256='bd50d7005bf48e9a9a853c01750eaea4eefbb3e0f69abb2e7153aa7139e8b043'", text)
+        self.assertIn("timeout=case.SECONDS + 50", text)
+        self.assertIn("len(manifest) == len(sources) == 104", text)
+        self.assertEqual(guard.CANN, 'bbbda1c0f925b0e8673e8c83958d6bb333e0e7d3ed0eb389db1457d92b3c3b12')
+        self.assertEqual(worker.C135_GATE, '89d3d6a3636813d45747a6b8ac689086b1c3e0c38284f9846c07290069e59c15')
+
+
+if __name__ == '__main__':
+    unittest.main()
