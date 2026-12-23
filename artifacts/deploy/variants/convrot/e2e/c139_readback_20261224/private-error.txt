@@ -1,0 +1,40 @@
+Traceback (most recent call last):
+  File "/home/h3-convrot-i8-e2e20261210c139/c139_worker.py", line 990, in main
+    c.with_checked_runtime(r['runtime'], c.SDK.resolve(strict=True),
+  File "/home/h3-convrot-i8-e2e20261210c139/run_i8_micro.py", line 713, in with_checked_runtime
+    run_cases(torch, torch_npu, plat, tik, llvm, native_bridge())
+  File "/home/h3-convrot-i8-e2e20261210c139/c139_worker.py", line 991, in <lambda>
+    lambda t, n, _p, _k, _l, lib: run(
+                                  ^^^^
+  File "/home/h3-convrot-i8-e2e20261210c139/c139_worker.py", line 985, in run
+    measure(t, npu, lib, auth_, ctrl_, parent_, r_, save_, saved, deadline, begin_,
+  File "/home/h3-convrot-i8-e2e20261210c139/c139_worker.py", line 899, in measure
+    decoded = dec.decode_and_write(
+              ^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c139/decode_av_c139.py", line 733, in decode_and_write
+    return _decode_and_write(video_rows, audio_rows, private_root=private_root,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c139/decode_av_c139.py", line 703, in _decode_and_write
+    pcm, aud = _decode_audio(torch, wrapper, a, roles, root, authorize)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/h3-convrot-i8-e2e20261210c139/decode_av_c139.py", line 506, in _decode_audio
+    torch.npu.synchronize()
+  File "/home/h3-variants-437-copied-runtime/site/torch_npu/npu/utils.py", line 75, in synchronize
+    return torch_npu._C._npu_synchronize()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: The Inner error is reported as above. The process exits for this inner error, and the current working operator name is Conv2D.
+Since the operator is called asynchronously, the stacktrace may be inaccurate. If you want to get the accurate stacktrace, please set the environment variable ASCEND_LAUNCH_BLOCKING=1.
+Note: ASCEND_LAUNCH_BLOCKING=1 will force ops to run in synchronous mode, resulting in performance degradation. Please unset ASCEND_LAUNCH_BLOCKING in time after debugging.
+[ERROR] 2026-12-24-05:49:29 (PID:49519, Device:0, RankID:-1) ERR00100 PTA call acl api failed.
+[PID: 49519] 2026-12-24-05:49:29.892.180 Unsupported_Operator(EZ3002): Optype [Conv2D] of Ops kernel [AIcoreEngine] is unsupported. Reason: [tbe-custom]:op type Conv2D is not found in this op store.[tbe-custom]:op type Conv2D is not found in this op store.[Dynamic shape check]: data type DT_FLOAT of input [x] is not supported. All supported data type and format of tensor input0.x is: Data Type: {DT_FLOAT16,DT_INT8}Format:{NC1HWC0,NC1HWC0}.
+        Possible Cause: The operator type is unsupported in the operator information library due to specification mismatch.
+        Solution: Submit an issue to request for support at https://gitee.com/ascend, or remove this type of operators from your model.
+TraceBack (most recent call last):
+        No supported Ops kernel and engine are found for [Conv2D1], optype [Conv2D].
+        Failed to select engine for [Conv2D1][Conv2D].[FUNC:operator()][FILE:engine_place.cc][LINE:154]
+        RunAllSubgraphs failed, graph=online.[FUNC:RunAllSubgraphs][FILE:engine_place.cc][LINE:127]
+        build graph failed, graph id:0, ret:4294967295[FUNC:BuildModelWithGraphId][FILE:ge_generator.cc][LINE:1665]
+        [Build][SingleOpModel]call ge interface generator.BuildSingleOpModel failed. ge result = 4294967295[FUNC:ReportCallError][FILE:log_inner.cpp][LINE:138]
+        [Build][Op]Fail to build op model[FUNC:ReportInnerError][FILE:log_inner.cpp][LINE:123]
+        build op model failed, result = 500002[FUNC:ReportInnerError][FILE:log_inner.cpp][LINE:123]
+
