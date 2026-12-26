@@ -14,7 +14,7 @@ def sha(name):
 
 class Registration(unittest.TestCase):
     def test_manifests(self):
-        for key in ('c141', 'c142'):
+        for key in ('c141', 'c142', 'c143'):
             cases = importlib.import_module(key + '_cases')
             m = cases.manifest()
             self.assertEqual(len(m), 113)
@@ -26,7 +26,7 @@ class Registration(unittest.TestCase):
             self.assertIn(key + '-admission.json', m)
 
     def test_worker_pins(self):
-        for key in ('c141', 'c142'):
+        for key in ('c141', 'c142', 'c143'):
             worker = importlib.import_module(key + '_worker')
             for name, pin in worker.NEW_PINS.items():
                 self.assertEqual(sha(name), pin, name)
@@ -36,7 +36,7 @@ class Registration(unittest.TestCase):
 
     def test_launch_plan(self):
         import round43_cases as registry
-        for key in ('c141', 'c142'):
+        for key in ('c141', 'c142', 'c143'):
             plan = importlib.import_module(key + '_launch_plan')
             cases = importlib.import_module(key + '_cases')
             for name, pin in plan.PINS.items():

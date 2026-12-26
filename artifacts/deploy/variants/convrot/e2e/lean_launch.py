@@ -1,4 +1,4 @@
-"""One-shot controller for the C141 four-step lean smoke or C142 fifty-step lean+cache run.
+"""One-shot controller for the C141 four-step lean smoke, C142 fifty-step lean+cache run or C143 repeat.
 
 Run from the reviewed e2e directory only after the matching preregistration
 comment exists on issue #30 and the board item is In Progress.  This controller
@@ -44,8 +44,8 @@ def live(case, margin):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142'):
-        raise SystemExit('usage: lean_launch.py c141|c142')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143'):
+        raise SystemExit('usage: lean_launch.py c141|c142|c143')
     key = sys.argv[1]
     case = importlib.import_module(key + '_cases')
     plan = importlib.import_module(key + '_launch_plan')

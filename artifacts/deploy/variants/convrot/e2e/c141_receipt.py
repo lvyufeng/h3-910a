@@ -28,7 +28,7 @@ else:
 HERE = Path(__file__).resolve().parent
 E = HERE
 SHA = re.compile('[0-9a-f]{64}')
-STEPS = {'c141': 4, 'c142': 50}
+STEPS = {'c141': 4, 'c142': 50, 'c143': 50}
 
 
 def _sha(b):
