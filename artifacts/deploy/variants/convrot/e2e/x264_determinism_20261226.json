@@ -1,0 +1,13 @@
+{
+  "schema": "h3.convrot.x264_repeat/v1",
+  "host": "ascend58",
+  "pyav": "19.0.2",
+  "diagnostic": "three encodings of the same synthetic 107-frame clip with the exact _encode_mp4 libx264/AAC parameters; two in one process (a.mp4, b.mp4) and one in a separate process (c.mp4), run before C143 was launched",
+  "outputs": [
+    {"path": "/tmp/a.mp4", "bytes": 24000810, "sha256": "ddec20c88fab0007b93adb541ddc0b0fb85fe0f5f2e669630fea7a1c6db1abe5"},
+    {"path": "/tmp/b.mp4", "bytes": 24000810, "sha256": "ddec20c88fab0007b93adb541ddc0b0fb85fe0f5e2e669630fea7a1c6db1abe5"},
+    {"path": "/tmp/c.mp4", "bytes": 24000810, "sha256": "ddec20c88fab0007b93adb541ddc0b0fb85fe0f5e2e669630fea7a1c6db1abe5"}
+  ],
+  "identical": true,
+  "conclusion": "libx264/AAC muxing is byte-deterministic on ts-58 for identical input frames and PCM; the C140/C142 MP4 difference therefore arises before encoding (video VAE decode frames), not in MP4 encoding."
+}
