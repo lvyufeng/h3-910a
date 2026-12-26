@@ -1,12 +1,13 @@
 #!/bin/bash
-# C141/C142 post-run read-back: fetch gate, receipt, walks/steps, optional clip,
+# C141/C142/C143 post-run read-back: fetch gate, receipt, walks/steps, optional clip,
 # then run the offline lean review. Never launches.
 set -eu
 cd /home/lvyufeng/Project/h3-910a/.agents/worktrees/dsh-f6ba9715-28a0/artifacts/deploy/variants/convrot/e2e
-KEY=${1:?usage: lean_readback.sh c141|c142}
+KEY=${1:?usage: lean_readback.sh c141|c142|c143}
 case "$KEY" in
   c141) N=3 ;;
   c142) N=49 ;;
+  c143) N=49 ;;
   *) echo "unknown key $KEY" >&2; exit 2 ;;
 esac
 R=ts58_${KEY}_20261210.json
@@ -19,7 +20,7 @@ done
 echo "receipt_present=$([ -f "$R" ] && echo yes || echo no) at $(date -u +%H:%M:%SZ)"
 mkdir -m 700 -p "$D"
 EXTRA=""
-if [ "$KEY" = c142 ]; then EXTRA="clip.mp4 cache-receipt.json"; fi
+if [ "$KEY" = c142 ] || [ "$KEY" = c143 ]; then EXTRA="clip.mp4 cache-receipt.json"; fi
 FILES="execution-gate.json attempt.json private-error.txt receipt.json $EXTRA $(for i in $(seq 0 $N); do printf 'walk-%s.json complete-step-%s.json ' "$i" "$i"; done)"
 if [ -f "$R" ]; then
   ssh -o BatchMode=yes -o ConnectTimeout=12 ts-58 "cd $ROOT && tar -czf - \$(for f in $FILES; do test -f \"\$f\" && test ! -L \"\$f\" && printf '%s ' \"\$f\"; done)" | tar -C "$D" --no-same-owner --no-same-permissions -xzf -
