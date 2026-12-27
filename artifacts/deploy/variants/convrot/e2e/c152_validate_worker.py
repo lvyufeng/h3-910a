@@ -52,9 +52,6 @@ FP16_MAX = 65504.0
 NEW_PINS = {'c141_lean_runtime.py': 'd3e80a4b8d3118463146d032050d79506a06a81bc11507f1911ab5d20a79c238', 'c152_guard.py': 'a1983192abc419a5412495c8a6ba4587cf2b0c93b660b44ba92218fec0867b76', 'c152_cases.py': '2099dc4a0dc31b3086dfb05ca280bc1c449981885da985be636b840df5da6726', 'c152-admission.json': '714430da793bf514a655e1abb111c649fd09086f5c73dd7e6829cda4ce2693b3'}
 ADMISSION_SHA = '714430da793bf514a655e1abb111c649fd09086f5c73dd7e6829cda4ce2693b3'
 PLAN = json.loads('{"authorization":"user_authorized_all_pinned_path_levers_2026-12-27","clip":"none","model_hash":"e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a","part1":"capture_real_q_k_v_of_one_block","part2":"time_and_validate_finiteness_formulations_with_planted_inf_and_nan","part3":"control_ab_baseline_vs_baseline_and_candidate_ab_with_real_raw_call","production_admitted":false,"question":"which_single_pass_finiteness_check_rejects_planted_inf_and_nan_and_is_faster","reference":"c150_isfinite_0.789s_c151_abs_amax_accepted_planted_values","request_sha256":"868ff31c3f8a699d43aaa91e0f7199c651ec858538a4b0dad61c3c4c6b3cafb1","scope":"c152-validated-finiteness-guard-and-faithful-ab-probe","steps":0}\n')
-NEW_PINS = {}
-ADMISSION_SHA = 'PENDING'
-PLAN = {}
 
 
 def _sha(raw):
