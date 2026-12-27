@@ -44,8 +44,8 @@ def live(case, margin):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152'):
-        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153'):
+        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153')
     key = sys.argv[1]
     case = importlib.import_module(key + '_cases')
     plan = importlib.import_module(key + '_launch_plan')
