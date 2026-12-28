@@ -1,0 +1,2401 @@
+#ifdef __CCE_KT_TEST__
+#define __aicore__ 
+#else
+#define __aicore__ [aicore]
+#endif
+
+extern "C" __global__ __aicore__ void fa_next_br128_bc256__kernel0(__gm__ half* __restrict__ Q_gm, __gm__ half* __restrict__ K_gm, __gm__ half* __restrict__ V_gm, __gm__ half* __restrict__ O_gm, __gm__ float* __restrict__ l_gm) {
+set_padding(0);
+set_vector_mask((uint64_t)-1, (uint64_t)-1);
+set_atomic_none();
+  uint64_t status_overflow[1] = {0};
+  if (((int32_t)block_idx) < 32) {
+__ubuf__     int32_t* core_idx_to_batch_info = (__ubuf__  int32_t *)get_imm(0);
+__ubuf__     int32_t* core_idx_to_tr_info = (__ubuf__  int32_t *)get_imm(256);
+     int32_t batch_start_s1[1] = {0};
+     int32_t batch_num_s2[1] = {0};
+     int32_t tr_start_s3[1] = {0};
+     int32_t tr_end_s4[1] = {0};
+__cbuf__     half* c161_Qi = (__cbuf__  half *)get_imm(0);
+__ubuf__     float* c161_mi = (__ubuf__  float *)get_imm(14592);
+__ubuf__     float* c161_li = (__ubuf__  float *)get_imm(15104);
+__cbuf__     float* c161_Oi = (__cbuf__  float *)get_imm(32768);
+__cbuf__     half* c161_K = (__cbuf__  half *)get_imm(98304);
+__cbuf__     half* c161_V = (__cbuf__  half *)get_imm(163840);
+__ubuf__     float* c161_update = (__ubuf__  float *)get_imm(15616);
+__cbuf__     half* c161_P = (__cbuf__  half *)get_imm(229376);
+__ubuf__     float* c161_S = (__ubuf__  float *)get_imm(16128);
+__cc__     float* C_l0c = (__cc__  float *)get_imm(0);
+__cb__     half* c161_KL0B_1 = (__cb__  half *)get_imm(0);
+__ca__     half* c161_QiL0A_2 = (__ca__  half *)get_imm(0);
+__cb__     half* c161_KL0B_3 = (__cb__  half *)get_imm(8192);
+__ca__     half* c161_QiL0A_4 = (__ca__  half *)get_imm(4096);
+__ubuf__     float* c161_mx = (__ubuf__  float *)get_imm(147200);
+__ubuf__     half* c161_mh = (__ubuf__  half *)get_imm(155392);
+__ubuf__     half* c161_ph = (__ubuf__  half *)get_imm(0);
+__ubuf__     float* c161_piv = (__ubuf__  float *)get_imm(147200);
+__cc__     half* c161_bcast_l0c = (__cc__  half *)get_imm(0);
+__ubuf__     half* c161_bcast_m16 = (__ubuf__  half *)get_imm(159488);
+__ubuf__     float* c161_bhi32 = (__ubuf__  float *)get_imm(155392);
+__ubuf__     float* c161_blob32 = (__ubuf__  float *)get_imm(163584);
+__ubuf__     half* c161_pub = (__ubuf__  half *)get_imm(147200);
+__ubuf__     float* C_ub = (__ubuf__  float *)get_imm(147200);
+__cc__     float* C_l0c1 = (__cc__  float *)get_imm(131072);
+__ca__     half* A_l0a_5 = (__ca__  half *)get_imm(8192);
+__cb__     half* B_l0b_6 = (__cb__  half *)get_imm(16384);
+__ca__     half* A_l0a_7 = (__ca__  half *)get_imm(12288);
+__cb__     half* B_l0b_8 = (__cb__  half *)get_imm(20480);
+__ubuf__     float* c161_oscale = (__ubuf__  float *)get_imm(16128);
+__ubuf__     half* c161_bcast_ub = (__ubuf__  half *)get_imm(24320);
+__ubuf__     half* c161_bcast_m161 = (__ubuf__  half *)get_imm(28416);
+__ubuf__     float* c161_bhi321 = (__ubuf__  float *)get_imm(24320);
+__ubuf__     float* c161_blob321 = (__ubuf__  float *)get_imm(32512);
+__ubuf__     float* c161_Oi_ub = (__ubuf__  float *)get_imm(24320);
+__cbuf__     half* c161_K1 = (__cbuf__  half *)get_imm(294912);
+__cbuf__     half* c161_V1 = (__cbuf__  half *)get_imm(344064);
+__cbuf__     half* c161_P1 = (__cbuf__  half *)get_imm(229376);
+__ubuf__     float* c161_S1 = (__ubuf__  float *)get_imm(16128);
+__cc__     float* C_l0c2 = (__cc__  float *)get_imm(0);
+__cb__     half* c161_KL0B_9 = (__cb__  half *)get_imm(0);
+__cb__     half* c161_KL0B_11 = (__cb__  half *)get_imm(6144);
+__ubuf__     float* c161_mx1 = (__ubuf__  float *)get_imm(114432);
+__ubuf__     half* c161_mh1 = (__ubuf__  half *)get_imm(122624);
+__ubuf__     float* c161_piv1 = (__ubuf__  float *)get_imm(114432);
+__ubuf__     half* c161_bcast_m162 = (__ubuf__  half *)get_imm(126720);
+__ubuf__     float* c161_bhi322 = (__ubuf__  float *)get_imm(122624);
+__ubuf__     float* c161_blob322 = (__ubuf__  float *)get_imm(130816);
+__ubuf__     half* c161_pub1 = (__ubuf__  half *)get_imm(212736);
+__ubuf__     float* C_ub1 = (__ubuf__  float *)get_imm(16128);
+__cc__     float* C_l0c3 = (__cc__  float *)get_imm(0);
+__cb__     half* B_l0b_14 = (__cb__  half *)get_imm(0);
+__ubuf__     float* c161_oscale1 = (__ubuf__  float *)get_imm(81664);
+__ubuf__     half* c161_bcast_ub1 = (__ubuf__  half *)get_imm(89856);
+__ubuf__     half* c161_bcast_m163 = (__ubuf__  half *)get_imm(93952);
+__ubuf__     float* c161_bhi323 = (__ubuf__  float *)get_imm(89856);
+__ubuf__     float* c161_blob323 = (__ubuf__  float *)get_imm(98048);
+__ubuf__     float* c161_Oi_ub1 = (__ubuf__  float *)get_imm(106240);
+__ubuf__     float* c161_Oi_ub2 = (__ubuf__  float *)get_imm(89856);
+__ubuf__     float* work_tensor_ub = (__ubuf__  float *)get_imm(16128);
+     float c161_rec_scalar5[1] = {0};
+     float reg_scalar[1] = {0};
+__ubuf__     half* c161_Oi_fp16 = (__ubuf__  half *)get_imm(212736);
+__ubuf__     float* c161_Oi_out = (__ubuf__  float *)get_imm(57088);
+__ubuf__     half* c161_Oi_fp161 = (__ubuf__  half *)get_imm(229120);
+__cbuf__     half* c161_Qi1 = (__cbuf__  half *)get_imm(393216);
+__cbuf__     half* c161_K2 = (__cbuf__  half *)get_imm(425984);
+__cbuf__     half* c161_V2 = (__cbuf__  half *)get_imm(491520);
+__cbuf__     half* c161_K3 = (__cbuf__  half *)get_imm(163840);
+__cbuf__     half* c161_V3 = (__cbuf__  half *)get_imm(212992);
+__cbuf__     half* c161_P2 = (__cbuf__  half *)get_imm(98304);
+     float c161_rec_scalar6[1] = {0};
+     float reg_scalar1[1] = {0};
+__ubuf__     half* c161_Oi_fp162 = (__ubuf__  half *)get_imm(147200);
+__ubuf__     half* c161_Oi_fp163 = (__ubuf__  half *)get_imm(163584);
+__cbuf__     half* c161_Qi2 = (__cbuf__  half *)get_imm(0);
+__ubuf__     float* c161_mi1 = (__ubuf__  float *)get_imm(0);
+__ubuf__     float* c161_li1 = (__ubuf__  float *)get_imm(14592);
+__cbuf__     float* c161_Oi1 = (__cbuf__  float *)get_imm(16384);
+__cbuf__     half* c161_K4 = (__cbuf__  half *)get_imm(49152);
+__cbuf__     half* c161_V4 = (__cbuf__  half *)get_imm(114688);
+__ubuf__     float* c161_update1 = (__ubuf__  float *)get_imm(14848);
+__cbuf__     half* c161_P3 = (__cbuf__  half *)get_imm(180224);
+__ubuf__     float* c161_S2 = (__ubuf__  float *)get_imm(15104);
+__ca__     half* c161_QiL0A_34 = (__ca__  half *)get_imm(0);
+__ubuf__     float* c161_mx2 = (__ubuf__  float *)get_imm(80640);
+__ubuf__     half* c161_mh2 = (__ubuf__  half *)get_imm(84736);
+__ubuf__     half* c161_ph1 = (__ubuf__  half *)get_imm(80640);
+__ubuf__     float* c161_piv2 = (__ubuf__  float *)get_imm(80768);
+__ubuf__     half* c161_bhi16 = (__ubuf__  half *)get_imm(84736);
+__cc__     half* c161_bcast_l0c1 = (__cc__  half *)get_imm(0);
+__ubuf__     half* c161_bcast_ub2 = (__ubuf__  half *)get_imm(84864);
+__ubuf__     half* c161_bcast_m164 = (__ubuf__  half *)get_imm(86912);
+__ubuf__     float* c161_bhi324 = (__ubuf__  float *)get_imm(84864);
+__ubuf__     half* c161_bcast_m165 = (__ubuf__  half *)get_imm(86784);
+__ubuf__     float* c161_blob324 = (__ubuf__  float *)get_imm(88832);
+__ubuf__     float* c161_lm = (__ubuf__  float *)get_imm(84736);
+__ubuf__     half* c161_pub2 = (__ubuf__  half *)get_imm(80640);
+__ubuf__     float* C_ub2 = (__ubuf__  float *)get_imm(15104);
+__cc__     float* C_l0c4 = (__cc__  float *)get_imm(0);
+__ca__     half* A_l0a_39 = (__ca__  half *)get_imm(2048);
+__ubuf__     float* c161_oscale2 = (__ubuf__  float *)get_imm(47872);
+__ubuf__     half* c161_bhi161 = (__ubuf__  half *)get_imm(51968);
+__ubuf__     half* c161_bcast_ub3 = (__ubuf__  half *)get_imm(52096);
+__ubuf__     half* c161_bcast_m166 = (__ubuf__  half *)get_imm(54144);
+__ubuf__     float* c161_bhi325 = (__ubuf__  float *)get_imm(52096);
+__ubuf__     half* c161_bcast_ub4 = (__ubuf__  half *)get_imm(51968);
+__ubuf__     half* c161_bcast_m167 = (__ubuf__  half *)get_imm(54016);
+__ubuf__     float* c161_blob325 = (__ubuf__  float *)get_imm(56064);
+__ubuf__     float* c161_Oi_ub3 = (__ubuf__  float *)get_imm(51968);
+__cbuf__     half* c161_K5 = (__cbuf__  half *)get_imm(49152);
+__cbuf__     half* c161_P4 = (__cbuf__  half *)get_imm(147456);
+__ubuf__     float* c161_S3 = (__ubuf__  float *)get_imm(15104);
+__cc__     float* C_l0c5 = (__cc__  float *)get_imm(0);
+__cb__     half* c161_KL0B_41 = (__cb__  half *)get_imm(0);
+__ubuf__     float* c161_mx3 = (__ubuf__  float *)get_imm(64256);
+__ubuf__     half* c161_mh3 = (__ubuf__  half *)get_imm(68352);
+__ubuf__     half* c161_ph2 = (__ubuf__  half *)get_imm(64256);
+__ubuf__     float* c161_piv3 = (__ubuf__  float *)get_imm(64384);
+__ubuf__     half* c161_bhi162 = (__ubuf__  half *)get_imm(68352);
+__ubuf__     half* c161_bcast_ub5 = (__ubuf__  half *)get_imm(68480);
+__ubuf__     half* c161_bcast_m168 = (__ubuf__  half *)get_imm(70528);
+__ubuf__     float* c161_bhi326 = (__ubuf__  float *)get_imm(68480);
+__ubuf__     half* c161_bcast_m169 = (__ubuf__  half *)get_imm(70400);
+__ubuf__     float* c161_blob326 = (__ubuf__  float *)get_imm(72448);
+__ubuf__     float* c161_lm1 = (__ubuf__  float *)get_imm(68352);
+__ubuf__     half* c161_pub3 = (__ubuf__  half *)get_imm(64256);
+     float c161_rec_scalar7[1] = {0};
+__ubuf__     float* c161_li_rec = (__ubuf__  float *)get_imm(15104);
+     float reg_scalar2[1] = {0};
+__ubuf__     float* c161_Oi_out1 = (__ubuf__  float *)get_imm(19200);
+__ubuf__     half* c161_Oi_fp164 = (__ubuf__  half *)get_imm(35584);
+// "aicore arch: Ascend910"
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 1) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 2) )  = 1;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 3) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 114) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 115) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 116) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 117) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 118) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 119) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 4) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 5) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 230) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 231) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 232) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 233) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 234) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 235) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 6) )  = 5;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 7) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 346) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 347) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 348) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 349) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 8) )  = 7;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 9) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 462) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 463) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 464) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 465) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 10) )  = 8;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 11) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 576) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 577) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 578) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 579) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 580) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 581) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 12) )  = 10;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 13) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 692) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 693) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 694) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 695) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 696) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 697) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 14) )  = 12;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 15) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 808) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 809) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 810) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 811) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 16) )  = 14;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 17) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 924) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 925) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 926) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 927) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 18) )  = 15;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 19) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1038) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1039) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1040) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1041) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1042) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1043) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 20) )  = 17;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 21) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1154) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1155) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1156) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1157) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1158) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1159) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 22) )  = 19;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 23) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1270) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1271) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1272) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1273) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 24) )  = 21;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 25) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1386) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1387) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1388) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1389) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 26) )  = 22;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 27) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1500) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1501) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1502) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1503) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1504) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1505) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 28) )  = 24;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 29) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1616) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1617) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1618) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1619) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1620) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1621) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 30) )  = 26;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 31) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1732) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1733) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1734) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1735) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 32) )  = 28;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 33) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1848) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1849) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1850) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1851) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 34) )  = 29;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 35) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1962) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1963) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1964) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1965) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1966) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 1967) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 36) )  = 31;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 37) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2078) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2079) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2080) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2081) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2082) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2083) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 38) )  = 33;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 39) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2194) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2195) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2196) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2197) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 40) )  = 35;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 41) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2310) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2311) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2312) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2313) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 42) )  = 36;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 43) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2424) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2425) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2426) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2427) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2428) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2429) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 44) )  = 38;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 45) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2540) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2541) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2542) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2543) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2544) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2545) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 46) )  = 40;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 47) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2656) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2657) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2658) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2659) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 48) )  = 42;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 49) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2772) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2773) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2774) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2775) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 50) )  = 43;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 51) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2886) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2887) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2888) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2889) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2890) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 2891) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 52) )  = 45;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 53) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3002) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3003) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3004) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3005) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3006) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3007) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 54) )  = 47;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 55) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3118) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3119) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3120) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3121) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 56) )  = 49;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 57) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3234) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3235) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3236) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3237) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 58) )  = 50;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 59) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3348) )  = 76;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3349) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3350) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3351) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3352) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3353) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 60) )  = 52;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 61) )  = 3;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3464) )  = 51;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3465) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3466) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3467) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3468) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3469) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 62) )  = 54;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_batch_info + 63) )  = 2;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3580) )  = 25;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3581) )  = 102;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3582) )  = 0;
+    (*(__ubuf__ int32_t * )((__ubuf__ int32_t *)core_idx_to_tr_info + 3583) )  = 102;
+    batch_start_s1[0] = (int32_t) (*( __ubuf__ int32_t* ) (((__ubuf__ int32_t *)core_idx_to_batch_info + (((int32_t)block_idx) * 2))));
+    batch_num_s2[0] = (int32_t) (*( __ubuf__ int32_t* ) (((__ubuf__ int32_t *)core_idx_to_batch_info + ((((int32_t)block_idx) * 2) + 1))));
+    for (int32_t batch_index = 0; batch_index < batch_num_s2[0]; ++batch_index) {
+      if (0 < batch_index) {
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+      }
+      tr_start_s3[0] = (int32_t) (*( __ubuf__ int32_t* ) (((__ubuf__ int32_t *)core_idx_to_tr_info + (((((int32_t)block_idx) * 112) + (batch_start_s1[0] * 2)) + (batch_index * 2)))));
+      tr_end_s4[0] = (int32_t) (*( __ubuf__ int32_t* ) (((__ubuf__ int32_t *)core_idx_to_tr_info + ((((((int32_t)block_idx) * 112) + (batch_start_s1[0] * 2)) + (batch_index * 2)) + 1))));
+      set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+      if (0 < batch_index) {
+        wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+      }
+      if (0 < batch_index) {
+        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+      }
+      wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+      for (int32_t q_blk_idx = 0; q_blk_idx < ((tr_end_s4[0] - tr_start_s3[0]) - 1); ++q_blk_idx) {
+        if (0 < q_blk_idx) {
+          wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+        }
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_Qi), ((__gm__ half *)Q_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)q_blk_idx) * (int64_t)2048)) + (((int64_t)tr_start_s3[(int64_t)0]) * (int64_t)2048))), 0, 8, 128, 12864, 0, PAD_NONE);
+        if (0 < q_blk_idx) {
+          wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        }
+        if (0 < q_blk_idx) {
+          wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        }
+        for (int32_t kv_blk_idx = 0; kv_blk_idx < 50; ++kv_blk_idx) {
+          if (0 < kv_blk_idx) {
+            wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+          }
+          copy_gm_to_cbuf(((__cbuf__ half *)c161_K), ((__gm__ half *)K_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)kv_blk_idx) * (int64_t)4096))), 0, 8, 256, 12736, 0, PAD_NONE);
+          set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          for (int32_t i_for_1 = 0; i_for_1 < 4; ++i_for_1) {
+            if (0 < i_for_1) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            load_cbuf_to_cb(((__cb__ half *)c161_KL0B_1), ((__cbuf__ half *)c161_K + (i_for_1 * 8192)), 0, 16, 1, 0, 0, inc);
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2), ((__cbuf__ half *)c161_Qi + (i_for_1 * 4096)), 0, 8, 1, 0, 0, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_for_1 == 0) {
+              mad(((__cc__ float *)C_l0c), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_1), 128, 16, 256, 1);
+            } else {
+              mad(((__cc__ float *)C_l0c), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_1), 128, 16, 256, 0);
+            }
+            if (i_for_1 < 3) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            if (0 < i_for_1) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+            load_cbuf_to_cb(((__cb__ half *)c161_KL0B_3), ((__cbuf__ half *)c161_K + ((i_for_1 * 8192) + 4096)), 0, 16, 1, 0, 0, inc);
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_4), ((__cbuf__ half *)c161_Qi + ((i_for_1 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            mad(((__cc__ float *)C_l0c), ((__ca__ half *)c161_QiL0A_4), ((__cb__ half *)c161_KL0B_3), 128, 16, 256, 0);
+            if (i_for_1 < 3) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+          }
+          if (kv_blk_idx < 49) {
+            set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+          }
+          set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          if (0 < kv_blk_idx) {
+            wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+          }
+          wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          copy_matrix_cc_to_ubuf(((__ubuf__ float *)c161_S), ((__cc__ float *)C_l0c), 0, 1, 128, 0, 0, CRMODE_NONE);
+          if (0 < kv_blk_idx) {
+            wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+          }
+          copy_gm_to_cbuf(((__cbuf__ half *)c161_V), ((__gm__ half *)V_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)kv_blk_idx) * (int64_t)4096))), 0, 8, 256, 12736, 0, PAD_NONE);
+          set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          pipe_barrier(PIPE_V);
+          copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S), 0, 1, 256, 0, 0);
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 2048), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 4096), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 6144), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 8192), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 10240), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 12288), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 14336), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 16384), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 18432), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 20480), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 22528), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 24576), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 26624), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 28672), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 30720), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vconv_f322f16(((__ubuf__ half *)c161_mh), ((__ubuf__ float *)c161_mx), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          vcgmax(((__ubuf__ half *)c161_ph), ((__ubuf__ half *)c161_mh), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL);
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f162f32(((__ubuf__ float *)c161_piv), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vadds(((__ubuf__ float *)c161_piv), ((__ubuf__ float *)c161_piv), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+          if (kv_blk_idx == 0) {
+            pipe_barrier(PIPE_V);
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_piv), 0, 1, 16, 0, 0);
+          } else {
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_mi), 0, 1, 16, 0, 0);
+            pipe_barrier(PIPE_V);
+            vmax(((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_piv), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vsub(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_mi), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vexp(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+            set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          }
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_mi), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+          pipe_barrier(PIPE_V);
+          copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+          pipe_barrier(PIPE_V);
+          for (int32_t i_0 = 0; i_0 < 8; ++i_0) {
+            vtranspose(((__ubuf__ uint16_t *)c161_bcast_m16 + (i_0 * 256)), ((__ubuf__ uint16_t *)c161_mh + (i_0 * 256)));
+          }
+          pipe_barrier(PIPE_V);
+          vconv_f162f32(((__ubuf__ float *)c161_mx), ((__ubuf__ half *)c161_bcast_m16), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          vconv_f162f32(((__ubuf__ float *)c161_bhi32), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vsub(((__ubuf__ float *)c161_bhi32), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_bhi32), 2, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmuls(((__ubuf__ float *)c161_bhi32), ((__ubuf__ float *)c161_bhi32), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+          pipe_barrier(PIPE_V);
+          vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi32), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+          pipe_barrier(PIPE_V);
+          copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+          pipe_barrier(PIPE_V);
+          for (int32_t i_1 = 0; i_1 < 8; ++i_1) {
+            vtranspose(((__ubuf__ uint16_t *)c161_bcast_m16 + (i_1 * 256)), ((__ubuf__ uint16_t *)c161_mh + (i_1 * 256)));
+          }
+          pipe_barrier(PIPE_V);
+          vconv_f162f32(((__ubuf__ float *)c161_blob32), ((__ubuf__ half *)c161_bcast_m16), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vmuls(((__ubuf__ float *)c161_blob32), ((__ubuf__ float *)c161_blob32), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_blob32), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vsub(((__ubuf__ float *)c161_S), ((__ubuf__ float *)c161_S), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 2048), ((__ubuf__ float *)c161_S + 2048), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 4096), ((__ubuf__ float *)c161_S + 4096), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 6144), ((__ubuf__ float *)c161_S + 6144), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 8192), ((__ubuf__ float *)c161_S + 8192), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 10240), ((__ubuf__ float *)c161_S + 10240), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 12288), ((__ubuf__ float *)c161_S + 12288), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 14336), ((__ubuf__ float *)c161_S + 14336), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 16384), ((__ubuf__ float *)c161_S + 16384), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 18432), ((__ubuf__ float *)c161_S + 18432), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 20480), ((__ubuf__ float *)c161_S + 20480), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 22528), ((__ubuf__ float *)c161_S + 22528), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 24576), ((__ubuf__ float *)c161_S + 24576), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 26624), ((__ubuf__ float *)c161_S + 26624), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 28672), ((__ubuf__ float *)c161_S + 28672), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 30720), ((__ubuf__ float *)c161_S + 30720), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          for (int32_t iter_cut_axis_2 = 0; iter_cut_axis_2 < 2; ++iter_cut_axis_2) {
+            vexp(((__ubuf__ float *)c161_S + (iter_cut_axis_2 * 16320)), ((__ubuf__ float *)c161_S + (iter_cut_axis_2 * 16320)), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+          }
+          vexp(((__ubuf__ float *)c161_S + 32640), ((__ubuf__ float *)c161_S + 32640), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S), 0, 1, 256, 0, 0);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 2048), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 4096), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 6144), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 8192), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 10240), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 12288), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 14336), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 16384), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 18432), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 20480), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 22528), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 24576), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 26624), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 28672), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 30720), 32, 1, 1, 1, 8, 8, 8);
+          set_vector_mask(0x0, 0xffff);
+          vcadd(((__ubuf__ float *)c161_bhi32), ((__ubuf__ float *)c161_mx), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)2ULL);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          if (kv_blk_idx == 0) {
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_bhi32), 0, 1, 16, 0, 0);
+          } else {
+            set_vector_mask(0x0, 0xffffffffffffffff);
+            vmul(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_update), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_bhi32), 2, 1, 1, 1, 8, 8, 8);
+          }
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          for (int32_t iter_cut_axis_21 = 0; iter_cut_axis_21 < 2; ++iter_cut_axis_21) {
+            vconv_f322f16(((__ubuf__ half *)c161_pub + (iter_cut_axis_21 * 16320)), ((__ubuf__ float *)c161_S + (iter_cut_axis_21 * 16320)), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          }
+          vconv_f322f16(((__ubuf__ half *)c161_pub + 32640), ((__ubuf__ float *)c161_S + 32640), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          copy_ubuf_to_cbuf(((__cbuf__ half *)c161_P), ((__ubuf__ half *)c161_pub), 0, 1, 2048, 0, 0);
+          set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+          for (int32_t i_2 = 0; i_2 < 8; ++i_2) {
+            if (0 < i_2) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            load_cbuf_to_ca(((__ca__ half *)A_l0a_5), ((__cbuf__ half *)c161_P + (i_2 * 4096)), 0, 8, 1, 0, 0, inc);
+            load_cbuf_to_cb(((__cb__ half *)B_l0b_6), ((__cbuf__ half *)c161_V + (i_2 * 512)), 0, 8, 16, 0, 1, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_2 == 0) {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 1);
+            } else {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 0);
+            }
+            if (i_2 < 7) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            if (0 < i_2) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+            load_cbuf_to_ca(((__ca__ half *)A_l0a_7), ((__cbuf__ half *)c161_P + ((i_2 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+            load_cbuf_to_cb(((__cb__ half *)B_l0b_8), ((__cbuf__ half *)c161_V + ((i_2 * 512) + 256)), 0, 8, 16, 0, 1, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_2 == 7) {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_7), ((__cb__ half *)B_l0b_8), 128, 16, 128, 0);
+            } else {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_7), ((__cb__ half *)B_l0b_8), 128, 16, 128, 0);
+            }
+            if (i_2 < 7) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+          }
+          if (kv_blk_idx < 49) {
+            set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+          }
+          set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          copy_matrix_cc_to_ubuf(((__ubuf__ float *)C_ub), ((__cc__ float *)C_l0c1), 0, 1, 64, 0, 0, CRMODE_NONE);
+          set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          if (kv_blk_idx == 0) {
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi), ((__ubuf__ float *)C_ub), 0, 1, 2048, 0, 0);
+          } else {
+            set_vector_mask(0x0, 0xffffffffffffffff);
+            vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_update), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+            pipe_barrier(PIPE_V);
+            broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+            pipe_barrier(PIPE_V);
+            copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+            pipe_barrier(PIPE_V);
+            for (int32_t i_4 = 0; i_4 < 8; ++i_4) {
+              vtranspose(((__ubuf__ uint16_t *)c161_bcast_m161 + (i_4 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub + (i_4 * 256)));
+            }
+            pipe_barrier(PIPE_V);
+            vconv_f162f32(((__ubuf__ float *)c161_oscale), ((__ubuf__ half *)c161_bcast_m161), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            vconv_f162f32(((__ubuf__ float *)c161_bhi321), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            pipe_barrier(PIPE_V);
+            vsub(((__ubuf__ float *)c161_bhi321), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_bhi321), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vmuls(((__ubuf__ float *)c161_bhi321), ((__ubuf__ float *)c161_bhi321), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+            pipe_barrier(PIPE_V);
+            vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi321), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+            pipe_barrier(PIPE_V);
+            broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+            pipe_barrier(PIPE_V);
+            copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+            pipe_barrier(PIPE_V);
+            for (int32_t i_5 = 0; i_5 < 8; ++i_5) {
+              vtranspose(((__ubuf__ uint16_t *)c161_bcast_m161 + (i_5 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub + (i_5 * 256)));
+            }
+            pipe_barrier(PIPE_V);
+            vconv_f162f32(((__ubuf__ float *)c161_blob321), ((__ubuf__ half *)c161_bcast_m161), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            pipe_barrier(PIPE_V);
+            vmuls(((__ubuf__ float *)c161_blob321), ((__ubuf__ float *)c161_blob321), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_oscale), ((__ubuf__ float *)c161_oscale), ((__ubuf__ float *)c161_blob321), 32, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+            copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub), ((__cbuf__ float *)c161_Oi), 0, 1, 1024, 0, 0);
+            set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            vmul(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)C_ub), 128, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi), ((__ubuf__ float *)c161_Oi_ub), 0, 1, 1024, 0, 0);
+            set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+            copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub), ((__cbuf__ float *)c161_Oi + 8192), 0, 1, 1024, 0, 0);
+            set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            vmul(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)C_ub + 8192), 128, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi + 8192), ((__ubuf__ float *)c161_Oi_ub), 0, 1, 1024, 0, 0);
+          }
+          set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        }
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_K1), ((__gm__ half *)K_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)204800)), 0, 8, 192, 12800, 0, PAD_NONE);
+        set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        for (int32_t i_6_for_10 = 0; i_6_for_10 < 4; ++i_6_for_10) {
+          if (0 < i_6_for_10) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          load_cbuf_to_cb(((__cb__ half *)c161_KL0B_9), ((__cbuf__ half *)c161_K1 + (i_6_for_10 * 6144)), 0, 12, 1, 0, 0, inc);
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2), ((__cbuf__ half *)c161_Qi + (i_6_for_10 * 4096)), 0, 8, 1, 0, 0, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_6_for_10 == 0) {
+            mad(((__cc__ float *)C_l0c2), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_9), 128, 16, 192, 1);
+          } else {
+            mad(((__cc__ float *)C_l0c2), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_9), 128, 16, 192, 0);
+          }
+          if (i_6_for_10 < 3) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          if (0 < i_6_for_10) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+          load_cbuf_to_cb(((__cb__ half *)c161_KL0B_11), ((__cbuf__ half *)c161_K1 + ((i_6_for_10 * 6144) + 3072)), 0, 12, 1, 0, 0, inc);
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_4), ((__cbuf__ half *)c161_Qi + ((i_6_for_10 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          mad(((__cc__ float *)C_l0c2), ((__ca__ half *)c161_QiL0A_4), ((__cb__ half *)c161_KL0B_11), 128, 16, 192, 0);
+          if (i_6_for_10 < 3) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+        }
+        if ((q_blk_idx < ((tr_end_s4[0] - tr_start_s3[0]) - 2)) && (((tr_end_s4[0] - tr_start_s3[0]) - 1) != 1)) {
+          set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+        }
+        set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        copy_matrix_cc_to_ubuf(((__ubuf__ float *)c161_S1), ((__cc__ float *)C_l0c2), 0, 1, 96, 0, 0, CRMODE_NONE);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_V1), ((__gm__ half *)V_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)204800)), 0, 8, 192, 12800, 0, PAD_NONE);
+        set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_9 = 0; i_9 < 128; ++i_9) {
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_9 * 16) + 22542)) )  = -1.0000000000000000e+09f;
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_9 * 16) + 22543)) )  = -1.0000000000000000e+09f;
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1), 0, 1, 256, 0, 0);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 2048), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 4096), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 6144), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 8192), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 10240), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 12288), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 14336), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 16384), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 18432), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 20480), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 22528), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_mh1), ((__ubuf__ float *)c161_mx1), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+        vcgmax(((__ubuf__ half *)c161_ph), ((__ubuf__ half *)c161_mh1), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vconv_f162f32(((__ubuf__ float *)c161_piv1), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)c161_piv1), ((__ubuf__ float *)c161_piv1), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_mi), 0, 1, 16, 0, 0);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_piv1), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_mi), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vexp(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_mi), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_10 = 0; i_10 < 8; ++i_10) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m162 + (i_10 * 256)), ((__ubuf__ uint16_t *)c161_mh1 + (i_10 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_mx1), ((__ubuf__ half *)c161_bcast_m162), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        vconv_f162f32(((__ubuf__ float *)c161_bhi322), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_bhi322), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_bhi322), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_bhi322), ((__ubuf__ float *)c161_bhi322), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi322), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_11 = 0; i_11 < 8; ++i_11) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m162 + (i_11 * 256)), ((__ubuf__ uint16_t *)c161_mh1 + (i_11 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_blob322), ((__ubuf__ half *)c161_bcast_m162), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_blob322), ((__ubuf__ float *)c161_blob322), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_blob322), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_S1), ((__ubuf__ float *)c161_S1), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 2048), ((__ubuf__ float *)c161_S1 + 2048), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 4096), ((__ubuf__ float *)c161_S1 + 4096), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 6144), ((__ubuf__ float *)c161_S1 + 6144), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 8192), ((__ubuf__ float *)c161_S1 + 8192), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 10240), ((__ubuf__ float *)c161_S1 + 10240), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 12288), ((__ubuf__ float *)c161_S1 + 12288), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 14336), ((__ubuf__ float *)c161_S1 + 14336), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 16384), ((__ubuf__ float *)c161_S1 + 16384), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 18432), ((__ubuf__ float *)c161_S1 + 18432), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 20480), ((__ubuf__ float *)c161_S1 + 20480), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 22528), ((__ubuf__ float *)c161_S1 + 22528), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vexp(((__ubuf__ float *)c161_S1), ((__ubuf__ float *)c161_S1), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vexp(((__ubuf__ float *)c161_S1 + 16320), ((__ubuf__ float *)c161_S1 + 16320), (uint8_t)129ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_12 = 0; i_12 < 128; ++i_12) {
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_12 * 16) + 22542)) )  = 0.0000000000000000e+00f;
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_12 * 16) + 22543)) )  = 0.0000000000000000e+00f;
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1), 0, 1, 256, 0, 0);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 2048), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 4096), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 6144), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 8192), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 10240), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 12288), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 14336), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 16384), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 18432), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 20480), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 22528), 32, 1, 1, 1, 8, 8, 8);
+        set_vector_mask(0x0, 0xffff);
+        vcadd(((__ubuf__ float *)c161_bhi322), ((__ubuf__ float *)c161_mx1), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)2ULL);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vmul(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_update), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_bhi322), 2, 1, 1, 1, 8, 8, 8);
+        vconv_f322f16(((__ubuf__ half *)c161_pub1), ((__ubuf__ float *)c161_S1), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        vconv_f322f16(((__ubuf__ half *)c161_pub1 + 16320), ((__ubuf__ float *)c161_S1 + 16320), (uint8_t)129ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ half *)c161_P1), ((__ubuf__ half *)c161_pub1), 0, 1, 1536, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        for (int32_t i_13 = 0; i_13 < 6; ++i_13) {
+          if (0 < i_13) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2), ((__cbuf__ half *)c161_P1 + (i_13 * 4096)), 0, 8, 1, 0, 0, inc);
+          load_cbuf_to_cb(((__cb__ half *)B_l0b_14), ((__cbuf__ half *)c161_V1 + (i_13 * 512)), 0, 8, 12, 0, 1, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_13 == 0) {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)B_l0b_14), 128, 16, 128, 1);
+          } else {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)B_l0b_14), 128, 16, 128, 0);
+          }
+          if (i_13 < 5) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          if (0 < i_13) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+          load_cbuf_to_ca(((__ca__ half *)A_l0a_5), ((__cbuf__ half *)c161_P1 + ((i_13 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+          load_cbuf_to_cb(((__cb__ half *)B_l0b_6), ((__cbuf__ half *)c161_V1 + ((i_13 * 512) + 256)), 0, 8, 12, 0, 1, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_13 == 5) {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 0);
+          } else {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 0);
+          }
+          if (i_13 < 5) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+        }
+        set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        copy_matrix_cc_to_ubuf(((__ubuf__ float *)C_ub1), ((__cc__ float *)C_l0c3), 0, 1, 64, 0, 0, CRMODE_NONE);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_update), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_15 = 0; i_15 < 8; ++i_15) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m163 + (i_15 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub1 + (i_15 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_oscale1), ((__ubuf__ half *)c161_bcast_m163), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        vconv_f162f32(((__ubuf__ float *)c161_bhi323), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_bhi323), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_bhi323), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_bhi323), ((__ubuf__ float *)c161_bhi323), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi323), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_16 = 0; i_16 < 8; ++i_16) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m163 + (i_16 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub1 + (i_16 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_blob323), ((__ubuf__ half *)c161_bcast_m163), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_blob323), ((__ubuf__ float *)c161_blob323), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_oscale1), ((__ubuf__ float *)c161_oscale1), ((__ubuf__ float *)c161_blob323), 32, 1, 1, 1, 8, 8, 8);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub1), ((__cbuf__ float *)c161_Oi), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub1 + 2048), ((__ubuf__ float *)c161_Oi_ub1 + 2048), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub1 + 4096), ((__ubuf__ float *)c161_Oi_ub1 + 4096), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub1 + 6144), ((__ubuf__ float *)c161_Oi_ub1 + 6144), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)C_ub1), 128, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi), ((__ubuf__ float *)c161_Oi_ub1), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub2), ((__cbuf__ float *)c161_Oi + 8192), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub2 + 2048), ((__ubuf__ float *)c161_Oi_ub2 + 2048), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub2 + 4096), ((__ubuf__ float *)c161_Oi_ub2 + 4096), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub2 + 6144), ((__ubuf__ float *)c161_Oi_ub2 + 6144), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)C_ub1 + 8192), 128, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi + 8192), ((__ubuf__ float *)c161_Oi_ub2), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        vrec(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_li), 2, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_update), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)work_tensor_ub + 128), ((__ubuf__ float *)work_tensor_ub), -1.0000000000000000e+00f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)work_tensor_ub + 128), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)work_tensor_ub + 128), ((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_update), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)work_tensor_ub + 128), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_update), ((__ubuf__ float *)work_tensor_ub), -1.0000000000000000e+00f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_update), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_update), ((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)work_tensor_ub + 128), 2, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        set_vector_mask(0x0, 0xffff);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_17 = 0; i_17 < 128; ++i_17) {
+          c161_rec_scalar5[0] = (float) (*( __ubuf__ float* ) (((__ubuf__ float *)c161_update + i_17)));
+          reg_scalar[0] = (float) (*( float* ) (((float *)c161_rec_scalar5)));
+          vector_dup(((__ubuf__ float *)c161_oscale + (i_17 * 16)), reg_scalar[0], (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        }
+        if ((q_blk_idx < ((tr_end_s4[0] - tr_start_s3[0]) - 2)) && (((tr_end_s4[0] - tr_start_s3[0]) - 1) != 1)) {
+          set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        }
+        wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub), ((__cbuf__ float *)c161_Oi), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_Oi_fp16), ((__ubuf__ float *)c161_Oi_ub), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ half *)O_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)q_blk_idx) * (int64_t)2048)) + (((int64_t)tr_start_s3[(int64_t)0]) * (int64_t)2048))), ((__ubuf__ half *)c161_Oi_fp16), 0, 4, 128, 0, 12864);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_out), ((__cbuf__ float *)c161_Oi + 8192), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_out), ((__ubuf__ float *)c161_Oi_out), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out + 2048), ((__ubuf__ float *)c161_Oi_out + 2048), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out + 4096), ((__ubuf__ float *)c161_Oi_out + 4096), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out + 6144), ((__ubuf__ float *)c161_Oi_out + 6144), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_Oi_fp161), ((__ubuf__ float *)c161_Oi_out), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ half *)O_gm + (((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)q_blk_idx) * (int64_t)2048)) + (((int64_t)tr_start_s3[(int64_t)0]) * (int64_t)2048)) + (int64_t)831488)), ((__ubuf__ half *)c161_Oi_fp161), 0, 4, 128, 0, 12864);
+        vln(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_mi), (uint8_t)2ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ float *)l_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)12992) + (((int64_t)batch_index) * (int64_t)12992)) + (((int64_t)q_blk_idx) * (int64_t)128)) + (((int64_t)tr_start_s3[(int64_t)0]) * (int64_t)128))), ((__ubuf__ float *)c161_li), 0, 1, 16, 0, 0);
+        if ((q_blk_idx < ((tr_end_s4[0] - tr_start_s3[0]) - 2)) && (((tr_end_s4[0] - tr_start_s3[0]) - 1) != 1)) {
+          set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        }
+      }
+      set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+      set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+      set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+      wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+      wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+      wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+      if ((tr_end_s4[0] - 1) != 101) {
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_Qi1), ((__gm__ half *)Q_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)tr_end_s4[(int64_t)0]) * (int64_t)2048)) - (int64_t)2048)), 0, 8, 128, 12864, 0, PAD_NONE);
+        for (int32_t kv_blk_idx1 = 0; kv_blk_idx1 < 50; ++kv_blk_idx1) {
+          if (0 < kv_blk_idx1) {
+            wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+          }
+          copy_gm_to_cbuf(((__cbuf__ half *)c161_K2), ((__gm__ half *)K_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)kv_blk_idx1) * (int64_t)4096))), 0, 8, 256, 12736, 0, PAD_NONE);
+          set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          for (int32_t i_21_for_25 = 0; i_21_for_25 < 4; ++i_21_for_25) {
+            if (0 < i_21_for_25) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            load_cbuf_to_cb(((__cb__ half *)c161_KL0B_1), ((__cbuf__ half *)c161_K2 + (i_21_for_25 * 8192)), 0, 16, 1, 0, 0, inc);
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2), ((__cbuf__ half *)c161_Qi1 + (i_21_for_25 * 4096)), 0, 8, 1, 0, 0, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_21_for_25 == 0) {
+              mad(((__cc__ float *)C_l0c), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_1), 128, 16, 256, 1);
+            } else {
+              mad(((__cc__ float *)C_l0c), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_1), 128, 16, 256, 0);
+            }
+            if (i_21_for_25 < 3) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            if (0 < i_21_for_25) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+            load_cbuf_to_cb(((__cb__ half *)c161_KL0B_3), ((__cbuf__ half *)c161_K2 + ((i_21_for_25 * 8192) + 4096)), 0, 16, 1, 0, 0, inc);
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_4), ((__cbuf__ half *)c161_Qi1 + ((i_21_for_25 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            mad(((__cc__ float *)C_l0c), ((__ca__ half *)c161_QiL0A_4), ((__cb__ half *)c161_KL0B_3), 128, 16, 256, 0);
+            if (i_21_for_25 < 3) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+          }
+          if (kv_blk_idx1 < 49) {
+            set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+          }
+          set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          if (0 < kv_blk_idx1) {
+            wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+          }
+          wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          copy_matrix_cc_to_ubuf(((__ubuf__ float *)c161_S), ((__cc__ float *)C_l0c), 0, 1, 128, 0, 0, CRMODE_NONE);
+          if (0 < kv_blk_idx1) {
+            wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+          }
+          copy_gm_to_cbuf(((__cbuf__ half *)c161_V2), ((__gm__ half *)V_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)kv_blk_idx1) * (int64_t)4096))), 0, 8, 256, 12736, 0, PAD_NONE);
+          set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          pipe_barrier(PIPE_V);
+          copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S), 0, 1, 256, 0, 0);
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 2048), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 4096), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 6144), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 8192), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 10240), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 12288), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 14336), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 16384), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 18432), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 20480), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 22528), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 24576), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 26624), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 28672), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 30720), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vconv_f322f16(((__ubuf__ half *)c161_mh), ((__ubuf__ float *)c161_mx), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          vcgmax(((__ubuf__ half *)c161_ph), ((__ubuf__ half *)c161_mh), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL);
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f162f32(((__ubuf__ float *)c161_piv), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vadds(((__ubuf__ float *)c161_piv), ((__ubuf__ float *)c161_piv), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+          if (kv_blk_idx1 == 0) {
+            pipe_barrier(PIPE_V);
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_piv), 0, 1, 16, 0, 0);
+          } else {
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_mi), 0, 1, 16, 0, 0);
+            pipe_barrier(PIPE_V);
+            vmax(((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_piv), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vsub(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_mi), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vexp(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+            set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          }
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_mi), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+          pipe_barrier(PIPE_V);
+          copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+          pipe_barrier(PIPE_V);
+          for (int32_t i_24 = 0; i_24 < 8; ++i_24) {
+            vtranspose(((__ubuf__ uint16_t *)c161_bcast_m16 + (i_24 * 256)), ((__ubuf__ uint16_t *)c161_mh + (i_24 * 256)));
+          }
+          pipe_barrier(PIPE_V);
+          vconv_f162f32(((__ubuf__ float *)c161_mx), ((__ubuf__ half *)c161_bcast_m16), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          vconv_f162f32(((__ubuf__ float *)c161_bhi32), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vsub(((__ubuf__ float *)c161_bhi32), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_bhi32), 2, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmuls(((__ubuf__ float *)c161_bhi32), ((__ubuf__ float *)c161_bhi32), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+          pipe_barrier(PIPE_V);
+          vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi32), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+          pipe_barrier(PIPE_V);
+          copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+          pipe_barrier(PIPE_V);
+          for (int32_t i_25 = 0; i_25 < 8; ++i_25) {
+            vtranspose(((__ubuf__ uint16_t *)c161_bcast_m16 + (i_25 * 256)), ((__ubuf__ uint16_t *)c161_mh + (i_25 * 256)));
+          }
+          pipe_barrier(PIPE_V);
+          vconv_f162f32(((__ubuf__ float *)c161_blob32), ((__ubuf__ half *)c161_bcast_m16), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vmuls(((__ubuf__ float *)c161_blob32), ((__ubuf__ float *)c161_blob32), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_blob32), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vsub(((__ubuf__ float *)c161_S), ((__ubuf__ float *)c161_S), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 2048), ((__ubuf__ float *)c161_S + 2048), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 4096), ((__ubuf__ float *)c161_S + 4096), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 6144), ((__ubuf__ float *)c161_S + 6144), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 8192), ((__ubuf__ float *)c161_S + 8192), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 10240), ((__ubuf__ float *)c161_S + 10240), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 12288), ((__ubuf__ float *)c161_S + 12288), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 14336), ((__ubuf__ float *)c161_S + 14336), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 16384), ((__ubuf__ float *)c161_S + 16384), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 18432), ((__ubuf__ float *)c161_S + 18432), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 20480), ((__ubuf__ float *)c161_S + 20480), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 22528), ((__ubuf__ float *)c161_S + 22528), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 24576), ((__ubuf__ float *)c161_S + 24576), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 26624), ((__ubuf__ float *)c161_S + 26624), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 28672), ((__ubuf__ float *)c161_S + 28672), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S + 30720), ((__ubuf__ float *)c161_S + 30720), ((__ubuf__ float *)c161_mx), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          for (int32_t iter_cut_axis_22 = 0; iter_cut_axis_22 < 2; ++iter_cut_axis_22) {
+            vexp(((__ubuf__ float *)c161_S + (iter_cut_axis_22 * 16320)), ((__ubuf__ float *)c161_S + (iter_cut_axis_22 * 16320)), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+          }
+          vexp(((__ubuf__ float *)c161_S + 32640), ((__ubuf__ float *)c161_S + 32640), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S), 0, 1, 256, 0, 0);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 2048), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 4096), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 6144), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 8192), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 10240), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 12288), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 14336), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 16384), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 18432), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 20480), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 22528), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 24576), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 26624), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 28672), 32, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_mx), ((__ubuf__ float *)c161_S + 30720), 32, 1, 1, 1, 8, 8, 8);
+          set_vector_mask(0x0, 0xffff);
+          vcadd(((__ubuf__ float *)c161_bhi32), ((__ubuf__ float *)c161_mx), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)2ULL);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          if (kv_blk_idx1 == 0) {
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_bhi32), 0, 1, 16, 0, 0);
+          } else {
+            set_vector_mask(0x0, 0xffffffffffffffff);
+            vmul(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_li), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_bhi32), 2, 1, 1, 1, 8, 8, 8);
+          }
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          for (int32_t iter_cut_axis_23 = 0; iter_cut_axis_23 < 2; ++iter_cut_axis_23) {
+            vconv_f322f16(((__ubuf__ half *)c161_pub + (iter_cut_axis_23 * 16320)), ((__ubuf__ float *)c161_S + (iter_cut_axis_23 * 16320)), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          }
+          vconv_f322f16(((__ubuf__ half *)c161_pub + 32640), ((__ubuf__ float *)c161_S + 32640), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          copy_ubuf_to_cbuf(((__cbuf__ half *)c161_K), ((__ubuf__ half *)c161_pub), 0, 1, 2048, 0, 0);
+          set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+          for (int32_t i_26 = 0; i_26 < 8; ++i_26) {
+            if (0 < i_26) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            load_cbuf_to_ca(((__ca__ half *)A_l0a_5), ((__cbuf__ half *)c161_K + (i_26 * 4096)), 0, 8, 1, 0, 0, inc);
+            load_cbuf_to_cb(((__cb__ half *)B_l0b_6), ((__cbuf__ half *)c161_V2 + (i_26 * 512)), 0, 8, 16, 0, 1, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_26 == 0) {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 1);
+            } else {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 0);
+            }
+            if (i_26 < 7) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            if (0 < i_26) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+            load_cbuf_to_ca(((__ca__ half *)A_l0a_7), ((__cbuf__ half *)c161_K + ((i_26 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+            load_cbuf_to_cb(((__cb__ half *)B_l0b_8), ((__cbuf__ half *)c161_V2 + ((i_26 * 512) + 256)), 0, 8, 16, 0, 1, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_26 == 7) {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_7), ((__cb__ half *)B_l0b_8), 128, 16, 128, 0);
+            } else {
+              mad(((__cc__ float *)C_l0c1), ((__ca__ half *)A_l0a_7), ((__cb__ half *)B_l0b_8), 128, 16, 128, 0);
+            }
+            if (i_26 < 7) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+            }
+          }
+          if (kv_blk_idx1 < 49) {
+            set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+          }
+          set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          copy_matrix_cc_to_ubuf(((__ubuf__ float *)C_ub), ((__cc__ float *)C_l0c1), 0, 1, 64, 0, 0, CRMODE_NONE);
+          set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          if (kv_blk_idx1 == 0) {
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi), ((__ubuf__ float *)C_ub), 0, 1, 2048, 0, 0);
+          } else {
+            set_vector_mask(0x0, 0xffffffffffffffff);
+            vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_li), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+            pipe_barrier(PIPE_V);
+            broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+            pipe_barrier(PIPE_V);
+            copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+            pipe_barrier(PIPE_V);
+            for (int32_t i_28 = 0; i_28 < 8; ++i_28) {
+              vtranspose(((__ubuf__ uint16_t *)c161_bcast_m161 + (i_28 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub + (i_28 * 256)));
+            }
+            pipe_barrier(PIPE_V);
+            vconv_f162f32(((__ubuf__ float *)c161_oscale), ((__ubuf__ half *)c161_bcast_m161), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            vconv_f162f32(((__ubuf__ float *)c161_bhi321), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            pipe_barrier(PIPE_V);
+            vsub(((__ubuf__ float *)c161_bhi321), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_bhi321), 2, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vmuls(((__ubuf__ float *)c161_bhi321), ((__ubuf__ float *)c161_bhi321), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+            pipe_barrier(PIPE_V);
+            vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi321), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+            pipe_barrier(PIPE_V);
+            broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+            pipe_barrier(PIPE_V);
+            copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+            pipe_barrier(PIPE_V);
+            for (int32_t i_29 = 0; i_29 < 8; ++i_29) {
+              vtranspose(((__ubuf__ uint16_t *)c161_bcast_m161 + (i_29 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub + (i_29 * 256)));
+            }
+            pipe_barrier(PIPE_V);
+            vconv_f162f32(((__ubuf__ float *)c161_blob321), ((__ubuf__ half *)c161_bcast_m161), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            pipe_barrier(PIPE_V);
+            vmuls(((__ubuf__ float *)c161_blob321), ((__ubuf__ float *)c161_blob321), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_oscale), ((__ubuf__ float *)c161_oscale), ((__ubuf__ float *)c161_blob321), 32, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+            copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub), ((__cbuf__ float *)c161_Oi), 0, 1, 1024, 0, 0);
+            set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            vmul(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)C_ub), 128, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi), ((__ubuf__ float *)c161_Oi_ub), 0, 1, 1024, 0, 0);
+            set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+            copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub), ((__cbuf__ float *)c161_Oi + 8192), 0, 1, 1024, 0, 0);
+            set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            vmul(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_oscale), 32, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)C_ub + 8192), 128, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi + 8192), ((__ubuf__ float *)c161_Oi_ub), 0, 1, 1024, 0, 0);
+          }
+          set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        }
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_K3), ((__gm__ half *)K_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)204800)), 0, 8, 192, 12800, 0, PAD_NONE);
+        set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        for (int32_t i_30_for_34 = 0; i_30_for_34 < 4; ++i_30_for_34) {
+          if (0 < i_30_for_34) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          load_cbuf_to_cb(((__cb__ half *)c161_KL0B_9), ((__cbuf__ half *)c161_K3 + (i_30_for_34 * 6144)), 0, 12, 1, 0, 0, inc);
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2), ((__cbuf__ half *)c161_Qi1 + (i_30_for_34 * 4096)), 0, 8, 1, 0, 0, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_30_for_34 == 0) {
+            mad(((__cc__ float *)C_l0c2), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_9), 128, 16, 192, 1);
+          } else {
+            mad(((__cc__ float *)C_l0c2), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_9), 128, 16, 192, 0);
+          }
+          if (i_30_for_34 < 3) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          if (0 < i_30_for_34) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+          load_cbuf_to_cb(((__cb__ half *)c161_KL0B_11), ((__cbuf__ half *)c161_K3 + ((i_30_for_34 * 6144) + 3072)), 0, 12, 1, 0, 0, inc);
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_4), ((__cbuf__ half *)c161_Qi1 + ((i_30_for_34 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          mad(((__cc__ float *)C_l0c2), ((__ca__ half *)c161_QiL0A_4), ((__cb__ half *)c161_KL0B_11), 128, 16, 192, 0);
+          if (i_30_for_34 < 3) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+        }
+        set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        copy_matrix_cc_to_ubuf(((__ubuf__ float *)c161_S1), ((__cc__ float *)C_l0c2), 0, 1, 96, 0, 0, CRMODE_NONE);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_V3), ((__gm__ half *)V_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)204800)), 0, 8, 192, 12800, 0, PAD_NONE);
+        set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_33 = 0; i_33 < 128; ++i_33) {
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_33 * 16) + 22542)) )  = -1.0000000000000000e+09f;
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_33 * 16) + 22543)) )  = -1.0000000000000000e+09f;
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1), 0, 1, 256, 0, 0);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 2048), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 4096), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 6144), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 8192), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 10240), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 12288), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 14336), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 16384), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 18432), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 20480), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 22528), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_mh1), ((__ubuf__ float *)c161_mx1), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+        vcgmax(((__ubuf__ half *)c161_ph), ((__ubuf__ half *)c161_mh1), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vconv_f162f32(((__ubuf__ float *)c161_piv1), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)c161_piv1), ((__ubuf__ float *)c161_piv1), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_mi), 0, 1, 16, 0, 0);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_piv1), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_mi), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vexp(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_mi), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_34 = 0; i_34 < 8; ++i_34) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m162 + (i_34 * 256)), ((__ubuf__ uint16_t *)c161_mh1 + (i_34 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_mx1), ((__ubuf__ half *)c161_bcast_m162), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        vconv_f162f32(((__ubuf__ float *)c161_bhi322), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_bhi322), ((__ubuf__ float *)c161_mi), ((__ubuf__ float *)c161_bhi322), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_bhi322), ((__ubuf__ float *)c161_bhi322), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi322), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_35 = 0; i_35 < 8; ++i_35) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m162 + (i_35 * 256)), ((__ubuf__ uint16_t *)c161_mh1 + (i_35 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_blob322), ((__ubuf__ half *)c161_bcast_m162), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_blob322), ((__ubuf__ float *)c161_blob322), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_blob322), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_S1), ((__ubuf__ float *)c161_S1), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 2048), ((__ubuf__ float *)c161_S1 + 2048), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 4096), ((__ubuf__ float *)c161_S1 + 4096), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 6144), ((__ubuf__ float *)c161_S1 + 6144), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 8192), ((__ubuf__ float *)c161_S1 + 8192), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 10240), ((__ubuf__ float *)c161_S1 + 10240), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 12288), ((__ubuf__ float *)c161_S1 + 12288), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 14336), ((__ubuf__ float *)c161_S1 + 14336), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 16384), ((__ubuf__ float *)c161_S1 + 16384), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 18432), ((__ubuf__ float *)c161_S1 + 18432), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 20480), ((__ubuf__ float *)c161_S1 + 20480), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S1 + 22528), ((__ubuf__ float *)c161_S1 + 22528), ((__ubuf__ float *)c161_mx1), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vexp(((__ubuf__ float *)c161_S1), ((__ubuf__ float *)c161_S1), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vexp(((__ubuf__ float *)c161_S1 + 16320), ((__ubuf__ float *)c161_S1 + 16320), (uint8_t)129ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_36 = 0; i_36 < 128; ++i_36) {
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_36 * 16) + 22542)) )  = 0.0000000000000000e+00f;
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S1 + ((i_36 * 16) + 22543)) )  = 0.0000000000000000e+00f;
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1), 0, 1, 256, 0, 0);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 2048), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 4096), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 6144), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 8192), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 10240), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 12288), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 14336), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 16384), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 18432), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 20480), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_mx1), ((__ubuf__ float *)c161_S1 + 22528), 32, 1, 1, 1, 8, 8, 8);
+        set_vector_mask(0x0, 0xffff);
+        vcadd(((__ubuf__ float *)c161_bhi322), ((__ubuf__ float *)c161_mx1), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)2ULL);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vmul(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_li), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_bhi322), 2, 1, 1, 1, 8, 8, 8);
+        vconv_f322f16(((__ubuf__ half *)c161_pub1), ((__ubuf__ float *)c161_S1), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        vconv_f322f16(((__ubuf__ half *)c161_pub1 + 16320), ((__ubuf__ float *)c161_S1 + 16320), (uint8_t)129ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ half *)c161_P2), ((__ubuf__ half *)c161_pub1), 0, 1, 1536, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        for (int32_t i_37 = 0; i_37 < 6; ++i_37) {
+          if (0 < i_37) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2), ((__cbuf__ half *)c161_P2 + (i_37 * 4096)), 0, 8, 1, 0, 0, inc);
+          load_cbuf_to_cb(((__cb__ half *)B_l0b_14), ((__cbuf__ half *)c161_V3 + (i_37 * 512)), 0, 8, 12, 0, 1, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_37 == 0) {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)B_l0b_14), 128, 16, 128, 1);
+          } else {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)B_l0b_14), 128, 16, 128, 0);
+          }
+          if (i_37 < 5) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          if (0 < i_37) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+          load_cbuf_to_ca(((__ca__ half *)A_l0a_5), ((__cbuf__ half *)c161_P2 + ((i_37 * 4096) + 2048)), 0, 8, 1, 0, 0, inc);
+          load_cbuf_to_cb(((__cb__ half *)B_l0b_6), ((__cbuf__ half *)c161_V3 + ((i_37 * 512) + 256)), 0, 8, 12, 0, 1, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_37 == 5) {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 0);
+          } else {
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)A_l0a_5), ((__cb__ half *)B_l0b_6), 128, 16, 128, 0);
+          }
+          if (i_37 < 5) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
+          }
+        }
+        set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        copy_matrix_cc_to_ubuf(((__ubuf__ float *)C_ub1), ((__cc__ float *)C_l0c3), 0, 1, 64, 0, 0, CRMODE_NONE);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_li), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_39 = 0; i_39 < 8; ++i_39) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m163 + (i_39 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub1 + (i_39 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_oscale1), ((__ubuf__ half *)c161_bcast_m163), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        vconv_f162f32(((__ubuf__ float *)c161_bhi323), ((__ubuf__ half *)c161_ph), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_bhi323), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_bhi323), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_bhi323), ((__ubuf__ float *)c161_bhi323), 2.0480000000000000e+03f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_ph), ((__ubuf__ float *)c161_bhi323), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c), ((__ubuf__ half *)c161_ph), 1, 8, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub1), ((__cc__ half *)c161_bcast_l0c), 0, 1, 8, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_40 = 0; i_40 < 8; ++i_40) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m163 + (i_40 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub1 + (i_40 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_blob323), ((__ubuf__ half *)c161_bcast_m163), (uint8_t)32ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_blob323), ((__ubuf__ float *)c161_blob323), 4.8828125000000000e-04f, (int64_t)2305851839666520065);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_oscale1), ((__ubuf__ float *)c161_oscale1), ((__ubuf__ float *)c161_blob323), 32, 1, 1, 1, 8, 8, 8);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub1), ((__cbuf__ float *)c161_Oi), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub1 + 2048), ((__ubuf__ float *)c161_Oi_ub1 + 2048), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub1 + 4096), ((__ubuf__ float *)c161_Oi_ub1 + 4096), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub1 + 6144), ((__ubuf__ float *)c161_Oi_ub1 + 6144), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)c161_Oi_ub1), ((__ubuf__ float *)C_ub1), 128, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi), ((__ubuf__ float *)c161_Oi_ub1), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub2), ((__cbuf__ float *)c161_Oi + 8192), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub2 + 2048), ((__ubuf__ float *)c161_Oi_ub2 + 2048), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub2 + 4096), ((__ubuf__ float *)c161_Oi_ub2 + 4096), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub2 + 6144), ((__ubuf__ float *)c161_Oi_ub2 + 6144), ((__ubuf__ float *)c161_oscale1), 32, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)c161_Oi_ub2), ((__ubuf__ float *)C_ub1 + 8192), 128, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi + 8192), ((__ubuf__ float *)c161_Oi_ub2), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        vrec(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_update), 2, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_li), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)work_tensor_ub + 128), ((__ubuf__ float *)work_tensor_ub), -1.0000000000000000e+00f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)work_tensor_ub + 128), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)work_tensor_ub + 128), ((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_li), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)work_tensor_ub + 128), 2, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_li), ((__ubuf__ float *)work_tensor_ub), -1.0000000000000000e+00f, (int64_t)144124018528681985);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)c161_li), 2.0000000000000000e+00f, 2, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_li), ((__ubuf__ float *)work_tensor_ub), ((__ubuf__ float *)work_tensor_ub + 128), 2, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        set_vector_mask(0x0, 0xffff);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_41 = 0; i_41 < 128; ++i_41) {
+          c161_rec_scalar6[0] = (float) (*( __ubuf__ float* ) (((__ubuf__ float *)c161_li + i_41)));
+          reg_scalar1[0] = (float) (*( float* ) (((float *)c161_rec_scalar6)));
+          vector_dup(((__ubuf__ float *)c161_oscale + (i_41 * 16)), reg_scalar1[0], (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub), ((__cbuf__ float *)c161_Oi), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_Oi_ub), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_Oi_ub + 2048), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_Oi_ub + 4096), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_Oi_ub + 6144), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_Oi_fp162), ((__ubuf__ float *)c161_Oi_ub), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ half *)O_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)tr_end_s4[(int64_t)0]) * (int64_t)2048)) - (int64_t)2048)), ((__ubuf__ half *)c161_Oi_fp162), 0, 4, 128, 0, 12864);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_out), ((__cbuf__ float *)c161_Oi + 8192), 0, 1, 1024, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_out), ((__ubuf__ float *)c161_Oi_out), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out + 2048), ((__ubuf__ float *)c161_Oi_out + 2048), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out + 4096), ((__ubuf__ float *)c161_Oi_out + 4096), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out + 6144), ((__ubuf__ float *)c161_Oi_out + 6144), ((__ubuf__ float *)c161_oscale), (uint8_t)32ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_Oi_fp163), ((__ubuf__ float *)c161_Oi_out), (uint8_t)128ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ half *)O_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)tr_end_s4[(int64_t)0]) * (int64_t)2048)) + (int64_t)829440)), ((__ubuf__ half *)c161_Oi_fp163), 0, 4, 128, 0, 12864);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        vln(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), (uint8_t)2ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_update), ((__ubuf__ float *)c161_mi), (uint8_t)2ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ float *)l_gm + ((((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)12992) + (((int64_t)batch_index) * (int64_t)12992)) + (((int64_t)tr_end_s4[(int64_t)0]) * (int64_t)128)) - (int64_t)128)), ((__ubuf__ float *)c161_update), 0, 1, 16, 0, 0);
+      } else {
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_Qi2), ((__gm__ half *)Q_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)206848)), 0, 8, 64, 12928, 0, PAD_NONE);
+        for (int32_t kv_blk_idx2 = 0; kv_blk_idx2 < 50; ++kv_blk_idx2) {
+          if (0 < kv_blk_idx2) {
+            wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+          }
+          copy_gm_to_cbuf(((__cbuf__ half *)c161_K4), ((__gm__ half *)K_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)kv_blk_idx2) * (int64_t)4096))), 0, 8, 256, 12736, 0, PAD_NONE);
+          set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          if (0 < kv_blk_idx2) {
+            wait_flag(PIPE_V, PIPE_M, EVENT_ID0);
+          }
+          wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          for (int32_t i_45_for_49 = 0; i_45_for_49 < 4; ++i_45_for_49) {
+            if ((i_45_for_49 + kv_blk_idx2) != 0) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            load_cbuf_to_cb(((__cb__ half *)c161_KL0B_1), ((__cbuf__ half *)c161_K4 + (i_45_for_49 * 8192)), 0, 16, 1, 0, 0, inc);
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_34), ((__cbuf__ half *)c161_Qi2 + (i_45_for_49 * 2048)), 0, 4, 1, 0, 0, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_45_for_49 == 0) {
+              mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)c161_KL0B_1), 64, 16, 256, 1);
+            } else {
+              mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)c161_KL0B_1), 64, 16, 256, 0);
+            }
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            load_cbuf_to_cb(((__cb__ half *)c161_KL0B_1), ((__cbuf__ half *)c161_K4 + ((i_45_for_49 * 8192) + 4096)), 0, 16, 1, 0, 0, inc);
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_34), ((__cbuf__ half *)c161_Qi2 + ((i_45_for_49 * 2048) + 1024)), 0, 4, 1, 0, 0, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            mad(((__cc__ float *)C_l0c3), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)c161_KL0B_1), 64, 16, 256, 0);
+            if (i_45_for_49 < 3) {
+              set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+          }
+          set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+          set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          if (0 < kv_blk_idx2) {
+            wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+          }
+          wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          copy_matrix_cc_to_ubuf(((__ubuf__ float *)c161_S2), ((__cc__ float *)C_l0c3), 0, 1, 64, 0, 0, CRMODE_NONE);
+          if (0 < kv_blk_idx2) {
+            wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+          }
+          copy_gm_to_cbuf(((__cbuf__ half *)c161_V4), ((__gm__ half *)V_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (((int64_t)kv_blk_idx2) * (int64_t)4096))), 0, 8, 256, 12736, 0, PAD_NONE);
+          set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          pipe_barrier(PIPE_V);
+          copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2), 0, 1, 128, 0, 0);
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 1024), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 2048), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 3072), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 4096), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 5120), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 6144), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 7168), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 8192), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 9216), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 10240), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 11264), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 12288), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 13312), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 14336), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmax(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 15360), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vconv_f322f16(((__ubuf__ half *)c161_mh2), ((__ubuf__ float *)c161_mx2), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          vcgmax(((__ubuf__ half *)c161_ph1), ((__ubuf__ half *)c161_mh2), (uint8_t)8ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL);
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f162f32(((__ubuf__ float *)c161_piv2), ((__ubuf__ half *)c161_ph1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+          pipe_barrier(PIPE_V);
+          vadds(((__ubuf__ float *)c161_piv2), ((__ubuf__ float *)c161_piv2), 2.0000000000000000e+00f, 1, 1, 1, 8, 8);
+          if (kv_blk_idx2 == 0) {
+            pipe_barrier(PIPE_V);
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_piv2), 0, 1, 8, 0, 0);
+          } else {
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_mi1), 0, 1, 8, 0, 0);
+            pipe_barrier(PIPE_V);
+            vmax(((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_piv2), 1, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vsub(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_mi1), 1, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vexp(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_update1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+            set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          }
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f322f16(((__ubuf__ half *)c161_bhi16), ((__ubuf__ float *)c161_mi1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+          pipe_barrier(PIPE_V);
+          broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi16), 1, 4, 1, 1);
+          pipe_barrier(PIPE_V);
+          copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub2), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+          pipe_barrier(PIPE_V);
+          for (int32_t i_48 = 0; i_48 < 4; ++i_48) {
+            vtranspose(((__ubuf__ uint16_t *)c161_bcast_m164 + (i_48 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub2 + (i_48 * 256)));
+          }
+          pipe_barrier(PIPE_V);
+          vconv_f162f32(((__ubuf__ float *)c161_mx2), ((__ubuf__ half *)c161_bcast_m164), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          vconv_f162f32(((__ubuf__ float *)c161_bhi324), ((__ubuf__ half *)c161_bhi16), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+          pipe_barrier(PIPE_V);
+          vsub(((__ubuf__ float *)c161_bhi324), ((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_bhi324), 1, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vmuls(((__ubuf__ float *)c161_bhi324), ((__ubuf__ float *)c161_bhi324), 2.0480000000000000e+03f, (int64_t)72066424490754049);
+          pipe_barrier(PIPE_V);
+          vconv_f322f16(((__ubuf__ half *)c161_bhi16), ((__ubuf__ float *)c161_bhi324), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+          pipe_barrier(PIPE_V);
+          broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi16), 1, 4, 1, 1);
+          pipe_barrier(PIPE_V);
+          copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh2), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+          pipe_barrier(PIPE_V);
+          for (int32_t i_49 = 0; i_49 < 4; ++i_49) {
+            vtranspose(((__ubuf__ uint16_t *)c161_bcast_m165 + (i_49 * 256)), ((__ubuf__ uint16_t *)c161_mh2 + (i_49 * 256)));
+          }
+          pipe_barrier(PIPE_V);
+          vconv_f162f32(((__ubuf__ float *)c161_blob324), ((__ubuf__ half *)c161_bcast_m165), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+          pipe_barrier(PIPE_V);
+          vmuls(((__ubuf__ float *)c161_blob324), ((__ubuf__ float *)c161_blob324), 4.8828125000000000e-04f, (int64_t)1152930335059673089);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_blob324), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vsub(((__ubuf__ float *)c161_S2), ((__ubuf__ float *)c161_S2), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 1024), ((__ubuf__ float *)c161_S2 + 1024), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 2048), ((__ubuf__ float *)c161_S2 + 2048), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 3072), ((__ubuf__ float *)c161_S2 + 3072), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 4096), ((__ubuf__ float *)c161_S2 + 4096), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 5120), ((__ubuf__ float *)c161_S2 + 5120), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 6144), ((__ubuf__ float *)c161_S2 + 6144), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 7168), ((__ubuf__ float *)c161_S2 + 7168), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 8192), ((__ubuf__ float *)c161_S2 + 8192), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 9216), ((__ubuf__ float *)c161_S2 + 9216), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 10240), ((__ubuf__ float *)c161_S2 + 10240), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 11264), ((__ubuf__ float *)c161_S2 + 11264), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 12288), ((__ubuf__ float *)c161_S2 + 12288), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 13312), ((__ubuf__ float *)c161_S2 + 13312), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 14336), ((__ubuf__ float *)c161_S2 + 14336), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          vsub(((__ubuf__ float *)c161_S2 + 15360), ((__ubuf__ float *)c161_S2 + 15360), ((__ubuf__ float *)c161_mx2), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vexp(((__ubuf__ float *)c161_S2), ((__ubuf__ float *)c161_S2), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+          vexp(((__ubuf__ float *)c161_S2 + 16320), ((__ubuf__ float *)c161_S2 + 16320), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+          pipe_barrier(PIPE_V);
+          copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2), 0, 1, 128, 0, 0);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 1024), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 2048), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 3072), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 4096), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 5120), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 6144), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 7168), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 8192), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 9216), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 10240), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 11264), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 12288), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 13312), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 14336), 16, 1, 1, 1, 8, 8, 8);
+          pipe_barrier(PIPE_V);
+          vadd(((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_mx2), ((__ubuf__ float *)c161_S2 + 15360), 16, 1, 1, 1, 8, 8, 8);
+          set_vector_mask(0x0, 0xffff);
+          vcadd(((__ubuf__ float *)c161_lm), ((__ubuf__ float *)c161_mx2), (uint8_t)64ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)2ULL);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          if (kv_blk_idx2 == 0) {
+            copy_ubuf_to_ubuf(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_lm), 0, 1, 8, 0, 0);
+          } else {
+            set_vector_mask(0x0, 0xffffffffffffffff);
+            vmul(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_update1), 1, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_lm), 1, 1, 1, 1, 8, 8, 8);
+          }
+          set_vector_mask(0x0, 0xffffffffffffffff);
+          vconv_f322f16(((__ubuf__ half *)c161_pub2), ((__ubuf__ float *)c161_S2), (uint8_t)255ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          vconv_f322f16(((__ubuf__ half *)c161_pub2 + 16320), ((__ubuf__ float *)c161_S2 + 16320), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+          set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+          wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          copy_ubuf_to_cbuf(((__cbuf__ half *)c161_P3), ((__ubuf__ half *)c161_pub2), 0, 1, 1024, 0, 0);
+          set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+          for (int32_t i_50 = 0; i_50 < 8; ++i_50) {
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_34), ((__cbuf__ half *)c161_P3 + (i_50 * 2048)), 0, 4, 1, 0, 0, inc);
+            if (0 < i_50) {
+              wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            }
+            load_cbuf_to_cb(((__cb__ half *)B_l0b_14), ((__cbuf__ half *)c161_V4 + (i_50 * 512)), 0, 8, 16, 0, 1, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_50 == 0) {
+              mad(((__cc__ float *)C_l0c4), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)B_l0b_14), 64, 16, 128, 1);
+            } else {
+              mad(((__cc__ float *)C_l0c4), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)B_l0b_14), 64, 16, 128, 0);
+            }
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            load_cbuf_to_ca(((__ca__ half *)A_l0a_39), ((__cbuf__ half *)c161_P3 + ((i_50 * 2048) + 1024)), 0, 4, 1, 0, 0, inc);
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+            load_cbuf_to_cb(((__cb__ half *)B_l0b_14), ((__cbuf__ half *)c161_V4 + ((i_50 * 512) + 256)), 0, 8, 16, 0, 1, inc);
+            set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+            if (i_50 == 7) {
+              mad(((__cc__ float *)C_l0c4), ((__ca__ half *)A_l0a_39), ((__cb__ half *)B_l0b_14), 64, 16, 128, 0);
+            } else {
+              mad(((__cc__ float *)C_l0c4), ((__ca__ half *)A_l0a_39), ((__cb__ half *)B_l0b_14), 64, 16, 128, 0);
+            }
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+          set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+          copy_matrix_cc_to_ubuf(((__ubuf__ float *)C_ub2), ((__cc__ float *)C_l0c4), 0, 1, 32, 0, 0, CRMODE_NONE);
+          set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          set_flag(PIPE_V, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+          if (kv_blk_idx2 == 0) {
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi1), ((__ubuf__ float *)C_ub2), 0, 1, 1024, 0, 0);
+          } else {
+            set_vector_mask(0x0, 0xffffffffffffffff);
+            vconv_f322f16(((__ubuf__ half *)c161_bhi161), ((__ubuf__ float *)c161_update1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+            pipe_barrier(PIPE_V);
+            broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi161), 1, 4, 1, 1);
+            pipe_barrier(PIPE_V);
+            copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub3), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+            pipe_barrier(PIPE_V);
+            for (int32_t i_52 = 0; i_52 < 4; ++i_52) {
+              vtranspose(((__ubuf__ uint16_t *)c161_bcast_m166 + (i_52 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub3 + (i_52 * 256)));
+            }
+            pipe_barrier(PIPE_V);
+            vconv_f162f32(((__ubuf__ float *)c161_oscale2), ((__ubuf__ half *)c161_bcast_m166), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            vconv_f162f32(((__ubuf__ float *)c161_bhi325), ((__ubuf__ half *)c161_bhi161), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+            pipe_barrier(PIPE_V);
+            vsub(((__ubuf__ float *)c161_bhi325), ((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_bhi325), 1, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vmuls(((__ubuf__ float *)c161_bhi325), ((__ubuf__ float *)c161_bhi325), 2.0480000000000000e+03f, (int64_t)72066424490754049);
+            pipe_barrier(PIPE_V);
+            vconv_f322f16(((__ubuf__ half *)c161_bhi161), ((__ubuf__ float *)c161_bhi325), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+            pipe_barrier(PIPE_V);
+            broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi161), 1, 4, 1, 1);
+            pipe_barrier(PIPE_V);
+            copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub4), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+            pipe_barrier(PIPE_V);
+            for (int32_t i_53 = 0; i_53 < 4; ++i_53) {
+              vtranspose(((__ubuf__ uint16_t *)c161_bcast_m167 + (i_53 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub4 + (i_53 * 256)));
+            }
+            pipe_barrier(PIPE_V);
+            vconv_f162f32(((__ubuf__ float *)c161_blob325), ((__ubuf__ half *)c161_bcast_m167), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+            pipe_barrier(PIPE_V);
+            vmuls(((__ubuf__ float *)c161_blob325), ((__ubuf__ float *)c161_blob325), 4.8828125000000000e-04f, (int64_t)1152930335059673089);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_oscale2), ((__ubuf__ float *)c161_oscale2), ((__ubuf__ float *)c161_blob325), 16, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+            copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub3), ((__cbuf__ float *)c161_Oi1), 0, 1, 512, 0, 0);
+            set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            vmul(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)C_ub2), 64, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi1), ((__ubuf__ float *)c161_Oi_ub3), 0, 1, 512, 0, 0);
+            set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+            wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+            copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub3), ((__cbuf__ float *)c161_Oi1 + 4096), 0, 1, 512, 0, 0);
+            set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+            vmul(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            vmul(((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+            pipe_barrier(PIPE_V);
+            vadd(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)C_ub2 + 4096), 64, 1, 1, 1, 8, 8, 8);
+            set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+            copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi1 + 4096), ((__ubuf__ float *)c161_Oi_ub3), 0, 1, 512, 0, 0);
+          }
+          set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        }
+        wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_K5), ((__gm__ half *)K_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)204800)), 0, 8, 192, 12800, 0, PAD_NONE);
+        set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_M, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        for (int32_t i_54_for_58 = 0; i_54_for_58 < 2; ++i_54_for_58) {
+          wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          load_cbuf_to_cb(((__cb__ half *)c161_KL0B_41), ((__cbuf__ half *)c161_K5 + (i_54_for_58 * 12288)), 0, 24, 1, 0, 0, inc);
+          for (int32_t i_57 = 0; i_57 < 4; ++i_57) {
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2 + (i_57 * 512)), ((__cbuf__ half *)c161_Qi2 + ((i_54_for_58 * 4096) + (i_57 * 256))), 0, 2, 4, 0, 0, inc);
+          }
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_54_for_58 == 0) {
+            mad(((__cc__ float *)C_l0c5), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_41), 64, 32, 192, 1);
+          } else {
+            mad(((__cc__ float *)C_l0c5), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_41), 64, 32, 192, 0);
+          }
+          set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          load_cbuf_to_cb(((__cb__ half *)c161_KL0B_41), ((__cbuf__ half *)c161_K5 + ((i_54_for_58 * 12288) + 6144)), 0, 24, 1, 0, 0, inc);
+          for (int32_t i_571 = 0; i_571 < 4; ++i_571) {
+            load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_2 + (i_571 * 512)), ((__cbuf__ half *)c161_Qi2 + (((i_54_for_58 * 4096) + (i_571 * 256)) + 2048)), 0, 2, 4, 0, 0, inc);
+          }
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          mad(((__cc__ float *)C_l0c5), ((__ca__ half *)c161_QiL0A_2), ((__cb__ half *)c161_KL0B_41), 64, 32, 192, 0);
+          if (i_54_for_58 < 1) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+        }
+        set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        copy_matrix_cc_to_ubuf(((__ubuf__ float *)c161_S3), ((__cc__ float *)C_l0c5), 0, 1, 48, 0, 0, CRMODE_NONE);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
+        copy_gm_to_cbuf(((__cbuf__ half *)c161_P2), ((__gm__ half *)V_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)204800)), 0, 8, 192, 12800, 0, PAD_NONE);
+        set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_58 = 0; i_58 < 64; ++i_58) {
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S3 + ((i_58 * 16) + 11278)) )  = -1.0000000000000000e+09f;
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S3 + ((i_58 * 16) + 11279)) )  = -1.0000000000000000e+09f;
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3), 0, 1, 128, 0, 0);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 1024), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 2048), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 3072), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 4096), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 5120), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 6144), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 7168), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 8192), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 9216), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 10240), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 11264), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_mh3), ((__ubuf__ float *)c161_mx3), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+        vcgmax(((__ubuf__ half *)c161_ph2), ((__ubuf__ half *)c161_mh3), (uint8_t)8ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vconv_f162f32(((__ubuf__ float *)c161_piv3), ((__ubuf__ half *)c161_ph2), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)c161_piv3), ((__ubuf__ float *)c161_piv3), 2.0000000000000000e+00f, 1, 1, 1, 8, 8);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_mi1), 0, 1, 8, 0, 0);
+        pipe_barrier(PIPE_V);
+        vmax(((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_piv3), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_mi1), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vexp(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_update1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        vconv_f322f16(((__ubuf__ half *)c161_bhi162), ((__ubuf__ float *)c161_mi1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi162), 1, 4, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub5), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_59 = 0; i_59 < 4; ++i_59) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m168 + (i_59 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub5 + (i_59 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_mx3), ((__ubuf__ half *)c161_bcast_m168), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        vconv_f162f32(((__ubuf__ float *)c161_bhi326), ((__ubuf__ half *)c161_bhi162), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_bhi326), ((__ubuf__ float *)c161_mi1), ((__ubuf__ float *)c161_bhi326), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_bhi326), ((__ubuf__ float *)c161_bhi326), 2.0480000000000000e+03f, (int64_t)72066424490754049);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_bhi162), ((__ubuf__ float *)c161_bhi326), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi162), 1, 4, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_mh3), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_60 = 0; i_60 < 4; ++i_60) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m169 + (i_60 * 256)), ((__ubuf__ uint16_t *)c161_mh3 + (i_60 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_blob326), ((__ubuf__ half *)c161_bcast_m169), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_blob326), ((__ubuf__ float *)c161_blob326), 4.8828125000000000e-04f, (int64_t)1152930335059673089);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_blob326), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_S3), ((__ubuf__ float *)c161_S3), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 1024), ((__ubuf__ float *)c161_S3 + 1024), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 2048), ((__ubuf__ float *)c161_S3 + 2048), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 3072), ((__ubuf__ float *)c161_S3 + 3072), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 4096), ((__ubuf__ float *)c161_S3 + 4096), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 5120), ((__ubuf__ float *)c161_S3 + 5120), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 6144), ((__ubuf__ float *)c161_S3 + 6144), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 7168), ((__ubuf__ float *)c161_S3 + 7168), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 8192), ((__ubuf__ float *)c161_S3 + 8192), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 9216), ((__ubuf__ float *)c161_S3 + 9216), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 10240), ((__ubuf__ float *)c161_S3 + 10240), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        vsub(((__ubuf__ float *)c161_S3 + 11264), ((__ubuf__ float *)c161_S3 + 11264), ((__ubuf__ float *)c161_mx3), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vexp(((__ubuf__ float *)c161_S3), ((__ubuf__ float *)c161_S3), (uint8_t)192ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_61 = 0; i_61 < 64; ++i_61) {
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S3 + ((i_61 * 16) + 11278)) )  = 0.0000000000000000e+00f;
+          (*(__ubuf__ float * )((__ubuf__ float *)c161_S3 + ((i_61 * 16) + 11279)) )  = 0.0000000000000000e+00f;
+        }
+        set_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
+        copy_ubuf_to_ubuf(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3), 0, 1, 128, 0, 0);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 1024), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 2048), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 3072), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 4096), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 5120), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 6144), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 7168), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 8192), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 9216), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 10240), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_mx3), ((__ubuf__ float *)c161_S3 + 11264), 16, 1, 1, 1, 8, 8, 8);
+        set_vector_mask(0x0, 0xffff);
+        vcadd(((__ubuf__ float *)c161_lm1), ((__ubuf__ float *)c161_mx3), (uint8_t)64ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)2ULL);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        vmul(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_update1), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_lm1), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_pub3), ((__ubuf__ float *)c161_S3), (uint8_t)192ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ half *)c161_P4), ((__ubuf__ half *)c161_pub3), 0, 1, 768, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        for (int32_t i_62 = 0; i_62 < 6; ++i_62) {
+          load_cbuf_to_ca(((__ca__ half *)c161_QiL0A_34), ((__cbuf__ half *)c161_P4 + (i_62 * 2048)), 0, 4, 1, 0, 0, inc);
+          if (0 < i_62) {
+            wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+          load_cbuf_to_cb(((__cb__ half *)B_l0b_14), ((__cbuf__ half *)c161_P2 + (i_62 * 512)), 0, 8, 12, 0, 1, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_62 == 0) {
+            mad(((__cc__ float *)C_l0c4), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)B_l0b_14), 64, 16, 128, 1);
+          } else {
+            mad(((__cc__ float *)C_l0c4), ((__ca__ half *)c161_QiL0A_34), ((__cb__ half *)B_l0b_14), 64, 16, 128, 0);
+          }
+          set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          load_cbuf_to_ca(((__ca__ half *)A_l0a_39), ((__cbuf__ half *)c161_P4 + ((i_62 * 2048) + 1024)), 0, 4, 1, 0, 0, inc);
+          wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          load_cbuf_to_cb(((__cb__ half *)B_l0b_14), ((__cbuf__ half *)c161_P2 + ((i_62 * 512) + 256)), 0, 8, 12, 0, 1, inc);
+          set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
+          if (i_62 == 5) {
+            mad(((__cc__ float *)C_l0c4), ((__ca__ half *)A_l0a_39), ((__cb__ half *)B_l0b_14), 64, 16, 128, 0);
+          } else {
+            mad(((__cc__ float *)C_l0c4), ((__ca__ half *)A_l0a_39), ((__cb__ half *)B_l0b_14), 64, 16, 128, 0);
+          }
+          if (i_62 < 5) {
+            set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
+          }
+        }
+        set_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_V, EVENT_ID0);
+        copy_matrix_cc_to_ubuf(((__ubuf__ float *)C_ub2), ((__cc__ float *)C_l0c4), 0, 1, 32, 0, 0, CRMODE_NONE);
+        vconv_f322f16(((__ubuf__ half *)c161_bhi161), ((__ubuf__ float *)c161_update1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi161), 1, 4, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub3), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_64 = 0; i_64 < 4; ++i_64) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m166 + (i_64 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub3 + (i_64 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_oscale2), ((__ubuf__ half *)c161_bcast_m166), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        vconv_f162f32(((__ubuf__ float *)c161_bhi325), ((__ubuf__ half *)c161_bhi161), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        vsub(((__ubuf__ float *)c161_bhi325), ((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_bhi325), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_bhi325), ((__ubuf__ float *)c161_bhi325), 2.0480000000000000e+03f, (int64_t)72066424490754049);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_bhi161), ((__ubuf__ float *)c161_bhi325), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        broadcast_ub_to_cc(((__cc__ half *)c161_bcast_l0c1), ((__ubuf__ half *)c161_bhi161), 1, 4, 1, 1);
+        pipe_barrier(PIPE_V);
+        copy_matrix_cc_to_ubuf(((__ubuf__ half *)c161_bcast_ub4), ((__cc__ half *)c161_bcast_l0c1), 0, 1, 4, 0, 0, CRMODE_NONE);
+        pipe_barrier(PIPE_V);
+        for (int32_t i_65 = 0; i_65 < 4; ++i_65) {
+          vtranspose(((__ubuf__ uint16_t *)c161_bcast_m167 + (i_65 * 256)), ((__ubuf__ uint16_t *)c161_bcast_ub4 + (i_65 * 256)));
+        }
+        pipe_barrier(PIPE_V);
+        vconv_f162f32(((__ubuf__ float *)c161_blob325), ((__ubuf__ half *)c161_bcast_m167), (uint8_t)16ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)8ULL, (uint16_t)4ULL);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_blob325), ((__ubuf__ float *)c161_blob325), 4.8828125000000000e-04f, (int64_t)1152930335059673089);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_oscale2), ((__ubuf__ float *)c161_oscale2), ((__ubuf__ float *)c161_blob325), 16, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub3), ((__cbuf__ float *)c161_Oi1), 0, 1, 512, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)C_ub2), 64, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi1), ((__ubuf__ float *)c161_Oi_ub3), 0, 1, 512, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_ub3), ((__cbuf__ float *)c161_Oi1 + 4096), 0, 1, 512, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_Oi_ub3 + 1024), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_Oi_ub3 + 2048), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        vmul(((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_Oi_ub3 + 3072), ((__ubuf__ float *)c161_oscale2), 16, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)c161_Oi_ub3), ((__ubuf__ float *)C_ub2 + 4096), 64, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_cbuf(((__cbuf__ float *)c161_Oi1 + 4096), ((__ubuf__ float *)c161_Oi_ub3), 0, 1, 512, 0, 0);
+        set_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        vrec(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_li1), 1, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_update1), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_li + 64), ((__ubuf__ float *)c161_li), -1.0000000000000000e+00f, (int64_t)72066424490754049);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li + 64), 2.0000000000000000e+00f, 1, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_li + 64), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_update1), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li + 64), 1, 1, 1, 1, 8, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmuls(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_li), -1.0000000000000000e+00f, (int64_t)72066424490754049);
+        pipe_barrier(PIPE_V);
+        vadds(((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_update1), 2.0000000000000000e+00f, 1, 1, 1, 8, 8);
+        pipe_barrier(PIPE_V);
+        vmul(((__ubuf__ float *)c161_update1), ((__ubuf__ float *)c161_li), ((__ubuf__ float *)c161_li + 64), 1, 1, 1, 1, 8, 8, 8);
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        set_vector_mask(0x0, 0xffff);
+        wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
+        for (int32_t i_66 = 0; i_66 < 64; ++i_66) {
+          c161_rec_scalar7[0] = (float) (*( __ubuf__ float* ) (((__ubuf__ float *)c161_update1 + i_66)));
+          reg_scalar2[0] = (float) (*( float* ) (((float *)c161_rec_scalar7)));
+          vector_dup(((__ubuf__ float *)c161_li_rec + (i_66 * 16)), reg_scalar2[0], (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        }
+        wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_out1), ((__cbuf__ float *)c161_Oi1), 0, 1, 512, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        set_vector_mask(0x0, 0xffffffffffffffff);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_out1), ((__ubuf__ float *)c161_Oi_out1), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out1 + 1024), ((__ubuf__ float *)c161_Oi_out1 + 1024), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out1 + 2048), ((__ubuf__ float *)c161_Oi_out1 + 2048), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out1 + 3072), ((__ubuf__ float *)c161_Oi_out1 + 3072), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_Oi_fp164), ((__ubuf__ float *)c161_Oi_out1), (uint8_t)64ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ half *)O_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)206848)), ((__ubuf__ half *)c161_Oi_fp164), 0, 4, 64, 0, 12928);
+        set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE3, PIPE_MTE1, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE1, EVENT_ID0);
+        copy_cbuf_to_ubuf(((__ubuf__ float *)c161_Oi_out1), ((__cbuf__ float *)c161_Oi1 + 4096), 0, 1, 512, 0, 0);
+        set_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        wait_flag(PIPE_MTE1, PIPE_V, EVENT_ID0);
+        vmul(((__ubuf__ float *)c161_Oi_out1), ((__ubuf__ float *)c161_Oi_out1), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out1 + 1024), ((__ubuf__ float *)c161_Oi_out1 + 1024), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out1 + 2048), ((__ubuf__ float *)c161_Oi_out1 + 2048), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        vmul(((__ubuf__ float *)c161_Oi_out1 + 3072), ((__ubuf__ float *)c161_Oi_out1 + 3072), ((__ubuf__ float *)c161_li_rec), (uint8_t)16ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)8ULL, (uint16_t)8ULL, (uint16_t)8ULL);
+        wait_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+        pipe_barrier(PIPE_V);
+        vconv_f322f16(((__ubuf__ half *)c161_Oi_fp164), ((__ubuf__ float *)c161_Oi_out1), (uint8_t)64ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)4ULL, (uint16_t)8ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ half *)O_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)1662976) + (((int64_t)batch_index) * (int64_t)1662976)) + (int64_t)1038336)), ((__ubuf__ half *)c161_Oi_fp164), 0, 4, 64, 0, 12928);
+        vln(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li1), (uint8_t)1ULL, (uint16_t)1ULL, (uint16_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        pipe_barrier(PIPE_V);
+        vadd(((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_li1), ((__ubuf__ float *)c161_mi1), (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint8_t)1ULL, (uint16_t)0ULL, (uint16_t)0ULL, (uint16_t)0ULL);
+        set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        set_vector_mask(0xffffffffffffffff, 0xffffffffffffffff);
+        wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
+        copy_ubuf_to_gm(((__gm__ float *)l_gm + (((((int64_t)batch_start_s1[(int64_t)0]) * (int64_t)12992) + (((int64_t)batch_index) * (int64_t)12992)) + (int64_t)12928)), ((__ubuf__ float *)c161_li1), 0, 1, 8, 0, 0);
+      }
+      if ((batch_index < (batch_num_s2[0] - 1)) && (batch_num_s2[0] != 1)) {
+        set_flag(PIPE_V, PIPE_S, EVENT_ID0);
+      }
+      if ((batch_index < (batch_num_s2[0] - 1)) && (batch_num_s2[0] != 1)) {
+        set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
+      }
+      if ((batch_index < (batch_num_s2[0] - 1)) && (batch_num_s2[0] != 1)) {
+        set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
+      }
+    }
+  }
+  pipe_barrier(PIPE_ALL);
+  
+  status_overflow[0] = status_overflow[0] | get_status();
+  status_overflow[0] = (status_overflow[0] << 32) >> 32;
+  uint64_t status_mask = 0x520;
+  status_overflow[0] = status_overflow[0] & status_mask;
+  if (status_overflow[0]) {
+    uint64_t *ptr = (uint64_t *)get_imm(0x43FE0);
+    uint64_t buff[4];
+    buff[0] = ptr[0];
+    buff[1] = ptr[1];
+    buff[2] = ptr[2] | status_overflow[0];
+    buff[3] = ptr[3];
+    
+    if (buff[0] == 0) {
+      ptr[0] = 0xFFFFFFFFFFFFFFFF;
+      ptr[1] = block_idx;
+    }
+    ptr[2] = buff[2];
+    
+    pipe_barrier(PIPE_ALL);
+  }
+  
+  pipe_barrier(PIPE_ALL);
+
+}
+
+// ccec -c -O2 /home/h3-convrot-i8-e2e20261210c161/build_fa_next_br128_bc256/kernel_meta/fa_next_br128_bc256.cce --cce-aicore-arch=dav-c100 --cce-aicore-only -o ./kernel_meta/fa_next_br128_bc256.o -mllvm -cce-aicore-function-stack-size=16000 -mllvm -cce-aicore-record-overflow=false --cce-auto-sync=off -mllvm -cce-aicore-jump-expand=false -mllvm -cce-aicore-mask-opt=false
