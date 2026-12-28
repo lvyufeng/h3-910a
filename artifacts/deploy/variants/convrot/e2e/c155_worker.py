@@ -76,7 +76,7 @@ class _NoCopyCache(runtime.cache._BytesCache):
         raw = reader()
         base._need(len(raw) == size, 'source span size')
         hs = hashlib.sha256(raw).hexdigest()
-        packed = runtime.ls.bp.pack_static_weight(raw, n, k)
+        packed = runtime.cache.ls.bp.pack_static_weight(raw, n, k)
         del raw
         base._need(len(packed) == size, 'packed extent')
         hp = hashlib.sha256(packed).hexdigest()
