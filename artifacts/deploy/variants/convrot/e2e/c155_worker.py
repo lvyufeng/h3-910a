@@ -130,12 +130,12 @@ class _NoCopyCandidate(runtime.cache._Candidate):
         self.cache = _NoCopyCache(plan['worker_payload_cap'], self._source_identity)
 
     def receipt(self):
+        # The C118 candidate receipt already renames the timing keys and reports
+        # temporary_copy_bytes (payload bytes handed to _put); only the backend string
+        # has to describe the no-copy transfer.
         r = super().receipt()
-        r.update(backend='private Python bytearray built once; payload handed to _put '
-                         'without a per-transfer host copy',
-                 temporary_copy_bytes=self.cache.temporary_copy_bytes,
-                 cold_pack_freeze_verify_s=r.pop('cold_pack_and_seal_s'),
-                 temp_copy_and_h2d_sync_s=r.pop('mapped_copy_and_sync_s'))
+        r['backend'] = ('private Python bytearray built once; payload handed to _put '
+                        'without a per-transfer host copy')
         return r
 
 
