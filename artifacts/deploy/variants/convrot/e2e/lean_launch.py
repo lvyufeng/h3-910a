@@ -29,6 +29,7 @@ SPECIAL = {
     'vae_decode_r124.py': CV.parents[2] / 'diagnostics/round124/NPU_vae_before124.py',
     'NPU_encoder_FP16_executed124.py': CV.parents[2] / 'diagnostics/round124/NPU_encoder_FP16_executed124.py',
     'component-identities-323.json': CV.parent / 'fastvideo/release_metadata/component-identities-323.json',
+    'fa_next_kernel.py': CV / 'fa_next' / 'fa_next_kernel.py',
 }
 
 
@@ -44,8 +45,8 @@ def live(case, margin):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159'):
-        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162'):
+        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162')
     key = sys.argv[1]
     case = importlib.import_module(key + '_cases')
     plan = importlib.import_module(key + '_launch_plan')
@@ -64,7 +65,9 @@ def main():
                      for p in v['projectItems']), 'issue not admitted')
     sources, metadata, env = plan.prepare(registry, E)
     manifest = case.manifest()
-    old.need(set(manifest) == set(sources) and len(manifest) == len(sources) == 113, key + ' manifest')
+    old.need(set(manifest) == set(sources)
+             and len(manifest) == len(sources) == (114 if key == 'c162' else 113),
+             key + ' manifest')
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode='w:gz', compresslevel=6) as tf:
         for n in manifest:
