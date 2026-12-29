@@ -1,0 +1,808 @@
+"""C163: fifty-step lean with the C118 cache, the C158 runtime substitutions, the fa_next attention kernel and native AV decode.
+
+Same fifty-step lean forward plus native AV decode as C142 (`STEPS=50`,
+`USE_CACHE=True`, `DO_DECODE=True`), the same C158 runtime substitutions (C153 drop of the
+redundant scaled-Q finiteness check, C154 no per-transfer host copy in the C118
+bytes cache, and the C156/C157 float-status register plus one host-side
+bit-pattern truth check per step), and the proven `fa_next` TIK attention
+kernel (Br=128, Bc=256, FP32 scores, single FP16 P limb, one PV MMAD, static
+tail mask) mounted in place of the sealed C109 attention object.
+
+The fa_next object is built inside the run from the pinned `fa_next_kernel.py`
+source (same TIK recipe as `fa_next/build_fa_next.py`), verified against the
+probed sha256 `89fe2b6b...` and blockDim 32, and registered through
+`lib.fa910a_register(path, symbol)`; the attention call is dispatched by
+wrapping `p.fused.raw_call`.  The sealed C109 path remains available as a
+worker fallback switch (`FA_NEXT_FALLBACK=1`).
+
+The pinned C140 equivalence assertions are replaced by explicit tolerance
+comparisons that record per-step relative RMS and max abs instead of failing
+on digest equality; the cache receipt assertions, the host bit-truth check,
+routing and INT8 launch counts stay exactly as in C158.  All substitutions are
+worker-local: no pinned source, kernel object, bridge, weight or configuration
+is modified.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+if __package__:
+    from . import c123_native_prefix as p, c163_cases as cases, c163_guard as guard
+    from . import c141_lean_runtime as runtime
+    c = p.c
+else:
+    import c123_native_prefix as p
+    import c163_cases as cases
+    import c163_guard as guard
+    import c141_lean_runtime as runtime
+
+c = p.c
+
+NEW_PINS = {'c141_lean_runtime.py': 'd3e80a4b8d3118463146d032050d79506a06a81bc11507f1911ab5d20a79c238', 'c163_guard.py': '9b681eeb4e1c41f3ac016b6f8f970a4150614bb59e52e8a22c4f3ffa15a44ea4', 'c163_cases.py': '3478d4e16c57b984bf3788da477a80fe72c304161ad44a53db91107b40e3a9eb', 'c163-admission.json': 'a2ea59c0a04caafb9e424c61422ccf8fdb225cd7dea16eb63fb06d6dfa23312b', 'fa_next_kernel.py': '9d98cdca61b6b2f67bf8ae3203e8f456870e3f50729bcae0315d922281eebe6c'}
+ADMISSION_SHA = 'a2ea59c0a04caafb9e424c61422ccf8fdb225cd7dea16eb63fb06d6dfa23312b'
+PLAN = json.loads('{"authorization":"user_accepted_fa_next_numeric_baseline_issue_30","c140_reference":{"clip_sha256":"bca2354b5c949f766807cc25b60013a9fde4c2a8f85494d18521f68faa1f7165","gate":"6754d35b7c5bc30aabd786a1511087e69f68c9c6b4a07fa74e0f044364923a6e","receipt":"d4a4c47ec90b8ab5b5c196da60894c4864321e00336f9dd5fa38b9227ffb58b6"},"c142_baseline":{"ended":"completed=false at native_av_decode, C140 media mismatch","per_step_max_s":375.71695491019636,"per_step_mean_s":140.446496338062,"per_step_median_s":135.95011836942285,"per_step_min_s":123.4502505203709,"receipt":"ts58_c142_20261210.json","steps":50,"wall_s":7983.251426950097},"cache":"c118_process_private_immutable_bytes_40_transient_blocks_without_per_transfer_copy","candidate_a":"c153_drop_redundant_scaled_q_finiteness_check","candidate_b":"c154_no_per_transfer_host_copy_in_bytes_cache","candidate_c":"c156_c157_float_status_register_instead_of_per_block_isfinite","candidate_d":"fa_next_br128_bc256_tik_attention_kernel_89fe2b6b","decode":"decode_av_private_native_decode_v1_h264_aac; expected to end at the C140 media gate as C142 did (hardware decode differs from C140), decode timing recorded","equivalence":"tolerance_based_fifty_step_transitions_walk_outputs_final_live_terminal_rows_refined_sites_against_pinned_C140","fallback":"host_side_bit_pattern_truth_check_once_per_step; sealed_C109_backend_switch_default_off","kernel":{"block_dim":32,"key":"fa_next_br128_bc256","object_sha256":"89fe2b6bebfe3b25ab3f890d846da3748d2d4d7a5a2a14b9b1f3a0cdf501e8d7","symbol":"fa_next_br128_bc256__kernel0"},"model_hash":"e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a","observation":"fa_next_outputs_compared_with_explicit_tolerance_not_bit_exact","production_admitted":false,"request_sha256":"868ff31c3f8a699d43aaa91e0f7199c651ec858538a4b0dad61c3c4c6b3cafb1","scope":"c163-fifty-step-lean-cache-fa-next-attention-native-av-decode","steps":50,"terminal_decode":"decode_av_private_native_decode_v1_h264_aac","tolerance":{"hash_equality_required":false,"kernel_delta":{"lse_relative_rms_max":1e-06,"note":"one fa_next block per step also run on the sealed C109 twin; gate on scale-free relative RMS and LSE relRMS (accepted issue-#30 baseline relRMS 1.6606e-4, max abs 0.015625); max abs recorded, magnitude depends on the sampled block","relative_rms_max":0.002},"model_numeric_relative_rms_max":0.05,"note":"explicit tolerance; model numeric fields compared per step by the scale-free relative RMS sqrt(sum((got-want)^2)/sum(want^2)) over matched scalars; hashes recorded, not required equal; structure required equal","structural_equality_required":true,"terminal":"structure and schedule tables equal; terminal row hashes recorded as different, not required equal","twin_blocks_per_step":1}}\n')
+CONSTANTS_END = 'CONSTANTS_END'
+MONITOR_FILE = 'monitor.json'
+FA_NEXT_KEY = 'fa_next_br128_bc256'
+FA_NEXT_SYMBOL = 'fa_next_br128_bc256__kernel0'
+FA_NEXT_OBJECT_SHA256 = '89fe2b6bebfe3b25ab3f890d846da3748d2d4d7a5a2a14b9b1f3a0cdf501e8d7'
+FA_NEXT_BLOCK_DIM = 32
+FA_NEXT_BUILD_TIMEOUT_S = 600
+
+
+def _sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _file_sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _canon(value):
+    return (json.dumps(value, allow_nan=False, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+class _StatusMonitor:
+    """910A float-status register plus one host-side bit-pattern truth check per step (C158)."""
+
+    def __init__(self):
+        self.calls = 0
+        self.entry_reads = 0
+        self.entry_flagged_blocks = []
+        self.clears = 0
+        self.host_checks = 0
+        self.host_nonfinite_words = 0
+        self.host_check_s = 0.0
+        self.status_s = 0.0
+        self._fs = None
+
+    def _tensor(self, t):
+        if self._fs is None:
+            self._fs = t.zeros(8, device=t.device('npu:0'))
+        return self._fs
+
+    def read_flagged(self, t):
+        import torch_npu
+        start = time.perf_counter()
+        fs = self._tensor(t)
+        values = [int(v) for v in torch_npu.npu_get_float_status(fs).cpu().tolist()]
+        self.status_s += time.perf_counter() - start
+        self.entry_reads += 1
+        flagged = any(v != 0 for v in values)
+        if flagged:
+            self.entry_flagged_blocks.append(self.calls)
+        return flagged
+
+    def clear(self, t):
+        import torch_npu
+        start = time.perf_counter()
+        torch_npu.npu_clear_float_status(self._tensor(t))
+        self.status_s += time.perf_counter() - start
+        self.clears += 1
+
+    def host_truth(self, x):
+        import torch
+        start = time.perf_counter()
+        host = x.view(torch.int16).cpu()
+        positive = (host >= 0x7C00) & (host <= 0x7FFF)
+        negative = (host <= -1) & (host >= -1024)
+        nonfinite = int(positive.sum()) + int(negative.sum())
+        self.host_check_s += time.perf_counter() - start
+        self.host_checks += 1
+        return nonfinite
+
+    def summary(self):
+        return dict(domain_calls=self.calls, status_entry_reads=self.entry_reads,
+                    status_clears=self.clears,
+                    status_flagged_blocks=self.entry_flagged_blocks[:64],
+                    status_flagged_block_count=len(self.entry_flagged_blocks),
+                    status_total_s=round(self.status_s, 6),
+                    host_bit_checks=self.host_checks,
+                    host_nonfinite_words=self.host_nonfinite_words,
+                    host_check_total_s=round(self.host_check_s, 6),
+                    blocks_per_step=BLOCKS_PER_STEP)
+
+
+MON = _StatusMonitor()
+BLOCKS_PER_STEP = 50
+TOL = {
+    'note': ('explicit tolerance; model numeric fields are compared per step by the scale-free '
+             'relative RMS sqrt(sum((got-want)^2)/sum(want^2)) over the matched scalars; hashes '
+             'are recorded, not required to be equal; structure is required to be equal'),
+    'model_numeric_relative_rms_max': 5e-2,
+    'kernel_delta': {
+        'note': ('one fa_next block per step is also run on the sealed C109 twin; gate on the '
+                 'scale-free relative RMS and LSE relRMS (accepted issue-#30 baseline relRMS '
+                 '1.6606e-4, max abs 0.015625); max abs is recorded, its magnitude depends on '
+                 'the sampled block'),
+        'relative_rms_max': 2e-3,
+        'lse_relative_rms_max': 1e-6,
+    },
+    'hash_equality_required': False,
+    'structural_equality_required': True,
+}
+
+
+class _Tolerance:
+    """Per-step tolerance report vs the pinned C140 reference numbers."""
+
+    def __init__(self):
+        self.steps = {}
+
+    def step(self, i):
+        return self.steps.setdefault(i, dict(
+            numeric=dict(matched=0, relative_rms=0.0, max_abs=0.0, worst=[],
+                         _diff_sq=0.0, _want_sq=0.0),
+            hashes=dict(equal=0, different=0, different_names=[]),
+            structural_ok=True, structural_errors=[]))
+
+    def _numeric(self, i, name, got, want):
+        rec = self.step(i)
+        if got is None or want is None:
+            return
+        try:
+            got = float(got)
+            want = float(want)
+        except (TypeError, ValueError):
+            return
+        diff = abs(got - want)
+        denom = abs(want)
+        rel = diff / denom if denom > 0 else (0.0 if diff == 0 else float('inf'))
+        n = rec['numeric']
+        n['matched'] += 1
+        n['_diff_sq'] = n.get('_diff_sq', 0.0) + diff * diff
+        n['_want_sq'] = n.get('_want_sq', 0.0) + want * want
+        n['max_abs'] = max(n['max_abs'], diff)
+        if rel > 1e-9:
+            n['worst'].append(dict(name=name, got=got, want=want, abs=diff, rel=rel))
+            n['worst'] = sorted(n['worst'], key=lambda z: -z['rel'])[:8]
+
+    def _finish_step(self, i):
+        rec = self.step(i)
+        n = rec['numeric']
+        out = {k: v for k, v in rec.items() if k != 'numeric'}
+        num = {k: v for k, v in n.items() if k not in ('_diff_sq', '_want_sq')}
+        # scale-free relative RMS over the matched scalar vector:
+        # sqrt(sum((got-want)^2) / sum(want^2)).  A tiny-scale field (e.g. an
+        # FP32 certificate max_abs of 2e-7) thus cannot dominate the number.
+        want_sq = n.get('_want_sq', 0.0)
+        num['relative_rms'] = ((n.get('_diff_sq', 0.0) / want_sq) ** 0.5
+                               if want_sq > 0 else 0.0)
+        out['numeric'] = num
+        return out
+
+    def _hash(self, i, name, got, want):
+        rec = self.step(i)
+        if got == want:
+            rec['hashes']['equal'] += 1
+        else:
+            rec['hashes']['different'] += 1
+            rec['hashes']['different_names'].append(name)
+
+    def _structural(self, i, ok, why):
+        rec = self.step(i)
+        if not ok:
+            rec['structural_ok'] = False
+            rec['structural_errors'].append(why)
+
+    def _terminal(self):
+        return self.__dict__.setdefault('terminal', dict(
+            structural_ok=True, structural_errors=[], hashes=dict(equal=0, different=0,
+                                                                   different_names=[])))
+
+    def _terminal_structural(self, ok, why):
+        rec = self._terminal()
+        if not ok:
+            rec['structural_ok'] = False
+            rec['structural_errors'].append(why)
+
+    def _terminal_hash(self, name, got, want):
+        rec = self._terminal()
+        if got == want:
+            rec['hashes']['equal'] += 1
+        else:
+            rec['hashes']['different'] += 1
+            rec['hashes']['different_names'].append(name)
+
+    def summary(self):
+        out = {str(i): self._finish_step(i) for i in sorted(self.steps)}
+        if hasattr(self, 'terminal'):
+            out['terminal'] = self._terminal()
+        return out
+
+
+def _tol_walk(i, detail, ref_step, ref_walk):
+    """Tolerance-based replacement for the bit-exact C140 walk comparison."""
+    global TOLREPORT
+    t = TOLREPORT
+    refw = ref_step['walk']
+    # structural: these must be exactly equal; only numeric values/sha are tolerated.
+    for k in ('int8_launches', 'h2d_bytes'):
+        t._structural(i, detail.get(k) == refw.get(k), 'walk %s step %d' % (k, i))
+    t._structural(i, runtime._routes_of(detail) == refw.get('consumed_attention'),
+                  'routing step %d' % i)
+    t._structural(i, len(detail.get('layers', ())) == len(ref_walk.get('layers', ())) == 50,
+                  'layer count step %d' % i)
+    for k in ('first_input_live_sha256', 'video', 'audio', 'final_live_sha256'):
+        if k in ('video', 'audio'):
+            t._hash(i, 'walk.%s.sha256' % k, detail[k].get('sha256'), refw[k].get('sha256'))
+            t._structural(i, detail[k].get('shape') == refw[k].get('shape')
+                          and detail[k].get('dtype') == refw[k].get('dtype'),
+                          'walk %s geometry step %d' % (k, i))
+        else:
+            t._hash(i, 'walk.%s' % k, detail[k], refw.get(k))
+    t._hash(i, 'walk.final_all_rows_sha256', detail.get('final_all_rows_sha256'),
+            ref_walk['layers'][-1].get('all_rows_sha256'))
+    for j, (row, hist) in enumerate(zip(detail['layers'], ref_walk['layers'], strict=True)):
+        t._structural(i, row['index'] == j and row['backend'] == hist['backend']
+                      and row['domain'].get('certified') is True
+                      and row['successful_int8_launches'] == hist['successful_int8_launches']
+                      and row['tiles'] == hist['tiles'],
+                      'layer %d/%d structure' % (i, j))
+        t._numeric(i, 'layer%d.score_abs_bound' % j, row.get('score_abs_bound'),
+                   hist.get('score_abs_bound'))
+        for f in ('cube_upper', 'legacy_global', 'scaled_q_max', 'live_k_max'):
+            t._numeric(i, 'layer%d.domain.%s' % (j, f),
+                       row['domain'].get(f), hist['domain'].get(f))
+        if 'dense' in hist:
+            t._structural(i, row.get('dense') == hist['dense'], 'dense layer %d/%d' % (i, j))
+
+
+def _tol_transition(i, row, ref_step):
+    """Tolerance-based replacement for the bit-exact C140 transition comparison."""
+    global TOLREPORT
+    t = TOLREPORT
+    for k in ('model_clocks_f32le', 'next_step_index'):
+        t._structural(i, row.get(k) == ref_step.get(k), 'transition %s step %d' % (k, i))
+    if 'next_native_clocks_f32le' in ref_step:
+        t._structural(i, row.get('next_native_clocks_f32le')
+                      == ref_step['next_native_clocks_f32le'],
+                      'next clocks step %d' % i)
+    t._structural(i, row.get('terminal_rows') is True if ref_step.get('terminal_rows') is True
+                  else 'terminal_rows' not in row, 'terminal-row marker step %d' % i)
+    for role in ('video', 'audio'):
+        got = row.get('native_update', {}).get(role, {})
+        want = ref_step.get('native_update', {}).get(role, {})
+        for f in ('max_abs', 'max_normalized', 'delta'):
+            t._numeric(i, 'native_update.%s.%s' % (role, f), got.get(f), want.get(f))
+        t._structural(i, got.get('words') == want.get('words'),
+                      'native_update.%s.words step %d' % (role, i))
+        t._numeric(i, 'native_update.%s.changed' % role, got.get('changed'), want.get('changed'))
+    for k, (got, want) in enumerate(zip(row.get('next_targets', ()),
+                                        ref_step.get('next_targets', ()))):
+        t._hash(i, 'next_targets[%d].sha256' % k, got.get('sha256'), want.get('sha256'))
+        t._structural(i, got.get('shape') == want.get('shape')
+                      and got.get('dtype') == want.get('dtype'),
+                      'next_targets[%d] geometry step %d' % (k, i))
+    _tol_check(i)
+
+
+def _tol_check(i):
+    """Enforce the explicit tolerance at the end of step i (structure + numeric + kernel)."""
+    t = TOLREPORT
+    rec = t.step(i)
+    num = t._finish_step(i)['numeric']
+    p.need(rec['structural_ok'], 'tolerance structural failure step %d: %s'
+           % (i, '; '.join(rec['structural_errors'][:4])))
+    p.need(num['relative_rms'] <= TOL['model_numeric_relative_rms_max'],
+           'model numeric relative RMS %.4g over tolerance at step %d'
+           % (num['relative_rms'], i))
+    twin = _FA_STATE.get('twin', {}).get('per_step', {}).get(i)
+    if twin is not None:
+        kt = TOL['kernel_delta']
+        p.need(twin['finite'] is True, 'fa_next twin non-finite at step %d' % i)
+        p.need(twin['relative_rms'] is not None and twin['relative_rms'] <= kt['relative_rms_max'],
+               'fa_next kernel relative RMS %.4g over tolerance at step %d'
+               % (twin['relative_rms'], i))
+        p.need(twin['lse_relative_rms'] <= kt['lse_relative_rms_max'],
+               'fa_next kernel LSE relative RMS %.4g over tolerance at step %d'
+               % (twin['lse_relative_rms'], i))
+
+
+def _tol_refined_sites(saved, steps):
+    """Tolerance-based refined-site comparison: same sites, numeric bounds within tolerance.
+
+    The pinned lean runtime compares ``mine == want`` positionally against the
+    C140 refined list.  We keep the exact site list (step, layer, method) and
+    compare ``cube_upper`` numerically with the shared tolerance; ``worst_head``
+    and ``unresolved`` stay structural.  A subclass of list gives the tolerance
+    equality so ``r['refined_sites']`` still carries our measured numbers.
+    """
+    t = TOLREPORT
+    mine = []
+    for i in range(steps):
+        for j, row in enumerate(saved[f'walk-{i}']['layers']):
+            d = row['domain']
+            if d.get('method') == 'refined_partition':
+                runtime.refined.verify_report(d)
+                mine.append(dict(step=i, layer=j, method=d['method'],
+                                 worst_head=d['worst_head'], cube_upper=d['cube_upper'],
+                                 unresolved=d['unresolved']))
+    return _ToleranceSites(mine)
+
+
+class _ToleranceSites(list):
+    """A list of refined sites whose equality against the C140 list is tolerance-based."""
+
+    def __eq__(self, other):
+        t = TOLREPORT
+        if not isinstance(other, list):
+            return False
+        if len(other) != len(self):
+            t._structural(0, False, 'refined site count %d != %d' % (len(self), len(other)))
+            return False
+        ok = True
+        for a, b in zip(self, other):
+            if a.get('step') != b.get('step') or a.get('layer') != b.get('layer') \
+                    or a.get('method') != b.get('method'):
+                t._structural(a.get('step', 0), False,
+                              'refined site identity %r != %r' % (a, b))
+                ok = False
+                continue
+            t._structural(a['step'], a.get('unresolved') == b.get('unresolved')
+                          and a.get('unresolved') == [],
+                          'refined site step %d unresolved' % a['step'])
+            a['worst_head_equal'] = a.get('worst_head') == b.get('worst_head')
+            t._numeric(a['step'], 'refined.layer%d.cube_upper' % a['layer'],
+                       a.get('cube_upper'), b.get('cube_upper'))
+            rec = t.step(a['step'])
+            num = t._finish_step(a['step'])['numeric']
+            if num['relative_rms'] > TOL['model_numeric_relative_rms_max'] \
+                    or not rec['structural_ok']:
+                ok = False
+        return ok
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = None
+
+
+class _ToleranceTerminal(dict):
+    """C140 terminal dict whose equality against this run's terminal is tolerance-based.
+
+    Structure must match: same sampler-ledger keys, same request/phase/mode, same
+    step count, same per-step block_calls/fa_calls, and the same schedule tables
+    hash (tables depend only on the request).  The terminal row hashes
+    (video_rows_sha256 / audio_rows_sha256) and the per-step target hashes are
+    recorded as different, not required to be equal; the 50-step walk and
+    transition comparisons already record their numeric deltas per step.
+    """
+
+    def __eq__(self, other):
+        t = TOLREPORT
+        if not isinstance(other, dict):
+            return False
+        same = True
+        for k in ('tables_sha256',):
+            if self.get(k) != other.get(k):
+                TOLREPORT._terminal_structural(False, 'terminal ' + k + ' differs')
+                same = False
+        TOLREPORT._terminal_hash('video_rows_sha256',
+                                 other.get('video_rows_sha256'), self.get('video_rows_sha256'))
+        TOLREPORT._terminal_hash('audio_rows_sha256',
+                                 other.get('audio_rows_sha256'), self.get('audio_rows_sha256'))
+        a, b = self.get('sampler_ledger', {}), other.get('sampler_ledger', {})
+        for k in ('request_sha256', 'phase', 'mode', 'terminal_denoise', 'completed',
+                  'nfe', 'updates', 'attempted_steps', 'schedule_intervals',
+                  'planned_evaluations', 'requested_steps', 'next_sigma_video',
+                  'next_sigma_audio', 'tables_sha256'):
+            if a.get(k) != b.get(k):
+                TOLREPORT._terminal_structural(False, 'sampler_ledger ' + k + ' differs')
+                same = False
+        sa, sb = a.get('steps', ()), b.get('steps', ())
+        if len(sa) != len(sb):
+            TOLREPORT._terminal_structural(False, 'sampler_ledger step count differs')
+            same = False
+        for x, y in zip(sa, sb):
+            if (x.get('index'), x.get('block_calls'), x.get('fa_calls')) != \
+                    (y.get('index'), y.get('block_calls'), y.get('fa_calls')):
+                TOLREPORT._terminal_structural(False, 'sampler_ledger step %r differs' % x.get('index'))
+                same = False
+                break
+            TOLREPORT._terminal_hash('sampler_ledger.step[%s].video' % x.get('index'),
+                                     x.get('video_target_sha256'), y.get('video_target_sha256'))
+            TOLREPORT._terminal_hash('sampler_ledger.step[%s].audio' % x.get('index'),
+                                     x.get('audio_target_sha256'), y.get('audio_target_sha256'))
+        return same
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = None
+
+
+class _TolerantRef(dict):
+    """C140 reference receipt view with the terminal dict wrapped for tolerance comparison."""
+
+    def __getitem__(self, key):
+        value = dict.__getitem__(self, key)
+        if key == 'terminal' and isinstance(value, dict) and not isinstance(value, _ToleranceTerminal):
+            value = _ToleranceTerminal(value)
+            dict.__setitem__(self, key, value)
+        return value
+
+
+_ORIGINAL_WALK = runtime._compare_walk
+_ORIGINAL_TRANSITION = runtime._compare_transition
+_ORIGINAL_REFINED = runtime._refined_sites
+TOLREPORT = _Tolerance()
+
+
+_FA_STATE = dict(handle=None, symbol=FA_NEXT_SYMBOL, enabled=False,
+                 calls=0, c109_calls=0, built=None)
+
+
+def _fallback_requested():
+    return os.environ.get('FA_NEXT_FALLBACK', '0') == '1'
+
+
+def build_fa_next(root):
+    """Build the fa_next TIK object inside the private root from the pinned source.
+
+    Same recipe as fa_next/build_fa_next.py: import the pinned fa_next_kernel
+    module, set the 910A compile platform, construct FlashAttentionFwd with the
+    exact NZ descriptor and TilingStrategy('sparse'), compute_process(), then
+    copy the emitted kernel_meta .o/.json into <root>/fa_cache/<key>/.
+    """
+    key = FA_NEXT_KEY
+    work = root / ('build_' + key)
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(mode=0o700)
+    dest = root / 'fa_cache' / key
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(mode=0o700, parents=True)
+    import tbe.common.platform as plat
+    plat.set_current_compile_soc_info('Ascend910A')
+    os.environ['FA_BR'] = '128'
+    os.environ['FA_BC'] = '256'
+    os.environ['FA_NEXT_VARIANT'] = 'v4'
+    import fa_next_kernel
+    from flash_attention.ops.flash_attention.tiling_strategy.strategy import TilingStrategy
+    b, h, n, d = 1, 56, 12992, 128
+    nz = [b, h, d // 16, n // 16, 16, 16]
+
+    def desc(ori):
+        return {'shape': list(nz), 'ori_shape': list(ori), 'dtype': 'float16', 'format': 'NZ'}
+
+    prev = os.getcwd()
+    os.chdir(work)
+    start = time.monotonic()
+    try:
+        instance = fa_next_kernel.FlashAttentionFwd(
+            q=desc([b, h, n, d]), k=desc([b, h, n, d]), v=desc([b, h, n, d]),
+            attn_mask=None, dropout_mask=None, alibi_mask=None,
+            tiling_stgy=TilingStrategy.from_strategy_name('sparse'),
+            kernel_name=key, disable_debug=True)
+        instance.core_num = min(instance.core_num, 32)
+        instance.compute_process()
+        src_o = work / 'kernel_meta' / (key + '.o')
+        src_j = work / 'kernel_meta' / (key + '.json')
+        p.need(src_o.is_file(), 'fa_next build produced no object')
+        shutil.copy2(src_j, dest / (key + '.json'))
+        shutil.copy2(src_o, dest / (key + '.o'))
+    finally:
+        os.chdir(prev)
+    obj = dest / (key + '.o')
+    meta = json.loads((dest / (key + '.json')).read_text())
+    sha = _file_sha(obj)
+    p.need(sha == FA_NEXT_OBJECT_SHA256,
+           'fa_next object digest differs from the probed object: ' + sha)
+    p.need(meta.get('blockDim') == FA_NEXT_BLOCK_DIM and
+           meta.get('kernelName') == FA_NEXT_SYMBOL,
+           'fa_next metadata differs')
+    return dict(key=key, object=str(obj), object_sha256=sha,
+                metadata_sha256=_file_sha(dest / (key + '.json')),
+                block_dim=meta.get('blockDim'), kernel_name=meta.get('kernelName'),
+                build_s=round(time.monotonic() - start, 3),
+                source='fa_next_kernel.py', variant='v4')
+
+
+def install_fa_next(root, lib):
+    """Build, verify, seal and register the fa_next object; wrap raw_call dispatch."""
+    info = build_fa_next(root)
+    _FA_STATE['built'] = info
+    obj = Path(root) / 'fa_cache' / FA_NEXT_KEY / (FA_NEXT_KEY + '.o')
+    raw = c.read_generated(obj, 8 << 20, root=root)
+    p.need(_sha(raw) == FA_NEXT_OBJECT_SHA256, 'fa_next object bytes changed')
+    with c.sealed_kernel_object(raw) as (fd, path):
+        handle = lib.fa910a_register(os.fsencode(path), FA_NEXT_SYMBOL.encode())
+    p.need(handle, 'fa_next registration failed')
+    _FA_STATE.update(handle=handle, enabled=True)
+    return handle
+
+
+def _kernel_delta(t, y_fa, l_fa, y_109, l_109):
+    """Numeric delta of one fa_next block against the sealed C109 twin on the same operands.
+
+    Returns relative RMS ``sqrt(sum((fa-109)^2)/sum(109^2))`` and max abs over
+    the whole FP16 output tensor (all heads and rows, as the issue-#30 probe
+    did), plus the FP32 LSE relative RMS, word-difference fraction and
+    finiteness.  This is a sampled per-step kernel delta (one block per step),
+    not a re-run of the probe.
+    """
+    import numpy as np
+    a = y_fa.detach().cpu().numpy().astype(np.float32).reshape(-1)
+    b = y_109.detach().cpu().numpy().astype(np.float32).reshape(-1)
+    diff = a - b
+    sdiff = float(np.dot(diff, diff))
+    sbase = float(np.dot(b, b))
+    max_abs = float(np.abs(diff).max())
+    wa = y_fa.detach().cpu().numpy().view(np.uint16).reshape(-1)
+    wb = y_109.detach().cpu().numpy().view(np.uint16).reshape(-1)
+    word_diff = int(np.count_nonzero(wa != wb))
+    la = l_fa.detach().cpu().numpy().astype(np.float32).reshape(-1)
+    lb = l_109.detach().cpu().numpy().astype(np.float32).reshape(-1)
+    ldiff = la - lb
+    lrms = float(np.sqrt(float(np.dot(ldiff, ldiff)) / max(float(np.dot(lb, lb)), 1e-30)))
+    return dict(words=int(a.size), relative_rms=float(np.sqrt(sdiff / sbase)) if sbase else None,
+                max_abs=max_abs, word_differences=word_diff,
+                word_difference_fraction=word_diff / a.size,
+                lse_relative_rms=lrms, lse_max_abs=float(np.abs(ldiff).max()),
+                finite=bool(np.isfinite(a).all() and np.isfinite(b).all()
+                            and np.isfinite(la).all() and np.isfinite(lb).all()))
+
+
+def wrap_raw_call():
+    """Dispatch the sealed-C109 attention call to the fa_next object instead.
+
+    The lean runtime calls ``p.fused.raw_call(op, handle, sym, s, k, v)``; for a
+    sealed-C109 backend it passes ``op.fused`` and ``p.fused.site.SYM``.  We
+    intercept exactly that pair and send the same scaled-Q/K/V operands through
+    the fa_next handle and symbol.  Everything else (C79 at layers < 45 /
+    step 1 < 37) passes through unchanged.  With FA_NEXT_FALLBACK=1 the
+    original call is used.
+
+    On the first fa_next block of each step (one block per step), a twin sealed
+    C109 launch is run on the same operands and the output delta recorded:
+    the accepted fa_next numeric baseline is re-measured in the real e2e path
+    (the I/O operands are identical to C109's; only the kernel differs).  The
+    fa_next launch is re-run afterwards so the model consumes the fa_next
+    output, exactly as in the non-twin blocks.
+    """
+    original = p.fused.raw_call
+    site_sym = p.fused.site.SYM
+    twin = _FA_STATE.setdefault('twin', dict(per_step={}, done=set()))
+
+    def dispatch(op, handle, sym, s, k, v):
+        if (_FA_STATE['enabled'] and not _fallback_requested()
+                and handle == op.fused and sym == site_sym):
+            p.need(isinstance(_FA_STATE['symbol'], str), 'fa_next symbol must be str')
+            idx = _FA_STATE['calls']
+            _FA_STATE['calls'] += 1
+            y_fa = original(op, _FA_STATE['handle'], _FA_STATE['symbol'], s, k, v)
+            # MON.calls counts domain() entries across all backends (50 per step);
+            # the domain call for this block has already happened.  Use it, not
+            # the fa_next-only counter, because step 0 has no C109/fa_next call.
+            step = (MON.calls - 1) // BLOCKS_PER_STEP
+            block = (MON.calls - 1) % BLOCKS_PER_STEP
+            if step not in twin['done']:
+                twin['done'].add(step)
+                l_fa = op.buf['l'].detach().clone()
+                y_109 = original(op, op.fused, site_sym, s, k, v)
+                l_109 = op.buf['l'].detach().clone()
+                delta = _kernel_delta(op.t, y_fa, l_fa, y_109, l_109)
+                delta.update(step=step, block=block)
+                twin['per_step'][step] = delta
+                # restore the fa_next result into the shared scratch buffers
+                original(op, _FA_STATE['handle'], _FA_STATE['symbol'], s, k, v)
+            return y_fa
+        if handle == op.fused:
+            _FA_STATE['c109_calls'] += 1
+        return original(op, handle, sym, s, k, v)
+
+    p.fused.raw_call = dispatch
+    return original
+
+
+class _CandidateProxy(runtime.w135._FusedProxy):
+    """C135 domain guard with the float-status monitor instead of the tensor finiteness checks."""
+
+    def domain(self, op, q, k, v, n_pad, row):
+        t = op.t
+        p.need(n_pad == 2 and op.guard() and all(
+            x.shape == p.core.raw.G.shape and x.device == t.device('npu:0')
+            and x.dtype == t.float16 and x.is_contiguous() for x in (q, k, v)), 'wrong QKV')
+        MON.calls += 1
+        if (MON.calls - 1) % BLOCKS_PER_STEP == 0:
+            words = MON.host_truth(q)
+            MON.host_nonfinite_words += words
+            p.need(words == 0, 'host bit-pattern truth check found non-finite words')
+        MON.read_flagged(t)
+        MON.clear(t)
+        s = (q * p.core.raw.q65.SCALE).contiguous()
+        report = row['domain'] = {}
+
+        def check():
+            p.need(op.guard() is True and time.monotonic() < self.deadline - 15
+                   and t.npu.current_device() == 0
+                   and int(t.npu.current_stream().npu_stream) == op.stream,
+                   'expired or changed stream')
+
+        def prepare():
+            p.ls._memory(t, runtime.w135.CERT_RESERVE_BYTES, p.ref.RESERVE, p.ref.LIMIT)
+
+        runtime.refined.certify(t, s, k, op.guard, report, live=p.core.L,
+                                wide=p.fused.q100.wide, check=check, prepare=prepare)
+        p.need(report.get('certified') is True, 'refined domain did not certify')
+        row['score_abs_bound'] = report['cube_upper']
+        return s
+
+
+class _NoCopyCache(runtime.cache._BytesCache):
+    """C118 bytes cache whose payload is a buffer built once and never copied per transfer."""
+
+    def _build(self, shape, reader):
+        base = runtime.cache.base
+        n, k = shape
+        size = n * k
+        base._need(type(n) is int and type(k) is int and 0 < size <= self.budget - self.bytes,
+                   'cache hard cap')
+        raw = reader()
+        base._need(len(raw) == size, 'source span size')
+        hs = hashlib.sha256(raw).hexdigest()
+        packed = runtime.cache.ls.bp.pack_static_weight(raw, n, k)
+        del raw
+        base._need(len(packed) == size, 'packed extent')
+        hp = hashlib.sha256(packed).hexdigest()
+        buffer = bytearray(packed)
+        del packed
+        base._need(type(buffer) is bytearray
+                   and hashlib.sha256(buffer).hexdigest() == hp,
+                   'buffered publication digest')
+        self.identity()
+        return runtime.cache._Entry(size, hs, hp, buffer)
+
+    def transfer(self, key, shape, reader, put):
+        base = runtime.cache.base
+        base._need(not self.closed, 'closed host cache')
+        fresh = key not in self.entries
+        try:
+            self.identity()
+            if fresh:
+                start = time.perf_counter()
+                ent = self._build(shape, reader)
+                self.build_s += time.perf_counter() - start
+            else:
+                ent = self.entries[key]
+                base._need(type(ent.payload) is bytearray
+                           and ent.size == len(ent.payload) == shape[0] * shape[1],
+                           'cache geometry')
+            self.identity()
+            start = time.perf_counter()
+            put(ent.payload)
+            self.slot_copy_s += time.perf_counter() - start
+            self.temporary_copy_bytes += ent.size
+            self.identity()
+            if fresh:
+                self.entries[key] = ent
+                self.bytes += ent.size
+                self.misses += 1
+            else:
+                self.hits += 1
+                self.hit_bytes += ent.size
+        except BaseException:
+            self.close()
+            raise
+
+
+class _NoCopyCandidate(runtime.cache._Candidate):
+    """C118 candidate whose cache hands `_put` the payload without a per-transfer copy."""
+
+    def __init__(self, st, plan, authorize):
+        super().__init__(st, plan, authorize)
+        self.cache.close()
+        self.cache = _NoCopyCache(plan['worker_payload_cap'], self._source_identity)
+
+    def receipt(self):
+        r = super().receipt()
+        r['backend'] = ('private Python bytearray built once; payload handed to _put '
+                        'without a per-transfer host copy')
+        return r
+
+
+def _dump_report():
+    """Write the tolerance report and monitor summary next to the private receipt."""
+    try:
+        root = p.core.folder(cases.KEY)
+        raw = _canon(dict(
+            tolerance=TOLREPORT.summary(),
+            tolerance_policy=TOL,
+            fa_next=dict(handle_present=_FA_STATE['handle'] is not None,
+                         integrated=_FA_STATE['enabled'],
+                         fallback_requested=_fallback_requested(),
+                         attention_calls=_FA_STATE['calls'],
+                         c109_fallback_calls=_FA_STATE['c109_calls'],
+                         built=_FA_STATE['built'],
+                         twin_per_step={str(k): v for k, v in
+                                        sorted(_FA_STATE.get('twin', {}).get('per_step', {}).items())}),
+            monitor=MON.summary()))
+        p.c.write_new(root / 'tolerance-report.json', raw)
+    except Exception:
+        pass
+
+
+def main():
+    runtime.w135._FusedProxy = _CandidateProxy
+    runtime.cache._Candidate = _NoCopyCandidate
+    original_measure = runtime._measure
+
+    def measure(cfg, t, npu, lib, auth, ctrl, parent, r, save, deadline, begin):
+        root = cfg['root']
+        r['fa_next'] = dict(integrated=False, fallback_requested=_fallback_requested())
+        try:
+            install_fa_next(root, lib)
+            wrap_raw_call()
+            r['fa_next'].update(
+                integrated=_FA_STATE['enabled'],
+                built=_FA_STATE['built'],
+                handle_present=_FA_STATE['handle'] is not None,
+                fallback_requested=_fallback_requested(),
+                tolerance_policy=TOL)
+        except Exception as exc:
+            r['fa_next'].update(integrated=False, install_error=str(exc)[:400])
+            if not _fallback_requested():
+                raise
+        if _fallback_requested():
+            runtime._compare_walk = _ORIGINAL_WALK
+            runtime._compare_transition = _ORIGINAL_TRANSITION
+            runtime._refined_sites = _ORIGINAL_REFINED
+        else:
+            runtime._compare_walk = _tol_walk
+            runtime._compare_transition = _tol_transition
+            runtime._refined_sites = _tol_refined_sites
+            cfg['ref'] = _TolerantRef(cfg['ref'])
+        try:
+            return original_measure(cfg, t, npu, lib, auth, ctrl, parent, r, save,
+                                    deadline, begin)
+        finally:
+            r['tolerance'] = TOLREPORT.summary()
+            r['tolerance_policy'] = TOL
+            r['fa_next_calls'] = dict(attention=_FA_STATE['calls'],
+                                      c109_fallback=_FA_STATE['c109_calls'])
+            r['fa_next_kernel_delta'] = {str(k): v for k, v in
+                                         sorted(_FA_STATE.get('twin', {}).get('per_step', {}).items())}
+
+    runtime._measure = measure
+    try:
+        return runtime.worker_main(cases, guard, __file__, new_pins=NEW_PINS, plan=PLAN,
+                                   admission_sha=ADMISSION_SHA)
+    finally:
+        _dump_report()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
