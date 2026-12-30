@@ -8,7 +8,7 @@ else:
     import c165_cases as c165
 
 source = prior.source
-PINS = {'c141_lean_runtime.py': 'd3e80a4b8d3118463146d032050d79506a06a81bc11507f1911ab5d20a79c238', 'c165_guard.py': 'd3fef87a580187b9018a5aaf06f1af0bb86bf7b99cd791091b8dbe2199eae8fd', 'c165_cases.py': '8d631d93ea01352320b541d7009e7436c3dd425df4b2b42b4be652bb43ac5cb8', 'c165-admission.json': 'eaf9db77d86e0752590223ace0aa236029796bcb2b80825b738cb056b6e1e98b', 'fa_next_kernel.py': '9d98cdca61b6b2f67bf8ae3203e8f456870e3f50729bcae0315d922281eebe6c', 'c165_worker.py': '82962efa4ebd2de1c96bc5d89f49d922c3019b8f747878d5e36761e13255db42'}
+PINS = {'c141_lean_runtime.py': 'd3e80a4b8d3118463146d032050d79506a06a81bc11507f1911ab5d20a79c238', 'c165_guard.py': 'd3fef87a580187b9018a5aaf06f1af0bb86bf7b99cd791091b8dbe2199eae8fd', 'c165_cases.py': '8d631d93ea01352320b541d7009e7436c3dd425df4b2b42b4be652bb43ac5cb8', 'c165-admission.json': 'eaf9db77d86e0752590223ace0aa236029796bcb2b80825b738cb056b6e1e98b', 'fa_next_kernel.py': '9d98cdca61b6b2f67bf8ae3203e8f456870e3f50729bcae0315d922281eebe6c', 'c165_worker.py': '01f1cf0e2a3ab15b4f70079db903b3ab5ab46faaa013b7de24b472b56096dfe2'}
 
 
 def source_path(root, name):

@@ -332,6 +332,24 @@ def _wrap_once():
     p.core.lb._once = _once_timed
 
 
+TOL = {
+    'note': ('explicit tolerance; model numeric fields are compared per step by the scale-free '
+             'relative RMS sqrt(sum((got-want)^2)/sum(want^2)) over the matched scalars; hashes '
+             'are recorded, not required to be equal; structure is required to be equal'),
+    'model_numeric_relative_rms_max': 5e-2,
+    'kernel_delta': {
+        'note': ('one fa_next block per step is also run on the sealed C109 twin; gate on the '
+                 'scale-free relative RMS and LSE relRMS (accepted issue-#30 baseline relRMS '
+                 '1.6606e-4, max abs 0.015625); max abs is recorded, its magnitude depends on '
+                 'the sampled block'),
+        'relative_rms_max': 2e-3,
+        'lse_relative_rms_max': 1e-6,
+    },
+    'hash_equality_required': False,
+    'structural_equality_required': True,
+}
+
+
 class _Tolerance:
     """Per-step tolerance report vs the pinned C140 reference numbers."""
 
