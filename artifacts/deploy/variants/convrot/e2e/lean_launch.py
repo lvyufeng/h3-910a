@@ -45,8 +45,8 @@ def live(case, margin):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162'):
-        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162', 'c163', 'c164'):
+        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162|c163|c164')
     key = sys.argv[1]
     case = importlib.import_module(key + '_cases')
     plan = importlib.import_module(key + '_launch_plan')
@@ -66,7 +66,7 @@ def main():
     sources, metadata, env = plan.prepare(registry, E)
     manifest = case.manifest()
     old.need(set(manifest) == set(sources)
-             and len(manifest) == len(sources) == (114 if key == 'c162' else 113),
+             and len(manifest) == len(sources) == (114 if key in ('c162', 'c163', 'c164') else 113),
              key + ' manifest')
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode='w:gz', compresslevel=6) as tf:
