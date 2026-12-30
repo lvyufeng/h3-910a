@@ -435,7 +435,7 @@ def main(argv=None):
                                    candidate_sha256=_digest(b))
 
     all_spans_equal = True
-    for si, (b, e) in enumerate(spans):
+    for span_idx, (b, e) in enumerate(spans):
         n = e - b
         seg = _local_segments(segments, b, e)
         xs = x[:n]; qs = qkv[:n]; fs = fc1[:n]
@@ -474,8 +474,8 @@ def main(argv=None):
                  ('swiglu', act_r, act_c), ('gated_fc2', yy_r, yy_c))
         span_ok = True
         for name, a, bb in pairs:
-            span_ok &= record(name, a, bb, si)
-            maybe_digest(name, a, bb, si)
+            span_ok &= record(name, a, bb, span_idx)
+            maybe_digest(name, a, bb, span_idx)
         all_spans_equal &= bool(span_ok)
         del h_r, q_r, k_r, local_r, mid_r, h2_r, gate_r, up_r, act_r, yy_r
         del h_c, q_c, k_c, local_c, mid_c, h2_c, gate_c, up_c, act_c, yy_c
