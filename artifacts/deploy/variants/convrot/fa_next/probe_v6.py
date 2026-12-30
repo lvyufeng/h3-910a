@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """A/B probe: pinned fa_next v4 vs the new v6 K/V double-buffer prefetch kernel.
 
-Runs on ts-58 physical card 0 with the captured Q/K/V from c161.  It builds the
-v6 object (unless --no-build), verifies the pinned v4 object digest, runs both
-kernels on the same buffers and stream with 3 warm-ups and 20 interleaved
-(AB/BA) launch+synchronize steps, and compares O and LSE word by word.
+Runs on ts-58 physical card 0 with Q/K/V from one of three sources:
 
-The v4 object and its digest are never written to.  Diagnostics only: no
-runtime integration, no model weights, no clip.
+  * ``--capture-path FILE``  a supplied ``.pt`` with q/k/v,
+  * the default ``fa_next/qkv_capture.pt`` if it exists (fresh capture), or
+  * ``--synthetic``          operands generated to the real shape and to the
+                             surviving captured-block statistics.
+
+It builds the v6 object (unless --no-build), ensures the pinned v4 object is
+present (from cache, the committed build artifact, or by rebuilding it with
+``build_fa_next.py``) and verifies its digest, then runs both kernels on the
+same buffers and stream with 3 warm-ups and 20 interleaved (AB/BA)
+launch+synchronize steps, and compares O and LSE word by word.
+
+An existing pinned v4 object is never modified; if the private-root copy is
+missing, the probe recreates it (copy or rebuild) and verifies its digest.
+Diagnostics only: no runtime integration, no model weights, no clip.
 """
 from __future__ import annotations
 
@@ -17,6 +26,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -29,7 +39,42 @@ DEFAULT_ROOT = Path('/home/h3-convrot-i8-e2e20261210c161')
 V4_KEY = 'fa_next_br128_bc256'
 V4_SYM = b'fa_next_br128_bc256__kernel0'
 V4_SHA = '89fe2b6bebfe3b25ab3f890d846da3748d2d4d7a5a2a14b9b1f3a0cdf501e8d7'
+V4_SOURCE_SHA = '9d98cdca61b6b2f67bf8ae3203e8f456870e3f50729bcae0315d922281eebe6c'
+V4_BUILDER_SHA = '19400b9242043ed63d979c049da9d65d6f5d736ca0a3d7d5056beffd12137268'
+V4_BUILD_ROOT = Path('/home/h3-convrot-i8-e2e20261210c161')
 LIB_PATH = Path('/home/h3-variants-437-copied-runtime/fa/libfa910a.so')
+
+# Real captured-block geometry (N=12992, live KV=12990, last two KV columns
+# masked by the static tail mask).
+SYNTH_SHAPE = (1, 56, 12992, 128)
+SYNTH_LIVE = 12990
+SYNTH_SEED = 161
+# Per-head lognormal sigma.  It was chosen offline so the synthetic attention
+# LSE over the 26 pinned anchors matches the captured anchor LSE mean; see
+# REPORT_V6.md.
+SYNTH_HEAD_SIGMA = 0.163
+
+# Captured-block statistics that survived the deleted qkv_capture.pt.  They
+# come from the C140 readback walk-0 layer 0, whose output live/all-rows
+# hashes (91d966... / ef7d90...) are the same hashes C161 recorded for the
+# captured block; anchor LSE/O-RMS are from reports/ab_report_v4.json.
+CAPTURE_Q_SCALED_MAX = 1.087890625
+CAPTURE_K_LIVE_MAX = 13.1875
+CAPTURE_ANCHOR_O_RMS = 1.2939234884664081
+CAPTURE_ANCHOR_LSE = dict(mean=14.39585073177631, std=2.0807930205580525,
+                          min=11.667437553405762, max=19.630205154418945)
+CAPTURE_STATS_REF = (
+    'c140_readback_20261224/walk-0.json layer 0 (output hashes match the '
+    'C161 capture receipt); anchor LSE/O RMS from fa_next/reports/ab_report_v4.json'
+)
+C161_CAPTURE_FILE_SHA = 'b466f02c89ee311c465ee96a808fd4dfe696a7115b3fd63465cd47086d961e16'
+SYNTH_ANCHORS = (
+    (0, 0), (1, 111), (7, 733), (15, 734), (21, 1084), (31, 1434),
+    (40, 1612), (47, 1790), (54, 12288), (55, 12989), (0, 12990),
+    (55, 12991), (0, 95), (0, 96), (0, 111), (0, 112), (31, 207),
+    (31, 208), (0, 1), (1, 0), (1, 63), (1, 64), (1, 112),
+    (17, 2047), (42, 8967), (55, 12988),
+)
 
 
 def sha_file(path: Path) -> str:
@@ -40,10 +85,221 @@ def sha_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def tail_geometry(n: int = SYNTH_SHAPE[2], live: int = SYNTH_LIVE,
+                  bc: int = 256) -> dict:
+    """Tail layout the pinned kernel derives from N and live KV length."""
+    tc = (n + bc - 1) // bc
+    n_full = tc - 1
+    last_bc = n - n_full * bc
+    mask_start = live - n_full * bc
+    return dict(n=n, live=live, bc=bc, tc=tc, n_full=n_full,
+                pairs=n_full // 2, last_bc=last_bc,
+                mask_columns_in_tail=[mask_start, last_bc],
+                mask_columns_global=[live, n])
+
+
 def stats(values):
     a = np.asarray(values, dtype=np.float64)
     return dict(median=float(np.median(a)), min=float(a.min()), max=float(a.max()),
                 mean=float(a.mean()), steps=[float(x) for x in a])
+
+
+def ensure_v4_object(root: Path, force_rebuild: bool = False, log=print):
+    """Return (path, info) for a digest-verified pinned v4 object.
+
+    Search order: existing private-root cache, committed build_artifacts
+    object, then a real rebuild through the pinned build_fa_next.py.  The
+    object digest is verified after every route.
+    """
+    root = Path(root)
+    v4_obj = root / 'fa_cache' / V4_KEY / (V4_KEY + '.o')
+    info = dict(key=V4_KEY, symbol=V4_SYM.decode(), block_dim=32,
+                expected_sha256=V4_SHA)
+
+    def verified(path: Path) -> bool:
+        return path.is_file() and sha_file(path) == V4_SHA
+
+    if not force_rebuild and verified(v4_obj):
+        info.update(path=str(v4_obj), object_sha256=V4_SHA,
+                    route='existing_cache', rebuilt=False)
+        return v4_obj, info
+
+    src = HERE / 'fa_next_kernel.py'
+    builder = HERE / 'build_fa_next.py'
+    src_sha = sha_file(src) if src.is_file() else None
+    builder_sha = sha_file(builder) if builder.is_file() else None
+
+    git_artifact = HERE / 'build_artifacts' / (V4_KEY + '.o')
+    if not force_rebuild and verified(git_artifact):
+        v4_obj.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(git_artifact, v4_obj)
+        if not verified(v4_obj):
+            raise SystemExit('copied committed v4 object has wrong digest: %s' % v4_obj)
+        info.update(path=str(v4_obj), object_sha256=V4_SHA,
+                    route='repo_build_artifact', rebuilt=False,
+                    source_sha256=src_sha, builder_sha256=builder_sha)
+        return v4_obj, info
+
+    if src_sha != V4_SOURCE_SHA:
+        raise SystemExit('pinned v4 source missing or changed: %s sha=%r'
+                         % (src, src_sha))
+    if builder_sha != V4_BUILDER_SHA:
+        raise SystemExit('pinned v4 builder missing or changed: %s sha=%r'
+                         % (builder, builder_sha))
+
+    log('V4_REBUILD using ' + str(builder))
+    V4_BUILD_ROOT.mkdir(parents=True, exist_ok=True)
+    stale_src = V4_BUILD_ROOT / 'fa_next_kernel.py'
+    if stale_src.is_file() and sha_file(stale_src) != V4_SOURCE_SHA:
+        raise SystemExit('refusing to rebuild with unexpected source at %s' % stale_src)
+    cmd = [sys.executable, str(builder), '--key', V4_KEY, '--variant', 'v4',
+           '--br', '128', '--bc', '256']
+    log('V4_BUILD_CMD ' + ' '.join(cmd))
+    proc = subprocess.run(cmd, check=False, cwd=str(HERE))
+    if proc.returncode != 0:
+        raise SystemExit('v4 rebuild failed rc=%d' % proc.returncode)
+    built = V4_BUILD_ROOT / 'fa_cache' / V4_KEY / (V4_KEY + '.o')
+    if not verified(built):
+        got = sha_file(built) if built.is_file() else None
+        raise SystemExit('v4 rebuild object missing or wrong digest: %s (%r != %s)'
+                         % (built, got, V4_SHA))
+    if built.resolve() != v4_obj.resolve():
+        v4_obj.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(built, v4_obj)
+    if not verified(v4_obj):
+        raise SystemExit('v4 object has wrong digest after rebuild: %s' % v4_obj)
+    info.update(path=str(v4_obj), object_sha256=V4_SHA,
+                route='rebuilt_from_build_fa_next', rebuilt=True,
+                source_sha256=src_sha, builder_sha256=builder_sha)
+    return v4_obj, info
+
+
+def load_capture_tensors(path: Path, torch):
+    """Load q/k/v from a capture .pt and return CPU tensors."""
+    obj = torch.load(str(path), map_location='cpu', weights_only=False)
+    if isinstance(obj, dict):
+        if not all(k in obj for k in ('q', 'k', 'v')):
+            raise SystemExit('capture must be a dict with q/k/v: %s' % path)
+        q, k, v = obj['q'], obj['k'], obj['v']
+    elif isinstance(obj, (tuple, list)) and len(obj) == 3:
+        q, k, v = obj
+    else:
+        raise SystemExit('capture must be a dict with q/k/v or a 3-tuple: %s' % path)
+    for name, x in (('q', q), ('k', k), ('v', v)):
+        if not hasattr(x, 'shape') or not hasattr(x, 'dtype'):
+            raise SystemExit('capture %s is not a tensor' % name)
+    return q, k, v
+
+
+def generate_synthetic_operands(torch, seed: int = SYNTH_SEED,
+                                head_sigma: float = SYNTH_HEAD_SIGMA,
+                                live: int = SYNTH_LIVE, log=print):
+    """Build deterministic FP16 q/k/v with the real shape and live-row layout.
+
+    Zero-mean Gaussian values get a per-head lognormal scale so the block has
+    realistic head-to-head variation.  Q and K are rescaled to the captured
+    block's scaled-Q and live-K extrema; V is rescaled so the CPU reference
+    attention over the 26 pinned anchors has the captured anchor O RMS.  KV
+    rows ``[live:]`` are padding and are set to zero here; the poison test
+    overwrites them to prove the static tail mask ignores them.
+    """
+    b, h, n, d = SYNTH_SHAPE
+    scale = 1.0 / math.sqrt(d)
+    gen = torch.Generator().manual_seed(int(seed))
+
+    hs_q = torch.exp(torch.randn((b, h, 1, 1), generator=gen,
+                                 dtype=torch.float32) * head_sigma)
+    q_f = torch.randn(SYNTH_SHAPE, generator=gen, dtype=torch.float32)
+    q_f.mul_(hs_q)
+    q_f *= (CAPTURE_Q_SCALED_MAX / scale) / q_f.abs().max()
+    q = q_f.to(torch.float16)
+    del q_f, hs_q
+
+    hs_k = torch.exp(torch.randn((b, h, 1, 1), generator=gen,
+                                 dtype=torch.float32) * head_sigma)
+    k_f = torch.randn(SYNTH_SHAPE, generator=gen, dtype=torch.float32)
+    k_f.mul_(hs_k)
+    k_f *= CAPTURE_K_LIVE_MAX / k_f[:, :, :live, :].abs().max()
+    k = k_f.to(torch.float16)
+    k[:, :, live:, :] = 0
+    del k_f, hs_k
+
+    v0 = torch.randn(SYNTH_SHAPE, generator=gen, dtype=torch.float32).to(torch.float16)
+    q_scaled = q * scale
+    q_scaled_max = float(q_scaled.abs().max())
+    k_live_max = float(k[:, :, :live, :].abs().max())
+    q_rms = float(q.float().pow(2).mean().sqrt())
+    k_rms = float(k[:, :, :live, :].float().pow(2).mean().sqrt())
+
+    anchor_p = []
+    anchor_lse = []
+    for hh, row in SYNTH_ANCHORS:
+        qh = q_scaled[0, hh, row].float()
+        kh = k[0, hh, :live].float()
+        scores = qh @ kh.T
+        anchor_lse.append(float(torch.logsumexp(scores, dim=0)))
+        anchor_p.append(torch.softmax(scores, dim=0))
+    del q_scaled
+
+    def anchor_o(vv):
+        outs = [p @ vv[0, hh, :live].float()
+                for (hh, _), p in zip(SYNTH_ANCHORS, anchor_p)]
+        return torch.stack(outs)
+
+    o0 = anchor_o(v0)
+    o_rms0 = float(o0.pow(2).mean().sqrt())
+    if not (o_rms0 > 0 and math.isfinite(o_rms0)):
+        raise RuntimeError('degenerate synthetic attention: anchor O RMS=%r' % o_rms0)
+    v_scale = CAPTURE_ANCHOR_O_RMS / o_rms0
+    v = (v0.float() * v_scale).to(torch.float16)
+    v[:, :, live:, :] = 0
+    o1 = anchor_o(v)
+    o_rms1 = float(o1.pow(2).mean().sqrt())
+    if abs(o_rms1 - CAPTURE_ANCHOR_O_RMS) > 1e-5 * CAPTURE_ANCHOR_O_RMS:
+        v_scale *= CAPTURE_ANCHOR_O_RMS / o_rms1
+        v = (v0.float() * v_scale).to(torch.float16)
+        v[:, :, live:, :] = 0
+        o1 = anchor_o(v)
+        o_rms1 = float(o1.pow(2).mean().sqrt())
+    del v0, anchor_p, o0, o1
+
+    lse = np.asarray(anchor_lse, dtype=np.float64)
+    meta = dict(
+        kind='synthetic',
+        seed=int(seed),
+        head_sigma=float(head_sigma),
+        generation=('zero-mean Gaussian with per-head lognormal scale '
+                    'exp(N(0, head_sigma^2)); Q/K rescaled to the captured '
+                    'block extrema; V rescaled to the captured anchor O RMS; '
+                    'KV rows [live:] zeroed as padding'),
+        shape=list(SYNTH_SHAPE),
+        live=int(live),
+        scale=float(scale),
+        targets=dict(q_scaled_max=CAPTURE_Q_SCALED_MAX,
+                     k_live_max=CAPTURE_K_LIVE_MAX,
+                     anchor_o_rms=CAPTURE_ANCHOR_O_RMS,
+                     anchor_lse=dict(CAPTURE_ANCHOR_LSE),
+                     reference=CAPTURE_STATS_REF),
+        observed=dict(
+            q_scaled_max=q_scaled_max,
+            k_live_max=k_live_max,
+            q_rms=q_rms,
+            k_rms=k_rms,
+            v_live_rms=float(v[:, :, :live, :].float().pow(2).mean().sqrt()),
+            v_live_max=float(v[:, :, :live, :].abs().max()),
+            v_padding_max=float(v[:, :, live:, :].abs().max()),
+            v_scale=float(v_scale),
+            anchor_o_rms=o_rms1,
+            anchor_lse=dict(mean=float(lse.mean()), std=float(lse.std()),
+                            min=float(lse.min()), max=float(lse.max())),
+        ),
+    )
+    log('SYNTH_STATS ' + json.dumps(dict(
+        q_scaled_max=q_scaled_max, k_live_max=k_live_max,
+        anchor_lse=meta['observed']['anchor_lse'],
+        anchor_o_rms=o_rms1, v_live_max=meta['observed']['v_live_max'],
+        v_scale=float(v_scale)), sort_keys=True))
+    return q.contiguous(), k.contiguous(), v.contiguous(), meta
 
 
 def build_candidate(args, v6_obj: Path) -> dict:
@@ -77,7 +333,16 @@ def main() -> int:
     ap.add_argument('--no-burst', action='store_true')
     ap.add_argument('--no-build', action='store_true')
     ap.add_argument('--no-poison', action='store_true')
-    ap.add_argument('--qkv', default=str(DEFAULT_ROOT / 'qkv_capture.pt'))
+    ap.add_argument('--capture-path', default=None,
+                    help='capture .pt (dict q/k/v or 3-tuple) to use')
+    ap.add_argument('--qkv', default=None,
+                    help='backward-compatible alias for --capture-path')
+    ap.add_argument('--synthetic', action='store_true',
+                    help='generate q/k/v instead of reading a capture .pt')
+    ap.add_argument('--synthetic-seed', type=int, default=SYNTH_SEED)
+    ap.add_argument('--force-v4-rebuild', action='store_true',
+                    help='rebuild pinned v4 through build_fa_next.py even if a '
+                         'verified cache/committed object is present')
     ap.add_argument('--root', default=str(DEFAULT_ROOT))
     ap.add_argument('--source-dir', default=str(HERE))
     ap.add_argument('--br', type=int, default=128)
@@ -88,18 +353,39 @@ def main() -> int:
     args.root = Path(args.root).resolve()
     args.source_dir = Path(args.source_dir).resolve()
 
+    supplied = args.capture_path or args.qkv
+    if args.capture_path and args.qkv:
+        if Path(args.capture_path).resolve() != Path(args.qkv).resolve():
+            raise SystemExit('give only one of --capture-path and --qkv')
+    if args.synthetic and supplied:
+        raise SystemExit('--synthetic is mutually exclusive with --capture-path/--qkv')
+    capture_path = None
+    if args.synthetic:
+        operand_kind = 'synthetic'
+    elif supplied:
+        capture_path = Path(supplied).resolve()
+        operand_kind = 'supplied_file'
+    else:
+        candidates = (DEFAULT_ROOT / 'qkv_capture.pt', args.root / 'qkv_capture.pt')
+        capture_path = next((p for p in candidates if p.is_file()), None)
+        if capture_path is None:
+            raise SystemExit(
+                'no capture file at %s and --synthetic not given; pass '
+                '--capture-path FILE or --synthetic' % candidates[0])
+        operand_kind = 'fresh_capture'
+
     v4_obj = args.root / 'fa_cache' / V4_KEY / (V4_KEY + '.o')
     v6_obj = args.root / 'fa_cache' / args.key / (args.key + '.o')
     v6_sym = (args.key + '__kernel0').encode()
 
-    if not v4_obj.is_file():
-        raise SystemExit('missing pinned v4 object: %s' % v4_obj)
+    v4_obj, v4_info = ensure_v4_object(args.root, force_rebuild=args.force_v4_rebuild)
     v4_before = sha_file(v4_obj)
     if v4_before != V4_SHA:
         raise SystemExit('pinned v4 object digest changed: %s != %s' % (v4_before, V4_SHA))
 
     build_report = None
     if not args.no_build:
+        args.root.mkdir(parents=True, exist_ok=True)
         build_report = build_candidate(args, v6_obj)
     elif not v6_obj.is_file():
         raise SystemExit('missing v6 object and --no-build given: %s' % v6_obj)
@@ -128,7 +414,6 @@ def main() -> int:
             raise RuntimeError(why)
 
     need(LIB_PATH.is_file(), 'missing bridge: %s' % LIB_PATH)
-    need(args.qkv and Path(args.qkv).is_file(), 'missing captured Q/K/V: %s' % args.qkv)
 
     t.npu.set_device(0)
     matmul, conv = t.npu.matmul, t.npu.conv
@@ -149,14 +434,31 @@ def main() -> int:
     lib.fa910a_sync.argtypes = [cv]
     lib.fa910a_sync.restype = ctypes.c_int
 
-    captured = t.load(args.qkv, map_location='cpu', weights_only=False)
-    q_cpu, k_cpu, v_cpu = captured['q'], captured['k'], captured['v']
-    need(tuple(q_cpu.shape) == (1, 56, 12992, 128) and q_cpu.dtype == t.float16,
-         'bad captured Q shape/dtype: %s %s' % (tuple(q_cpu.shape), q_cpu.dtype))
+    if operand_kind == 'synthetic':
+        gen_t0 = time.perf_counter()
+        q_cpu, k_cpu, v_cpu, synth_meta = generate_synthetic_operands(
+            t, seed=args.synthetic_seed, log=lambda s: print(s, flush=True))
+        synth_meta['generation_s'] = time.perf_counter() - gen_t0
+        operand_source = synth_meta
+    else:
+        need(capture_path.is_file(), 'missing captured Q/K/V: %s' % capture_path)
+        q_cpu, k_cpu, v_cpu = load_capture_tensors(capture_path, t)
+        file_sha = sha_file(capture_path)
+        operand_source = dict(kind=operand_kind, file=str(capture_path),
+                              name=capture_path.name,
+                              bytes=capture_path.stat().st_size,
+                              file_sha256=file_sha,
+                              matches_known_c161_file=bool(file_sha == C161_CAPTURE_FILE_SHA))
+    for _name, _x in (('q', q_cpu), ('k', k_cpu), ('v', v_cpu)):
+        need(tuple(_x.shape) == SYNTH_SHAPE,
+             'bad %s shape: %s (expected %s)' % (_name, tuple(_x.shape), SYNTH_SHAPE))
+        need(_x.dtype == t.float16, 'bad %s dtype: %s (expected float16)' % (_name, _x.dtype))
+    need(int(core.L) == SYNTH_LIVE, 'unexpected live length core.L=%r' % core.L)
     q = q_cpu.to('npu:0').contiguous()
     k = k_cpu.to('npu:0').contiguous()
     v = v_cpu.to('npu:0').contiguous()
     ng.synchronize()
+    del q_cpu, k_cpu, v_cpu
 
     need(lib.fa910a_init(0) == 0, 'bridge init')
     h_base = lib.fa910a_register(os.fsencode(str(v4_obj)), V4_SYM)
@@ -183,13 +485,15 @@ def main() -> int:
     out = dict(
         run='fa_next_v6_ab',
         scope='ts58 physical card 0',
-        qkv=dict(file=Path(args.qkv).name, bytes=Path(args.qkv).stat().st_size),
+        operand_source=operand_source,
+        qkv=operand_source,
         baseline=dict(kind='fa_next_v4', object=str(v4_obj), sha256=V4_SHA,
-                      symbol=V4_SYM.decode(), block_dim=32),
+                      symbol=V4_SYM.decode(), block_dim=32, resolution=v4_info),
         candidate=dict(kind='fa_next_v6_kv_prefetch', object=str(v6_obj), sha256=v6_sha,
                        symbol=v6_sym.decode(), block_dim=32,
                        build_report=build_report),
-        shape=dict(b=b, h=h, n=n, d=d, live=core.L, scale=scale),
+        shape=dict(b=b, h=h, n=n, d=d, live=core.L, scale=scale,
+                   tail_geometry=tail_geometry(n, int(core.L), args.bc)),
         protocol=dict(warmup=args.warmup, steps=args.steps,
                       order='AB/BA alternating, launch+sync wall time'),
         tolerance=dict(note='this probe requires bit-identical O and LSE vs v4; '
@@ -353,7 +657,7 @@ def main() -> int:
                     finite=bool(t.isfinite(po).all() and t.isfinite(pl).all()))
                 del po, pl
             out['poison_last_two_columns'] = poison
-            del kp, vp, kp_nz, vp_nz, captured, q_cpu, k_cpu, v_cpu
+            del kp, vp, kp_nz, vp_nz
     finally:
         try:
             matmul.allow_hf32, conv.allow_hf32 = orig_modes[:2]

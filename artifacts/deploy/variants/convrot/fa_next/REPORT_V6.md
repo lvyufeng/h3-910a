@@ -8,14 +8,70 @@
   `/home/h3-convrot-i8-e2e20261210c161/fa_cache/fa_next_br128_bc256/fa_next_br128_bc256.o`
   (`fa_next_br128_bc256__kernel0`, sha256
   `89fe2b6bebfe3b25ab3f890d846da3748d2d4d7a5a2a14b9b1f3a0cdf501e8d7`).
-  `fa_next_kernel.py`, `build_fa_next.py`, `probe_ab.py` and the v4 object were
-  **not modified**.
+  `fa_next_kernel.py`, `build_fa_next.py`, `probe_ab.py` and the committed v4
+  object were **not modified**.  The probe may recreate a missing private-root
+  copy (copy or rebuild) and verifies the pinned digest.
 - Candidate: new source `fa_next_v6_kernel.py`, new build script
   `build_fa_next_v6.py`, new probe `probe_v6.py`; build key
   `fa_next_v6_br128_bc256`, object under
   `<root>/fa_cache/fa_next_v6_br128_bc256/`.
 - Device phase has **not** been run: this file records preparation and the
   expected result, not a measurement.
+
+## Operand sources after the capture loss
+
+The C161 `qkv_capture.pt` lived in the private root (not in git) and that root
+was deleted during cleanup.  `probe_v6.py` now accepts any of three operand
+sources and records the one it used in `receipt["operand_source"]["kind"]`:
+
+| kind | how selected |
+|---|---|
+| `fresh_capture` | no override and `qkv_capture.pt` exists at the default root |
+| `supplied_file` | `--capture-path FILE` (or legacy `--qkv FILE`) |
+| `synthetic` | `--synthetic` |
+
+The pinned v4 object is also gone from ts-58.  `probe_v6.py` therefore resolves
+it in this order and verifies sha256
+`89fe2b6bebfe3b25ab3f890d846da3748d2d4d7a5a2a14b9b1f3a0cdf501e8d7` in every
+case: (1) existing `<root>/fa_cache/fa_next_br128_bc256/`, (2) the committed
+`build_artifacts/fa_next_br128_bc256.o`, (3) a fresh rebuild through
+`build_fa_next.py --key fa_next_br128_bc256 --variant v4 --br 128 --bc 256`
+after checking the pinned source and builder digests.  `--force-v4-rebuild`
+forces route (3).  The probe creates the private root if it is missing.
+
+### Synthetic distribution
+
+`--synthetic` generates deterministic FP16 operands of the real shape
+`[1, 56, 12992, 128]` with `live = 12990`; KV rows `12990:12992` are zeroed
+padding.  Q and K use a zero-mean Gaussian with a per-head lognormal scale
+`exp(N(0, 0.163^2))`, then are globally rescaled so that the synthetic block
+matches the surviving captured-block audit (C140 readback `walk-0.json` layer
+0, whose output live/all-rows hashes are the same as the C161 capture
+receipt):
+
+- `max|Q * 1/sqrt(128)| = 1.087890625`
+- `max|K[:live]| = 13.1875`
+
+The 0.163 head-scale sigma was calibrated offline so the CPU reference
+attention LSE over the 26 pinned anchors matches the captured anchor LSE mean
+(14.39585).  With the default seed 161 the synthetic anchor LSE is
+mean 14.39584, std 2.162 (captured 2.081), min 11.267 / max 18.051 (captured
+11.667 / 19.630).  V was not part of the Q/K domain audit, so no captured V
+extrema exist; V is generated as a standard normal and rescaled so the same
+26-anchor CPU reference has O RMS `1.2939234884664081`, the captured anchor
+O RMS from `reports/ab_report_v4.json`.  This yields `V_live_max` about 25.
+All targets and observed values are written to the receipt.
+
+The synthetic operands preserve the real shape, dtype, live/padding layout and
+the captured block's global Q/K extrema and anchor LSE/O magnitude.  They do
+*not* reproduce the exact per-token/per-channel values.  Timing is expected to
+be data-independent because the instruction stream and copies are shape-driven,
+and the Bc=192 tail tile and static last-two-column mask are exercised by every
+run because they depend on N/live/Br/Bc, not on values.  The only value-dependent
+risk is a rare numeric edge case (for example FP16 subnormal/overflow behaviour)
+that changes a vector instruction's result; the poison test and the 26-anchor
+statistics are the guards used here.  A bit-identity pass on synthetic operands
+does not substitute for a pass on the original unseen capture values.
 
 ## What changed
 
@@ -118,12 +174,12 @@ kernel is vector-bound.
 
 ## Exact command to run (after device go-ahead)
 
-Stage the three new files (`fa_next_v6_kernel.py`, `build_fa_next_v6.py`,
-`probe_v6.py`) into any private directory on ts-58; `build_fa_next_v6.py`
+Stage the `fa_next` directory (the two new v6 files, `probe_v6.py`, and the
+pinned `fa_next_kernel.py` / `build_fa_next.py`; `build_artifacts/` is
+optional but lets the probe avoid a v4 rebuild) on ts-58.  `build_fa_next_v6.py`
 defaults its source directory to its own location and its root to
-`/home/h3-convrot-i8-e2e20261210c161`.  The probe defaults `--key
-fa_next_v6_br128_bc256` and writes `reports/ab_report_v6.json` relative to
-itself (or pass `--out`).
+`/home/h3-convrot-i8-e2e20261210c161`; the probe creates the root if it is
+missing.
 
 ```bash
 cd /path/to/staged/fa_next
@@ -133,14 +189,15 @@ export ASCEND_RT_VISIBLE_DEVICES=0
 export PYTHONPATH="$rt/omni:$rt/site:/usr/local/Ascend/cann-9.2.0/python/site-packages:$rt/compiler:$rt/fa"
 PYTHONDONTWRITEBYTECODE=1 \
   /home/h3-variants-21-cpython-20261130/venv/bin/python probe_v6.py \
-  --warmup 3 --steps 20 --out "$PWD/reports/ab_report_v6.json"
+  --synthetic --warmup 3 --steps 20 --out "$PWD/reports/ab_report_v6.json"
 ```
 
-The probe runs `build_fa_next_v6.py`, verifies the pinned v4 digest before and
-after, registers both objects through `libfa910a.so`, uses the real captured
-`qkv_capture.pt` on physical card 0, turns HF32 and JIT off exactly as
-`probe_ab.py` does, runs 3 warm-ups and 20 interleaved (AB/BA) launch+sync
-steps, and compares O and LSE word by word.  Build only:
+If the original capture is later recovered, replace `--synthetic` with
+`--capture-path /path/to/qkv_capture.pt`.  The probe runs
+`build_fa_next_v6.py`, ensures/verifies v4, registers both objects through
+`libfa910a.so`, turns HF32 and JIT off exactly as `probe_ab.py` does, runs 3
+warm-ups and 20 interleaved (AB/BA) launch+sync steps, and compares O and LSE
+word by word.  Build only:
 
 ```bash
 /home/h3-variants-21-cpython-20261130/venv/bin/python build_fa_next_v6.py
@@ -173,6 +230,10 @@ steps, and compares O and LSE word by word.  Build only:
   v4's envelope, but only a build will confirm it.
 - msprof vec/cube ratios for v6 were not measured; v4's recorded reference is
   vec_ratio 0.704 / mac_ratio 0.174.
+- The v4 rebuild branch of `ensure_v4_object` was exercised locally with a
+  mocked `build_fa_next.py` subprocess, not with a real TIK build on ts-58.
+- The synthetic generator was exercised on CPU (torch 2.9.1) and its statistics
+  are recorded above; it has not been run through the device probe.
 - No model weights, no end-to-end or clip timing, and no runtime integration
   were touched.
 
