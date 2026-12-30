@@ -54,9 +54,11 @@ receipt):
 
 The 0.163 head-scale sigma was calibrated offline so the CPU reference
 attention LSE over the 26 pinned anchors matches the captured anchor LSE mean
-(14.39585).  With the default seed 161 the synthetic anchor LSE is
-mean 14.39584, std 2.162 (captured 2.081), min 11.267 / max 18.051 (captured
-11.667 / 19.630).  V was not part of the Q/K domain audit, so no captured V
+(14.39585).  In the local CPU check (torch 2.9.1) with the default seed 161
+the synthetic anchor LSE is mean 14.39584, std 2.162 (captured 2.081), min
+11.267 / max 18.051 (captured 11.667 / 19.630); the device receipt always
+records the actually realized statistics.  V was not part of the Q/K domain
+audit, so no captured V
 extrema exist; V is generated as a standard normal and rescaled so the same
 26-anchor CPU reference has O RMS `1.2939234884664081`, the captured anchor
 O RMS from `reports/ab_report_v4.json`.  This yields `V_live_max` about 25.
