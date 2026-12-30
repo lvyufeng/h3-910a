@@ -1,255 +1,244 @@
-# Fused CK activation TIK kernel: phase-1 report
+# Fused CK activation TIK kernel: v2 report
 
-Status: **source + build script + probe prepared; nothing compiled or run on ts-58 in
-this phase** (the lead owns device time). New files only, all under
+Status: **v2 source, vectorised pack, probe fix and tests are ready; the v2
+kernels have NOT been compiled or run on ts-58 yet.**  The v1 device results
+(lead's run) are summarised below; this revision fixes the probe bug that hid
+the three 12992 shapes and replaces the scalar byte gather that dominated the
+M=1024 timings.  Everything is still confined to
 `artifacts/deploy/variants/convrot/e2e/tik_fusion/`.
 
-## 1. What the kernel does
+## 0. What v1 measured on ts-58 (lead's receipt)
 
-`activation_tik.py::emit_kernel(tik, plat, m, k)` emits one TIK kernel that replaces
-`activation_lane._activation_math(torch, x)` **and** the following
-`q.view(M, K//32, 32).transpose(0, 1).contiguous()` packing step for a dense FP32 tile
-`[M, K]`. It produces the five-GM-buffer ABI from `fused_activation_contract.md`:
+* All 9 v1 kernels built and registered (bridge `libfa910a.so` sha
+  `bd50d700...`, registered 9).
+* **Bit-exactness held on the six shapes that were compared:**
+  `64x{5376,7168,14336}` and `1024x{5376,7168,14336}` all reported
+  `exact=true`, `q_byte_mismatches=0`, `scale_word_mismatches=0`,
+  `c160_baseline_match=true`.  So the FP32 rotation, absmax/scale, RNE,
+  explicit `vdiv`, clamp and `vconv('round')` chain reproduced the current
+  path exactly where it ran.
+* The three `12992xK` shapes were **not compared**: `probe_activation_tik.py:373`
+  raised `ValueError: bad operand torch.Size([1024, 5376]) ...` in
+  `candidate_call`.  Cause: `_validate_operands` required
+  `storage_offset() == 0`; a row slice `x[1024:2048]` of the larger input is
+  contiguous and 32-byte aligned but has a nonzero storage offset.  The raw
+  launch uses `data_ptr()`, which already includes the offset, and production
+  `ResidentProjection` passes exactly such slices.  **Probe bug, not a kernel
+  mismatch.**
+* Timing (median per call, one 1024-row tile):
 
-| slot | name | dtype / shape | notes |
-|---|---|---|---|
-| 0 | `act_input_gm` | FP32 `[M, K]` | read only |
-| 1 | `act_aux0_gm` | INT8 `[32]` | unused placeholder |
-| 2 | `act_aux1_gm` | INT8 `[32]` | unused placeholder |
-| 3 | `act_packed_gm` | INT8 `[K//32, M, 32]` | byte `((k//32)*M+m)*32+(k%32)` |
-| 4 | `act_scales_gm` | FP32 `[M]` | **unrounded** row scale bits |
+  | shape | baseline activation_math | v1 candidate | speedup |
+  |---|---|---|---|
+  | 1024x5376 | 3.756 ms | 3.413 ms | 1.10x |
+  | 1024x7168 | 4.750 ms | 4.565 ms | 1.04x |
+  | 1024x14336 | 10.107 ms | 8.957 ms | 1.13x |
+  | 64x5376 | 3.566 ms | 0.699 ms | 5.10x |
+  | 64x7168 | 3.358 ms | 0.887 ms | 3.79x |
+  | 64x14336 | 3.354 ms | 1.611 ms | 2.08x |
 
-Per row, in order:
+  The baseline is nearly flat in M (host/launch-bound), while v1 scaled with
+  rows per core.  A two-parameter model fits all six points within ~40 us:
+  `T ~= 150 us + 12.7 ns * rows_per_core * K`.  At M=1024, 24 blocks and 128
+  packets mean the busiest cores run 6 packets = 48 rows, so the variable term
+  is ~3.28 ms (K=5376) and ~8.74 ms (K=14336) of the measured ~3.41/8.96 ms.
+  The K scalar byte moves per row are the dominant part of that 12.7 ns/word.
 
-1. rotate in 256-wide groups with the CK H4 stages `1,4,16,64`: `uint16` bit-lane
-   16x16 transposes (`vnchwconv`), explicit FP32 `vadd`/`vsub` for the four
-   left-associated CK expressions, one `vmuls 0.5` per stage (no FMA, no
-   reassociation, no FP16/BF16 arithmetic);
-2. `vabs`/`vmax` over the rotated row as positive IEEE words, clamp `0x7f7f0000`,
-   multiply by FP32 `1/127`, floor `0x0da24260`; store the raw scale word;
-3. BF16 RN-even via the finite integer bit formula of
-   `../tik_qkv_epilogue.py::_round_bf16` on numerator, denominator and quotient;
-4. explicit FP32 `vdiv` on the BF16-rounded operands, clamp to `[-128,127]`
-   (commutes with the final RNE at the integral endpoints), `vconv('round')`,
-   scalar low-byte gather, and one packed DMA per row (`burst_len=1`,
-   `dst_stride=M-1` in 32-byte units).
+## 1. What v2 changes
 
-**Shape admission:** `K in {5376, 7168, 14336}` (all multiples of 256) and any
-`M > 0` with `M % 8 == 0`. Each core owns whole 8-row packets (so the 32-byte
-scale DMA never straddles a packet). `blocks = min(24, M//8)`; `M=64 -> 8`
-blocks, `M=704/1024 -> 24` blocks.
+### 1.1 Vectorised low-byte pack (replaces the K scalar moves/row)
 
-**Why the UB layout changed from the carry-in emitter.** The carry-in
-`../tik_activation_fused.py` held three full-row FP32 temporaries plus full-K
-tables: ~135 KiB at K=5376, ~180 KiB at K=7168, **~359 KiB at K=14336** (over
-the 192 KiB 910A UB). This emitter keeps the rotated row once (`4*K` bytes) and
-uses a fixed chunk of whole 256-groups for the H4/quantisation working set. The
-chunk is the largest divisor of `K/256` such that the explicit UB stays under
-180 KiB:
+For each chunk after `vconv('round')` produces `int32` values in
+`[-128,127]` in `a` (`ints`):
 
-| K | groups/chunk | chunk | chunks/row | explicit UB/core | UB headroom vs 192 KiB |
-|---|---|---|---|---|---|
-| 5376 | 21 | 5376 | 1 | 156,960 B | 39,648 B |
-| 7168 | 14 | 3584 | 2 | 119,328 B | 77,280 B |
-| 14336 | 14 | 3584 | 4 | 148,000 B | 48,608 B |
+1. `vadd` int32 with a broadcast `128` -> values in `[0,255]`;
+2. low-level `vconv` `int32 -> uint8` (one repeat = 64 elements:
+   8 source blocks -> 2 destination blocks; same stride pattern as the proven
+   `f32->f16` cast); because the values are in `[0,255]`, truncating and
+   saturating narrowing give the same byte, so the hardware's saturation
+   choice does not matter;
+3. flip bit 7 of every byte so the two's-complement byte is the original
+   signed value: on `uint16` words, `(w | 0x8080) - (w & 0x8080)` equals
+   `w ^ 0x8080` (proved for all 65,536 words in the CPU test); this uses only
+   `vor`, `vand`, `vsub` on uint16, all of which are in the 910A vector ISA
+   (`vor`/`vand` are already exercised in production and in
+   `diagnostics/round105/float_row_bits105.py`).
 
-The per-256-group instruction plan is identical to the carry-in emitter; only the
-loop structure/offset arithmetic is new. `chunk_groups_for()` and
-`explicit_ub_bytes()` expose the numbers above; the structural test checks the
-declared UB sum equals them exactly.
+The old scalar loop (`q[kk] = byte[4*kk]`) remains as an explicit fallback.
+All new operations are on PIPE_V in source order, so they share the same
+in-order pipeline and need no cross-pipe synchronisation; the existing
+PIPE_V -> MTE3 sync around the packed `data_move` is unchanged.
 
-## 2. Contract points verified offline
+The kernel name is bumped to `h3_ck_actpack_v2_m{M}_k{K}_r8_b{blocks}` so the
+v1 objects in the staged root cannot be reused.  UB grows by 512 bytes (two
+64-word int32 constants), still below 180 KiB explicit: 157,472 / 119,840 /
+148,512 bytes for K=5376/7168/14336.
 
-`python3 -m unittest -v test_activation_tik` on the worktree host (stdlib only):
-**9 tests, OK, ~6.7 s**.
+`pack_mode_for(plat)` records the platform query's preference (`Intrinsic_vconv`
+`s322u8` plus `vand`/`vor`/`vsub` for `uint16`), but `build_activation_tik.py`
+always **attempts** the vector pack first because the query can be
+conservative.  If the compiler rejects the emitted source, the build driver
+records the error and retries with the scalar emitter.  The build record and
+`build_report.json` carry `pack_mode` (`vec`/`scalar`), `pack_preferred`, and
+`pack_failed_attempts`, so a compiler rejection is preserved in the receipt
+rather than silently hidden.
 
-* **Rotation plan, words exact:** the interpreter in `test_activation_tik.py`
-  drives the emitter's actual `_transpose`/`_h4` functions chunk by chunk and
-  compares every FP32 word against an independent scalar implementation of the
-  CK H4 (`f32` rounding after every op) for K = 5376, 7168, 14336. Inputs include
-  `±2^24`, `±1`, `-0.0`, `+0.0`, a value at the last feature, and random
-  exponents. All words match.
-* **Full chain:** chunked plan + absmax/scale/RNE/div/round matches the scalar
-  reference on all three K values.
-* **C02 pinned fixture:** the chunked plan reproduces the frozen digests:
-  * `activation_i8 = 471c4237…7f0f38`
-  * `activation_row_scale = 1078e15f…a5bb`
-  * packed `[K/32,16,32] = 90d455fa…59e17`
-  * zero row -> 5376 zero bytes and scale word `0x0da24260`.
-* **RNE bit formula:** crafted BF16 tie cases (`0x3F807FFF`, `0x3F808000`,
-  `0x3F808001`, `0x3F818000`, negatives, `±0`, subnormal ties) match ties-to-even.
-* **Emitter structure (all nine probe kernels, M=64/704/1024 x K):**
-  * GM tensors in exact contract order/names/shapes/dtypes;
-  * explicit UB sum equals the table above and is ≤ 180 KiB;
-  * `vnchwconv` x12 (2 transposes x 6 calls), `vdiv` x1, `vconv` x7
-    (3 RNE x 2 + final round), `vand` x6;
-  * x DMA `nburst=1, burst=chunk/8`; packed DMA `nburst=chunk/32, burst=1,
-    dst_stride=M-1`; scale DMA `1 x 32 B`;
-  * chunk loops run `0..n_chunks-1`; `vdiv` repeat is `chunk/64`.
-* **Probe helpers:** metadata gate accepts the expected 5-parameter ABI and
-  rejects wrong `blockDim`/`kernelName`/`sha256`/parameter count; tile lists for
-  M=64/1024/12992 and the C160 baseline digest map cover the nine shapes.
+### 1.2 Probe fixes and production-matched tail
 
-## 3. ISA and flush-to-zero review
+* `_validate_operands` no longer requires `storage_offset() == 0`; it still
+  checks dtype, shape, contiguity, 32-byte alignment and non-overlap.
+* `tiles_for(m)` mirrors `block_projections.ResidentProjection`: a shape no
+  larger than one tile runs at its own height; for M=12992 the plan is
+  **13 x 1024-row blocks** and the last block is the 704 live rows
+  **zero-padded to 1024** with `torch.nn.functional.pad`, exactly as
+  production does.  All 1024 rows (including the padded rows) are compared
+  byte/word-exact.
+* `zero_tail_checks[K]` now records the padded block's `start`, `live_rows=704`,
+  `pad_rows=320`, `full_pad_exact`, `live_rows_exact`, padded-row zero/floor
+  checks (old `pad_rows_704_1024_*` key names are kept as aliases), plus a
+  best-effort unpadded 704-row baseline comparison
+  (`unpadded_tail_matches_*`).  The production gate is the padded block and
+  the padded-row checks; the unpadded comparison is diagnostic.
+* Logical-shape `q`/`scale` digests cover live rows only; `packed` digests
+  cover all 13 blocks including the padded rows that the GEMM consumes.
+  `tiles` keeps the v1 `[start, rows]` shape and a new `tile_plan` carries the
+  live/pad split.
+* `REQUIRED_TILE_M` is now `(64, 1024)`; the separate M=704 kernel is no
+  longer needed because the production tail runs on the M=1024 kernel.  Six
+  kernels per run instead of nine.  The live 704-row tail is still verified
+  against an unpadded baseline call.
 
-### What the emitted source asks the compiler for
+### 1.3 Contract/ABI
 
-| source construct | role | rounding/flush sensitivity |
-|---|---|---|
-| `vnchwconv` on uint16 views | bit-lane 16x16 transpose; moves FP32 bits without converting | none (integer bit movement) |
-| `vadd(16, ...)` / `vsub(16, ...)` | CK H4 expressions, left-associated, separate ops | FP32 add/sub; FTZ/DAZ if the vector unit flushes subnormals |
-| `vmuls(..., 0.5, ...)` | one scale per H4 stage | exact exponent shift except subnormal/zero underflow (FTZ) |
-| `vmuls(..., 1.0, ...)` | copy chunk to/from the stored rotated row | exact for finite; preserves `-0.0` in IEEE (FTZ-neutral) |
-| `vabs` + `vmax` | absmax over positive IEEE words | `-0.0` needs sign clearing; `vmax` on subnormals is FTZ-sensitive (max is order-independent on finite values) |
-| `vmuls(..., 1/127, ...)` | scale multiply on one scalar lane | FP32 multiply, FTZ-sensitive only near the floor |
-| `vand`/`vconv` in `_round_bf16` | BF16 RN-even integer bit formula | integer, exact; 0/65536 -> 0/1 conversion is exact |
-| `vdiv` | BF16-rounded numerator / BF16-rounded denominator | hardware FP32 division rounding is **not** certified by this phase |
-| `vmin`/`vmax` with 127/-128 | clamp before final conversion | exact |
-| `vconv('round', f32 -> s32)` | final ties-to-even integer conversion | hardware mode is **not** certified by this phase |
-| scalar `q[k] = byte[4*k]` | low signed byte extraction | exact |
+The five-GM-buffer ABI, kernel symbol/parameter order, FP32 rotation plan,
+absmax/scale/RNE/`vdiv`/clamp/`vconv('round')` chain, DMA burst shapes and
+`blocks = min(24, M//8)` are unchanged from v1.  The pinned C02/C160 behaviour
+is therefore unchanged; only the int32-to-int8 byte path is new.
 
-No FMA, no reassociation, no FP16 arithmetic, no reciprocal estimate, and no
-implicit graph quantizer appear in the emitted source. The final clamp is applied
-to the FP32 quotient before `vconv('round')`; at `±128`/`127` this commutes with
-rounding to nearest-even, as in the carry-in emitter.
+## 2. Verified offline (CPU only)
 
-### What simply cannot be certified without the device
+`python3 -m unittest -q test_activation_tik` on the worktree host (stdlib only):
+**12 tests, OK, ~6.2 s**.
 
-1. **FTZ/DAZ** of `vadd`/`vsub`/`vmul`/`vdiv`/`vabs`/`vmax` on the 910A vector
-   unit. The current path runs on the same AI Core, but through different eager
-   kernels; identical flush behaviour is expected, not assumed. The probe
-   localises any difference.
-2. **`vconv('round')` tie direction** and **`vdiv` rounding**. The source uses
-   explicit `vdiv` and round-mode conversion; whether the 910A implements both
-   as IEEE RN-even is the central hardware question.
-3. **`vabs` on `-0.0`**: expected to clear the sign bit; the probe includes an
-   all-`-0.0` row, so a sign-preserving implementation would show up as a huge
-   absmax/scale error on row 1.
+Carried over from v1: chunked plan vs scalar CK rotation word-exact for all
+three K; full chain; C02 pinned digests (`q=471c...`, scale `1078...`,
+packed `90d4...`, zero row `0x0da24260`); BF16 RNE ties; UB/chunk arithmetic;
+target rejection.
 
-### Numbers for the witnesses already in the probe input
+New for v2:
 
-The probe reuses C160's input generator so the baseline digests can be
-cross-checked against `c160_activation_bitwise_ab_20261228.json` (diagnostic,
-not a gate). Rows 0..7 of each shape (tile 0 only for `M=12992`) are:
+* **Vector pack bit formula:** for every `v in [-128,127]`,
+  `w = (v+128)&0xff` then `((w|0x80)-(w&0x80))&0xff == v&0xff`; and for every
+  one of the 65,536 16-bit words, `((w|0x8080)-(w&0x8080))&0xffff == w^0x8080`.
+* **Structural trace (all probe shapes):** default/vector build has 8 `vconv`
+  calls (the extra one is the narrowing, checked to have repeat `chunk//64`
+  and strides `(1,1,2,8)`), 7 `vand`, 1 `vor`, 1 extra `vsub`; 5 `for_range`
+  loops (the scalar chunk loop is gone); explicit UB equals
+  `explicit_ub_bytes(k)` (including the two new constants).
+* **Scalar fallback trace:** `pack_mode='scalar'` restores the 6th loop, 7
+  `vconv`, 6 `vand`, 0 `vor`, and 512 fewer UB bytes.
+* **Pack-mode selection:** a fake platform that reports `s322u8` unsupported
+  selects `scalar` when the caller does not force a mode; the build driver
+  still tries `vec` first and records a simulated compiler rejection before
+  building the scalar fallback (`test_build_fallback_records_compiler_rejection`).
+* **Probe helpers:** `tiles_for(12992)` is 12 full tiles plus
+  `(12288, 704, 1024, 320)`; `tiles_for(64)`/`(1024)` are unpadded; required
+  shapes are `(64,1024) x K`; C160 maps still cover all nine logical shapes.
 
-| row | content | what it probes |
-|---|---|---|
-| 0 | `+0.0` | zero row -> all-zero q, floor scale |
-| 1 | `-0.0` | `vabs` sign clearing |
-| 2 | `+1e-38` | subnormal input (FTZ/DAZ) |
-| 3 | `-1e-38` | subnormal input (FTZ/DAZ) |
-| 4 | `bf16max * 0.5` | absmax clamp path |
-| 5 | `linspace(-1,1,K)` | general spread |
-| 6 | `0x3F808000` | BF16 RN-even tie |
-| 7 | `-0x3F808000` | negative BF16 RN-even tie |
+The original v1 structural tests were also run against the real device by the
+lead's v1 run (the v1 kernel built and produced bit-exact output on six
+shapes), which independently validates the ABI/DMA/rotation plan and the
+`vconv('round')`/RNE/`vdiv` chain the v2 pack builds on.
 
-Per shape that is `2K` subnormal input words (rows 2,3) and `2K` BF16-tie words
-(rows 6,7); across the nine shapes, `6 * (5376+7168+14336) = 161,280` subnormal
-words and `161,280` tie words. The probe records `mismatch_by_row` (first 16 bad
-rows) and `first_q_mismatches`/`first_scale_mismatches` (first 8 coordinates),
-so an FTZ or tie discrepancy is immediately attributable to a row class.
+## 3. ISA / flush-to-zero / narrowing review (v2 additions)
 
-Limits of that coverage, stated plainly:
+* `vadd` int32 +128 and `vconv s322u8`: integer ops, no FP flags.  The bias
+  makes the result range `[0,255]`, so whether the narrowing instruction
+  saturates or truncates is irrelevant; no rounding mode is involved.
+* `vor`/`vand`/`vsub` uint16: integer bitwise/subtract ops.  As shown above,
+  `(w|M)-(w&M) = w^M` and the subtrahend never exceeds the minuend, so it is
+  independent of whether the subtraction is wrapping or saturating.
+* The FP32 chain before the int32 conversion is unchanged from v1, which was
+  bit-exact on the six shapes that ran.
+* Still not certified without the v2 run: that the compiler accepts
+  `vconv s322u8` and the three uint16 ops (fallback covers a compiler
+  rejection), and that the narrowing/flip behave as specified on hardware.
+  The full nine-shape probe will show any mismatch per row and per coordinate.
 
-* The C160 generator does not deliberately construct a final quotient that is
-  exactly an integer half (e.g. ratio `127.5` before rounding). Ties-to-even of
-  `vconv('round')` would therefore only be certified on whatever the random and
-  edge rows happen to hit. The offline test proves the RNE *bit formula* used
-  for BF16, not the hardware `vconv` mode. A dedicated adversarial shape can be
-  added if the lead wants that witness before adoption.
-* The probe's `zero_tail_checks` covers the production padding path: 704 real
-  rows + 320 exact FP32 zero rows, run through the `M=1024` kernel and compared
-  against the baseline, with an explicit check that the padded rows give q=0 and
-  scale word `0x0da24260`.
+## 4. Expected v2 performance (prediction, not measured)
 
-## 4. Expected saving (estimates only — not measured)
+The v1 model attributes ~12.7 ns per row-word to the scalar-gather version.
+Removing the K scalar moves should leave the vector rotation/quantisation
+work, estimated at roughly 1-2 ns per row-word (the H4 plan does ~20 FP32
+vector ops per element across 64 lanes plus transposes and the RNE chain).
+With the measured ~150 us fixed term:
 
-Quoted from C149 (`ts58_c149_20261210.json`), per block:
-`activation_math_s = 0.421858 s` (qkv 0.130188, out 0.074650, fc1 0.059008,
-fc2 0.158012) and `input_transpose_s = 0.012385 s`; the projection total is
-0.703159 s of a ~2.03 s block. C160's isolated 1024-row baseline medians on
-ts-58 were **3.942 ms** (K=5376), **4.729 ms** (K=7168), **10.185 ms** (K=14336).
+| shape | v1 baseline | v1 candidate | v2 prediction (rough) | implied speedup |
+|---|---|---|---|---|
+| 1024x5376 | 3.756 ms | 3.413 ms | ~0.4-0.9 ms | ~4-9x |
+| 1024x7168 | 4.750 ms | 4.565 ms | ~0.5-1.1 ms | ~4-9x |
+| 1024x14336 | 10.107 ms | 8.957 ms | ~1.0-2.0 ms | ~5-10x |
+| 64x5376 | 3.566 ms | 0.699 ms | ~0.15-0.25 ms | ~14-23x |
+| 64x14336 | 3.354 ms | 1.611 ms | ~0.25-0.45 ms | ~7-13x |
 
-The fused kernel replaces ~112 eager kernels and ~589E bytes of HBM traffic per
-call with one launch and ~5E bytes (read x, write packed q and scales). The
-break-even targets against C160's baseline are therefore 3.94 / 4.73 / 10.19 ms
-per 1024-row tile. If the kernel lands in the **0.5–2 ms/tile** range the
-addressable 0.434 s/block drops to roughly **0.05–0.2 s/block**, i.e. an
-estimated **0.25–0.35 s/block saving** (12–17% of the 2.03 s block) including
-the removed input transpose. That is a projection, not a promise: the scalar
-byte-extraction loop (`K` scalar moves per row; ~229k per core per 1024x5376
-tile at 24 cores) is the main performance unknown and could push the tile above
-the break-even point. C160 already showed that fewer bytes alone does not mean
-faster on this card; the point of the probe is to measure it.
+These are projections from the v1 model and vector-op counts, not promises.
+Two outcomes would invalidate them: (a) `pack_mode` comes back `scalar` (the
+platform rejected `s322u8` or a uint16 op), in which case timings should be
+close to v1 and the compiler/query reason is in the receipt; (b) the vector
+rotation/RNE work is much slower than estimated.  In either case the receipt's
+`build.*.pack_mode` and `build.*.pack_failed_attempts` distinguish the cause.
 
-## 5. Exact command to run on ts-58
+## 5. Exact command on ts-58
 
-Stage the e2e sources (`activation_lane.py`, `activation910a.py`) and this
-`tik_fusion/` directory into a private root, then from that private root:
+Refresh the staged `tik_fusion/` from this commit (the v1 cache is not reused
+because the kernel name now contains `_v2`; the same `--root` is fine):
 
 ```bash
-# CPU-only prebuild (no torch, no NPU; can be done before the card slot):
+# optional CPU-only prebuild, no torch/NPU:
 /path/to/e2e/tik_fusion/run_probe.sh --build-only \
-    --root /home/<private>/tik_fusion_out
+    --root /home/h3-convrot-i8-c166probe/tik_fusion_out
 
-# Bit-exactness + A/B timing on physical card 0:
+# bit-exactness + interleaved A/B timing on physical card 0:
 /path/to/e2e/tik_fusion/run_probe.sh \
-    --root /home/<private>/tik_fusion_out --reps 7
+    --root /home/h3-convrot-i8-c166probe/tik_fusion_out --reps 7
 ```
 
-`run_probe.sh` exports `ASCEND_RT_VISIBLE_DEVICES=0` (override with
-`H3_ACT_TIK_DEVICE`), sources `/usr/local/Ascend/cann-9.2.0/set_env.sh`, sets
-`PYTHONPATH=/home/h3-variants-437-copied-runtime/{omni,site,compiler,fa}:/usr/local/Ascend/cann-9.2.0/python/site-packages`,
-and runs `/home/h3-variants-21-cpython-20261130/venv/bin/python -B`.
+(That is the same invocation as v1 from the staged e2e root:
+`bash tik_fusion/run_probe.sh --root /home/h3-convrot-i8-c166probe/tik_fusion_out --reps 7`.)
+The wrapper still sets `ASCEND_RT_VISIBLE_DEVICES=0`, CANN 9.2.0, the pinned
+`PYTHONPATH` and `/home/h3-variants-21-cpython-20261130/venv/bin/python -B`.
+The receipt is `<root>/activation_tik_receipt.json`; the build report is
+`<root>/build_report.json`; v2 objects/disasm are under
+`<root>/cache/h3_ck_actpack_v2_m*/`.
 
-Equivalent explicit form if you prefer not to use the wrapper:
-
-```bash
-export ASCEND_RT_VISIBLE_DEVICES=0
-source /usr/local/Ascend/cann-9.2.0/set_env.sh
-export PYTHONPATH=/home/h3-variants-437-copied-runtime/omni:/home/h3-variants-437-copied-runtime/site:/usr/local/Ascend/cann-9.2.0/python/site-packages:/home/h3-variants-437-copied-runtime/compiler:/home/h3-variants-437-copied-runtime/fa
-/home/h3-variants-21-cpython-20261130/venv/bin/python -B \
-    /path/to/e2e/tik_fusion/probe_activation_tik.py \
-    --root /home/<private>/tik_fusion_out --reps 7
-```
-
-The probe refuses to run unless exactly one `Ascend910A` is visible, HF32 is
-off, JIT compile is off and autocast is off. It exits 0 only when all nine
-shapes are byte/word exact and the padded-tail checks pass. The receipt path is
-printed on stderr and written to `<root>/activation_tik_receipt.json`.
-
-Useful options: `--skip-build` (require cached objects), `--rebuild`,
-`--no-timing`, `--no-disasm`, `--e2e-dir DIR`, `--json PATH`, `--warmup N`.
+All nine logical shapes are now expected to be compared; exit code 0 only when
+all nine are exact and all three padded-tail checks pass.  `build.*.pack_mode`
+reports `vec` or `scalar` per kernel; `build.*.pack_preferred` is the platform
+query's view; `build.*.pack_failed_attempts` is empty on a clean vector build
+or contains the compiler rejection if the scalar fallback was used.
 
 ## 6. Artifact paths
 
 | path | purpose |
 |---|---|
-| `activation_tik.py` | fused TIK emitter (K=5376/7168/14336, any M%8==0) |
-| `build_activation_tik.py` | ts-58 compile driver; `.o`/`.json`/disasm under `<root>/cache/<name>/`, report `<root>/build_report.json` |
-| `probe_activation_tik.py` | nine-shape bit-compare + interleaved A/B timing + JSON receipt |
-| `run_probe.sh` | one-command wrapper with the pinned environment |
-| `test_activation_tik.py` | stdlib-only arithmetic/structural tests (9 tests) |
+| `activation_tik.py` | v2 emitter: vector pack + scalar fallback, `pack_mode_for`, `kernel_name` |
+| `build_activation_tik.py` | compile driver with vector-then-scalar build attempts and `pack_info.json` sidecar |
+| `probe_activation_tik.py` | fixed validation, production 13x1024 padded tiling, nine-shape compare + timing |
+| `run_probe.sh` | one-command wrapper (unchanged) |
+| `test_activation_tik.py` | 12 stdlib-only CPU tests |
 | `REPORT.md` | this document |
 
-Outputs created on ts-58: `<root>/cache/<name>/{<name>.o,<name>.json,disasm.txt}`,
-`<root>/build_report.json`, `<root>/activation_tik_receipt.json`.
+## 7. Not verified / failed attempts (v2)
 
-## 7. What was not verified in this phase / failed attempts
-
-* **No TIK compile was possible on the worktree host.** The host has no CANN/TIK
-  (`import tbe` fails) and this phase explicitly forbids touching the device.
-  Attempt: `python3 build_activation_tik.py --out /tmp/tikfusion_work/out --m 16
-  --k 5376 --no-disasm` -> `ModuleNotFoundError: No module named 'tbe'`. No
-  object, metadata, disassembly, or ISA histogram exists yet; those are produced
-  by the first `--build-only`/probe run on ts-58.
-* **Not verified without the device:** TIK acceptance of the emitted source
-  (including vector-op destinations at TIK-loop-variable offsets, `vabs`
-  support, and the 5-parameter metadata schema), actual UB allocation with
-  compiler temporaries, `vconv('round')` RNE, `vdiv` rounding, FTZ/DAZ, bridge
-  registration/launch, all device numerics and all timings.
-* **Build-time expectation:** one kernel body is comparable in size to the
-  carry-in emitter; K=7168 and K=14336 have 2 and 4 chunk-loop iterations in the
-  source (the chunk loop is a TIK loop, not unrolled), so the nine-kernel build
-  is expected to be minutes, not seconds. `--build-only` caches objects so the
-  timed probe run does not pay compile time.
+* **v2 has not been compiled or run.**  The worktree host still has no TIK
+  (`import tbe` fails), and the card is held by the lead.  The v2 emitter's
+  new instructions are therefore not yet compiler-validated; the build
+  fallback exists precisely for a compiler rejection.
+* **v1 failure already recorded:** the three 12992 shapes failed in the probe
+  (`_validate_operands` storage_offset check), now fixed; not a kernel
+  mismatch.  The v1 scalar pack was the performance bottleneck, now replaced.
+* **Open hardware questions for the v2 run:** acceptance and exact semantics of
+  `vconv s322u8`; acceptance of `vor`/`vand`/`vsub` on uint16 with the given
+  strides; compiler temporary allocation against the 180 KiB explicit UB
+  budget; and, as always, the `vconv('round')`/`vdiv`/FTZ behaviour of the
+  unchanged FP32 chain (v1 already matched on six shapes, so the main new risk
+  is the narrowing/flip).

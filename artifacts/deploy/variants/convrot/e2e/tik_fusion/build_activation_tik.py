@@ -36,9 +36,11 @@ if str(HERE) not in sys.path:
 import activation_tik as act  # noqa: E402
 
 DEFAULT_SDK = '/usr/local/Ascend/cann-9.2.0'
-# The probe times the three logical M shapes; the 12992 tile sequence uses
-# 12 x 1024 + 1 x 704, so these are the distinct tile heights to compile.
-REQUIRED_TILE_M = (64, 704, 1024)
+# The probe times the three logical M shapes.  The 12992 sequence is thirteen
+# 1024-row blocks: the 704-row tail is zero-padded to 1024, exactly like
+# block_projections.ResidentProjection, so only these two tile heights are
+# needed.  The live 704-row tail is checked against an unpadded baseline run.
+REQUIRED_TILE_M = (64, 1024)
 
 
 def required_shapes():
@@ -58,8 +60,7 @@ def sha_file(path):
 
 
 def kernel_name(m, k):
-    blocks = min(24, m // 8)
-    return 'h3_ck_actpack_m%d_k%d_r8_b%d' % (m, k, blocks)
+    return act.kernel_name(m, k)
 
 
 def cache_dir(out_dir, m, k):
@@ -162,11 +163,27 @@ def verify_cached(out_dir, m, k):
         check_metadata(obj, meta, name, blocks)
     except Exception:  # noqa: BLE001
         return None
+    info = _read_sidecar(d)
     return _record(m, k, name, blocks, d, obj_p, meta_p, obj, meta_p.read_bytes(),
-                   reused=True, build_s=0.0, disasm=None)
+                   reused=True, build_s=0.0, disasm=None,
+                   pack_mode=info.get('pack_mode'),
+                   pack_preferred=info.get('preferred_pack_mode'),
+                   pack_failed_attempts=info.get('failed_attempts', []))
 
 
-def _record(m, k, name, blocks, d, obj_p, meta_p, obj, meta_raw, reused, build_s, disasm):
+def _read_sidecar(d):
+    p = Path(d) / 'pack_info.json'
+    if not p.is_file():
+        return {}
+    try:
+        info = json.loads(p.read_text())
+        return info if isinstance(info, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _record(m, k, name, blocks, d, obj_p, meta_p, obj, meta_raw, reused, build_s, disasm,
+            pack_mode=None, pack_preferred=None, pack_failed_attempts=()):
     cg = act.chunk_groups_for(k)
     return {
         'm': m, 'k': k, 'name': name, 'symbol': name + '__kernel0',
@@ -175,6 +192,9 @@ def _record(m, k, name, blocks, d, obj_p, meta_p, obj, meta_raw, reused, build_s
         'object': str(obj_p), 'metadata': str(meta_p),
         'object_sha256': sha_bytes(obj), 'metadata_sha256': sha_bytes(meta_raw),
         'reused': reused, 'build_s': round(build_s, 3), 'disasm': disasm,
+        'pack_mode': pack_mode,
+        'pack_preferred': pack_preferred,
+        'pack_failed_attempts': list(pack_failed_attempts),
     }
 
 
@@ -201,27 +221,54 @@ def ensure_built(out_dir, m, k, *, force=False, disasm=True,
             or plat.get_soc_spec('Compiler_arch') != 'dav-c100'):
         raise RuntimeError('compile target is not Ascend910A/dav-c100')
 
-    work = out_dir / 'build' / name
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(mode=0o700, parents=True)
-    cwd = os.getcwd()
+    preferred = act.pack_mode_for(plat)
+    # Always try the vector pack first: the platform query can be more
+    # conservative than the compiler.  A compiler rejection is recorded and
+    # retried with the scalar emitter.
+    attempts = [act.PACK_VEC, act.PACK_SCALAR]
+    failed_attempts = []
+    chosen = None
     t0 = time.monotonic()
-    try:
-        os.chdir(work)
-        instance, emitted, inputs, outputs = act.emit_kernel(tik, plat, m, k)
-        if emitted != name:
-            raise RuntimeError('emitter name mismatch: %s' % emitted)
-        instance.BuildCCE(kernel_name=emitted, inputs=list(inputs),
-                          outputs=list(outputs),
-                          config={'save_temp_cce_file': True, 'dump_cce_code': False})
-    finally:
-        os.chdir(cwd)
+    for attempt, mode in enumerate(attempts):
+        work = out_dir / 'build' / (name if attempt == 0 else name + '_' + mode)
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(mode=0o700, parents=True)
+        cwd = os.getcwd()
+        try:
+            os.chdir(work)
+            try:
+                instance, emitted, inputs, outputs = act.emit_kernel(
+                    tik, plat, m, k, pack_mode=mode)
+                if emitted != name:
+                    raise RuntimeError('emitter name mismatch: %s' % emitted)
+                instance.BuildCCE(
+                    kernel_name=emitted, inputs=list(inputs), outputs=list(outputs),
+                    config={'save_temp_cce_file': True, 'dump_cce_code': False})
+            except Exception as exc:  # noqa: BLE001 - recorded as a failed attempt
+                failed_attempts.append({
+                    'pack_mode': mode,
+                    'error': '%s: %s' % (type(exc).__name__, str(exc)[:1000])})
+                if attempt == len(attempts) - 1:
+                    raise
+                continue
+        finally:
+            os.chdir(cwd)
+        src_o = work / 'kernel_meta' / (name + '.o')
+        src_j = work / 'kernel_meta' / (name + '.json')
+        if not src_o.is_file() or not src_j.is_file():
+            failed_attempts.append({
+                'pack_mode': mode,
+                'error': 'TIK build produced no object/metadata: %s' % src_o})
+            if attempt == len(attempts) - 1:
+                raise RuntimeError('TIK build produced no object/metadata: %s' % src_o)
+            continue
+        chosen = (mode, src_o, src_j)
+        break
+    if chosen is None:
+        raise RuntimeError('no kernel build attempt succeeded')
     elapsed = time.monotonic() - t0
-    src_o = work / 'kernel_meta' / (name + '.o')
-    src_j = work / 'kernel_meta' / (name + '.json')
-    if not src_o.is_file() or not src_j.is_file():
-        raise RuntimeError('TIK build produced no object/metadata: %s' % src_o)
+    mode, src_o, src_j = chosen
     obj = src_o.read_bytes()
     meta_raw = src_j.read_bytes()
     meta = json.loads(meta_raw)
@@ -230,13 +277,21 @@ def ensure_built(out_dir, m, k, *, force=False, disasm=True,
     obj_p, meta_p = dest / (name + '.o'), dest / (name + '.json')
     shutil.copy2(src_o, obj_p)
     shutil.copy2(src_j, meta_p)
+    (dest / 'pack_info.json').write_text(
+        json.dumps({'pack_mode': mode, 'preferred_pack_mode': preferred,
+                    'failed_attempts': failed_attempts},
+                   indent=2, sort_keys=True) + '\n')
     d = optional_disasm(obj_p, dest, sdk) if disasm else None
     rec = _record(m, k, name, blocks, dest, obj_p, meta_p, obj, meta_raw,
-                  reused=False, build_s=elapsed, disasm=d)
+                  reused=False, build_s=elapsed, disasm=d,
+                  pack_mode=mode, pack_preferred=preferred,
+                  pack_failed_attempts=failed_attempts)
     if not quiet:
-        print('BUILT %s in %.2fs uv=%d disasm=%s' % (
-            name, elapsed, rec['explicit_ub_bytes'],
-            bool(d and d.get('available'))), file=sys.stderr)
+        print('BUILT %s in %.2fs uv=%d pack=%s disasm=%s%s' % (
+            name, elapsed, rec['explicit_ub_bytes'], mode,
+            bool(d and d.get('available')),
+            (' failed=' + json.dumps(failed_attempts)) if failed_attempts else ''),
+            file=sys.stderr)
     return rec
 
 

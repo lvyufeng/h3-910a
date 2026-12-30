@@ -2,12 +2,13 @@
 """One-command bit-exactness + A/B timing probe for the fused activation TIK kernel.
 
 Runs on ts-58 physical card 0.  It:
-  1. builds (or reuses) the nine kernels for tile heights {64,704,1024} x
+  1. builds (or reuses) the six kernels for tile heights {64,1024} x
      K {5376,7168,14336} into a private root and verifies the object/metadata
      ABI before registering anything with the bridge;
   2. for the nine real shapes (M in {64,1024,12992}, K in {5376,7168,14336};
-     M=12992 is run as 12 x 1024 + 1 x 704 rows, exactly like C160 and the
-     production tiling) compares the current `activation_lane._activation_math`
+     M=12992 is run as 13 x 1024 rows, with the last block's 704 live rows
+     zero-padded to 1024 exactly like block_projections.ResidentProjection)
+     compares the current `activation_lane._activation_math`
      against the TIK candidate on every int8 byte and every int32 scale word,
      zero tolerance;
   3. records per-row mismatch counts (so an FTZ/ties problem is localised),
@@ -108,7 +109,20 @@ def _hash_numpy(a):
 
 
 def tiles_for(m, tile=TILE):
-    return [(s, min(tile, m - s)) for s in range(0, m, tile)]
+    """Mirror block_projections.ResidentProjection's tiling and padding.
+
+    Returns (start, live_rows, run_rows, pad_rows).  Shapes no larger than one
+    tile run at their own height (the 64-row kernel is timed/checked that
+    way); a partial tail of a multi-tile shape is zero-padded to the full
+    1024-row tile before the activation math, as production does.
+    """
+    if m <= tile:
+        return [(0, m, m, 0)]
+    out = []
+    for s in range(0, m, tile):
+        live = min(tile, m - s)
+        out.append((s, live, tile, tile - live))
+    return out
 
 
 def _resolve_e2e(explicit):
@@ -162,7 +176,10 @@ def _validate_operands(torch, npu, tensors, shapes, dtypes):
     for t, shape, dt in zip(tensors, shapes, dtypes, strict=True):
         if (t.device.type not in ('npu', 'privateuseone') or t.device.index != 0
                 or t.dtype != dt or tuple(t.shape) != tuple(shape)
-                or not t.is_contiguous() or t.storage_offset() != 0):
+                or not t.is_contiguous()):
+            # A row slice of a larger tensor has a nonzero storage_offset;
+            # data_ptr() already includes it and the alignment check below is
+            # what the raw kernel actually needs.
             raise ValueError('bad operand %r %s %s' % (t.shape, t.dtype, t.device))
         p = t.data_ptr()
         end = p + t.numel() * t.element_size()
@@ -265,6 +282,7 @@ def run_probe(args, receipt):
     receipt['disasm'] = {name: rec.get('disasm') for name, rec in report['kernels'].items()
                          if rec.get('disasm') is not None}
     recs = report['kernels']
+    by_shape = {(rec['m'], rec['k']): rec for rec in recs.values()}
 
     # ---- bridge + registration -------------------------------------------
     receipt['phase'] = 'bridge'
@@ -273,7 +291,7 @@ def run_probe(args, receipt):
         raise RuntimeError('fa910a_init failed')
     handles = {}
     for (m, k) in build.required_shapes():
-        rec = recs[build.kernel_name(m, k)]
+        rec = by_shape[(m, k)]
         handles[(m, k)] = (rec, _record_launcher(lib, rec))
     receipt['bridge'] = {'path': str(args.bridge), 'sha256': sha_file(args.bridge),
                          'registered': len(handles)}
@@ -345,8 +363,16 @@ def run_probe(args, receipt):
         for k in K_VALUES:
             for m in M_VALUES:
                 key = '%dx%d' % (m, k)
-                shape_rec = {'m': m, 'k': k, 'tiles': [[s, n] for s, n in tiles_for(m)],
-                             'exact': False}
+                tiles = tiles_for(m)
+                shape_rec = {
+                    'm': m, 'k': k, 'exact': False,
+                    # `tiles` keeps the v1 [row_start, rows_run] shape; the
+                    # richer per-tile padding plan is in `tile_plan`.
+                    'tiles': [[s, run] for s, live, run, pad in tiles],
+                    'tile_plan': [{'start': s, 'live_rows': live, 'run_rows': run,
+                                   'pad_rows': pad} for s, live, run, pad in tiles],
+                    'padded_to_tile': bool(any(pad for _, _, _, pad in tiles)),
+                }
                 receipt['shapes'][key] = shape_rec
                 try:
                     receipt['phase'] = 'shape_' + key
@@ -355,8 +381,16 @@ def run_probe(args, receipt):
                     x = x_cpu.to('npu:0').contiguous()
                     del x_cpu
                     torch.npu.synchronize()
-                    tiles = tiles_for(m)
-                    x_tiles = [x[s:s + n].contiguous() for s, n in tiles]
+                    blocks = []
+                    for start, live, rows, pad in tiles:
+                        block = x[start:start + live]
+                        if pad:
+                            # Same call as block_projections.ResidentProjection.
+                            block = torch.nn.functional.pad(block, (0, 0, 0, pad))
+                        if (not block.is_contiguous() or block.dtype != torch.float32
+                                or tuple(block.shape) != (rows, k)):
+                            raise RuntimeError('bad input block %r' % (tuple(block.shape),))
+                        blocks.append(block)
 
                     h_q_base = hashlib.sha256()
                     h_q_cand = hashlib.sha256()
@@ -366,7 +400,7 @@ def run_probe(args, receipt):
                     h_pack_cand = hashlib.sha256()
                     q_bytes = q_mismatch = s_words = s_mismatch = 0
                     tile_digests = []
-                    for ti, ((start, rows), x_tile) in enumerate(zip(tiles, x_tiles)):
+                    for ti, ((start, live, rows, pad), x_tile) in enumerate(zip(tiles, blocks)):
                         q_ref, s_ref = lane._activation_math(torch, x_tile)
                         torch.npu.synchronize()
                         # candidate validation call (outside timing)
@@ -398,14 +432,22 @@ def run_probe(args, receipt):
                             q_ref_cpu.reshape(rows, k // 32, 32).transpose(1, 0, 2))
                         pack_base_sha = sha_bytes(pack_base.tobytes())
                         pack_cand_sha = sha_bytes(packed_cpu.tobytes())
-                        h_q_base.update(q_ref_cpu.tobytes())
-                        h_q_cand.update(q_cand_cpu.tobytes())
-                        h_s_base.update(s_ref_cpu.tobytes())
-                        h_s_cand.update(s_cand_cpu.tobytes())
                         h_pack_base.update(pack_base.tobytes())
                         h_pack_cand.update(packed_cpu.tobytes())
+                        # Logical-shape digests cover the live rows only; the
+                        # packed digest covers every block incl. zero-padded
+                        # rows because that is what the GEMM consumes.
+                        h_q_base2 = q_ref_cpu[:live].tobytes()
+                        h_q_cand2 = q_cand_cpu[:live].tobytes()
+                        h_s_base2 = s_ref_cpu[:live].tobytes()
+                        h_s_cand2 = s_cand_cpu[:live].tobytes()
+                        h_q_base.update(h_q_base2)
+                        h_q_cand.update(h_q_cand2)
+                        h_s_base.update(h_s_base2)
+                        h_s_cand.update(h_s_cand2)
                         td = {
                             'tile': ti, 'row_start': start, 'rows': rows,
+                            'live_rows': live, 'pad_rows': pad,
                             'baseline_q_sha256': base_q_sha,
                             'baseline_s_sha256': base_s_sha,
                             'candidate_q_sha256': cand_q_sha,
@@ -432,6 +474,49 @@ def run_probe(args, receipt):
                                  'candidate_bits': '0x%08x' % int(s_cand_u32[i]),
                                  'baseline_value': float(s_ref_cpu[i]),
                                  'candidate_value': float(s_cand_cpu[i])} for i in idx]
+                        if pad:
+                            # Production pads a copy of the 704-row tail to 1024.
+                            # The padded 1024-row comparison above is the
+                            # production gate; the unpadded 704-row call below
+                            # is an extra independence check (best effort).
+                            rec = {
+                                'start': start, 'live_rows': live, 'pad_rows': pad,
+                                'full_pad_exact': bool(nq == 0 and ns == 0),
+                                'live_rows_exact': bool(
+                                    not diff[:live].any() and not sdiff[:live].any()),
+                                'pad_rows_q_all_zero': bool(not q_cand_cpu[live:].any()),
+                                'pad_rows_scale_bits_all_floor': bool(
+                                    np.all(s_cand_u32[live:] == np.uint32(0x0DA24260))),
+                                # v1-compatible aliases
+                                'pad_rows_704_1024_q_all_zero': bool(
+                                    not q_cand_cpu[live:].any()),
+                                'pad_rows_704_1024_scale_bits_all_floor': bool(
+                                    np.all(s_cand_u32[live:] == np.uint32(0x0DA24260))),
+                            }
+                            try:
+                                q_tail, s_tail = lane._activation_math(
+                                    torch, x[start:start + live])
+                                torch.npu.synchronize()
+                                q_tail_cpu = q_tail.detach().cpu().contiguous().numpy()
+                                s_tail_cpu = s_tail.detach().cpu().contiguous().numpy()
+                                rec.update(
+                                    unpadded_tail_matches_padded_baseline=bool(
+                                        np.array_equal(q_tail_cpu.view(np.uint8),
+                                                       q_ref_cpu[:live].view(np.uint8))
+                                        and np.array_equal(s_tail_cpu.view(np.uint32),
+                                                           s_ref_u32[:live])),
+                                    unpadded_tail_matches_candidate_live=bool(
+                                        np.array_equal(q_tail_cpu.view(np.uint8),
+                                                       q_cand_cpu[:live].view(np.uint8))
+                                        and np.array_equal(s_tail_cpu.view(np.uint32),
+                                                           s_cand_u32[:live])),
+                                    unpadded_tail_q_sha256=sha_bytes(
+                                        q_tail_cpu.tobytes()))
+                                del q_tail, s_tail, q_tail_cpu, s_tail_cpu
+                            except Exception as exc:  # noqa: BLE001
+                                rec['unpadded_tail_error'] = '%s: %s' % (
+                                    type(exc).__name__, str(exc)[:400])
+                            zero_tail[str(k)] = rec
                         tile_digests.append(td)
 
                     # C160 baseline cross-check (first up to two tiles).
@@ -446,7 +531,6 @@ def run_probe(args, receipt):
                                     or tile_digests[i]['baseline_s_sha256'] != es):
                                 c160_ok = False
                     shape_rec.update(
-                        tiles=[[s, n] for s, n in tiles],
                         exact=bool(q_mismatch == 0 and s_mismatch == 0),
                         q_bytes_compared=q_bytes,
                         q_byte_mismatches=q_mismatch,
@@ -470,51 +554,18 @@ def run_probe(args, receipt):
                     shape_rec.update(input_sha256=input_sha, input_unchanged=after_sha == input_sha,
                                      aux_unchanged=bool(aux_ok))
 
-                    # Zero-padded tail (production pads the 704-row tail to 1024).
-                    if m == 12992:
-                        receipt['phase'] = 'zero_tail_%d' % k
-                        tail = x[12288:12992]
-                        pad = torch.cat([tail, torch.zeros((320, k), dtype=torch.float32,
-                                                           device='npu:0')], dim=0).contiguous()
-                        del tail
-                        q_ref, s_ref = lane._activation_math(torch, pad)
-                        torch.npu.synchronize()
-                        packed, s_cand = candidate_call(1024, k, pad, aux0, aux1,
-                                                        validate=True)
-                        q_ref_cpu = q_ref.detach().cpu().contiguous().numpy()
-                        packed_cpu = packed.detach().cpu().contiguous().numpy()
-                        s_ref_cpu = s_ref.detach().cpu().contiguous().numpy()
-                        s_cand_cpu = s_cand.detach().cpu().contiguous().numpy()
-                        q_cand_cpu = np.ascontiguousarray(
-                            packed_cpu.transpose(1, 0, 2).reshape(1024, k))
-                        tail_q = q_cand_cpu[704:]
-                        tail_s = s_cand_cpu[704:].view(np.uint32)
-                        zero_tail[str(k)] = {
-                            'full_pad_exact': bool(
-                                np.array_equal(q_ref_cpu.view(np.uint8),
-                                               q_cand_cpu.view(np.uint8))
-                                and np.array_equal(s_ref_cpu.view(np.uint32),
-                                                   s_cand_cpu.view(np.uint32))),
-                            'pad_rows_704_1024_q_all_zero': bool(not tail_q.any()),
-                            'pad_rows_704_1024_scale_bits_all_floor': bool(
-                                np.all(tail_s == np.uint32(0x0DA24260))),
-                            'pad_rows': 320,
-                        }
-                        del pad, q_ref, s_ref, packed, s_cand, q_ref_cpu
-                        del packed_cpu, s_ref_cpu, s_cand_cpu, q_cand_cpu
-
                     # Timing: warm-up + interleaved repetitions.
                     if not args.no_timing:
                         receipt['phase'] = 'timing_' + key
                         variant_fns = {
                             'baseline_activation_math': [
-                                baseline_math_fn(xt) for xt in x_tiles],
+                                baseline_math_fn(xt) for xt in blocks],
                             'baseline_with_pack': [
-                                baseline_pack_fn(xt, rows, k)
-                                for (_, rows), xt in zip(tiles, x_tiles)],
+                                baseline_pack_fn(xt, run, k)
+                                for (_, _, run, _), xt in zip(tiles, blocks)],
                             'candidate_packed': [
-                                candidate_fn(xt, rows, k, aux0, aux1)
-                                for (_, rows), xt in zip(tiles, x_tiles)],
+                                candidate_fn(xt, run, k, aux0, aux1)
+                                for (_, _, run, _), xt in zip(tiles, blocks)],
                         }
                         samples = {name: [] for name in variant_fns}
                         for _ in range(args.warmup):
@@ -539,7 +590,7 @@ def run_probe(args, receipt):
                             'predecessor fence, output allocation and raw-stream sync; '
                             'copies/hashes excluded')
                         shape_rec['timing'] = timing
-                    del x, x_tiles
+                    del x, blocks
                     if hasattr(torch.npu, 'empty_cache'):
                         torch.npu.empty_cache()
                 except Exception as exc:  # noqa: BLE001
@@ -548,15 +599,16 @@ def run_probe(args, receipt):
                     all_exact = False
                     receipt['shapes'][key] = shape_rec
                     try:
-                        del x, x_tiles
+                        del x, blocks
                     except Exception:  # noqa: BLE001
                         pass
                     continue
     receipt['zero_tail_checks'] = zero_tail
     receipt['all_exact'] = bool(
         all_exact and len(zero_tail) == len(K_VALUES) and all(
-            v.get('full_pad_exact') and v.get('pad_rows_704_1024_q_all_zero')
-            and v.get('pad_rows_704_1024_scale_bits_all_floor')
+            v.get('full_pad_exact') and v.get('live_rows_exact')
+            and v.get('pad_rows_q_all_zero')
+            and v.get('pad_rows_scale_bits_all_floor')
             for v in zero_tail.values()))
     receipt['kernels_built'] = len(recs)
     receipt['production_tiling_note'] = {
@@ -566,12 +618,15 @@ def run_probe(args, receipt):
             'q.view(M,K//32,32).transpose(0,1).contiguous(); 13 launches per '
             'projection at M=1024.'),
         'probe_12992': (
-            'matches C160 and the C160 baseline digest map: 12 x 1024-row tiles '
-            '+ one 704-row live tile. zero_tail_checks additionally verifies the '
-            'zero-padded 1024-row tail bit-exactly against the same M=1024 kernel.'),
+            'mirrors block_projections.ResidentProjection: 13 x 1024-row blocks '
+            'with the last block zero-padded from 704 to 1024 rows. '
+            'zero_tail_checks additionally compares the 704 live rows against an '
+            'unpadded baseline call and verifies the 320 padded rows are all-zero '
+            'q with floor scale bits. Logical-shape q/scale digests cover live '
+            'rows only; packed digests include the padded rows the GEMM sees.'),
         'production_total_estimate': (
-            'for production 13 x 1024 tiling use 13 x the 1024xK per-tile median '
-            'from the 1024xK shape entry (timing is shape-bound, not value-bound).'),
+            'the 12992xK timing.median_s is the 13-block production total; its '
+            'per-tile median should match the 1024xK entry.'),
     }
     return receipt
 
@@ -601,7 +656,7 @@ def main():
 
     root = Path(a.root).resolve()
     receipt = {
-        'schema': 'h3.act_tik.probe/v1',
+        'schema': 'h3.act_tik.probe/v2',
         'phase': 'start',
         'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'command': sys.argv,

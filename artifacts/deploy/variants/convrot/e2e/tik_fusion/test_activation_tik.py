@@ -436,20 +436,34 @@ class ArithmeticTests(unittest.TestCase):
         for u, expected in cases.items():
             self.assertEqual(rne_bf16_word(u), expected, hex(u))
 
+    def test_vector_pack_bit_formula(self):
+        # int8 v -> uint8(v+128) -> (w|0x80)-(w&0x80) == v's two's-complement byte.
+        for v in range(-128, 128):
+            w = (v + 128) & 0xFF
+            byte = ((w | 0x80) - (w & 0x80)) & 0xFF
+            self.assertEqual(byte, v & 0xFF, v)
+        # The 16-bit-lane version must equal xor 0x8080 for every possible word.
+        for w in range(1 << 16):
+            self.assertEqual(((w | 0x8080) - (w & 0x8080)) & 0xFFFF,
+                             w ^ 0x8080, hex(w))
+
 
 class EmitterStructureTests(unittest.TestCase):
+    # 704 is no longer a probe tile (production pads the 704-row tail to 1024),
+    # but the emitter still admits any M % 8 == 0, so keep one extra height.
     SHAPES = [(64, 5376), (64, 7168), (64, 14336),
-              (704, 5376), (704, 7168), (704, 14336),
+              (704, 5376),
               (1024, 5376), (1024, 7168), (1024, 14336)]
 
-    def test_every_probe_kernel_declares_exact_abi_and_ub(self):
+    def test_every_kernel_declares_exact_abi_and_ub(self):
         for m, k in self.SHAPES:
             with self.subTest(m=m, k=k):
                 tik = RecordingTik()
                 inst, name, ins, outs = act.emit_kernel(tik, FakePlat(), m, k)
                 self.assertIs(inst, tik)
                 blocks = min(24, m // 8)
-                self.assertEqual(name, 'h3_ck_actpack_m%d_k%d_r8_b%d' % (m, k, blocks))
+                self.assertEqual(name, 'h3_ck_actpack_v2_m%d_k%d_r8_b%d' % (m, k, blocks))
+                self.assertEqual(name, act.kernel_name(m, k))
                 self.assertEqual(tuple(t.name for t in ins),
                                  ('act_input_gm', 'act_aux0_gm', 'act_aux1_gm'))
                 self.assertEqual(tuple(t.name for t in outs),
@@ -467,6 +481,9 @@ class EmitterStructureTests(unittest.TestCase):
                 size = {'float32': 4, 'int32': 4, 'uint16': 2, 'int8': 1}
                 ub = sum(size[dt] * math.prod(sh) for n, dt, sh, sc in tik.tensors
                          if sc == 'local.UB')
+                # Vector pack allocates 512 extra constant bytes; scalar build
+                # uses 512 fewer.  explicit_ub_bytes is the vector upper bound.
+                self.assertLessEqual(ub, act.explicit_ub_bytes(k))
                 self.assertEqual(ub, act.explicit_ub_bytes(k))
                 self.assertLessEqual(ub, act.MAX_UB_BYTES)
                 # Chunk loop bounds and the key arithmetic sequence.
@@ -476,8 +493,16 @@ class EmitterStructureTests(unittest.TestCase):
                 names = [c[0] for c in tik.calls]
                 self.assertEqual(names.count('vdiv'), 1)
                 self.assertEqual(names.count('vnchwconv'), 12)  # 2 transposes x 6 calls
-                self.assertEqual(names.count('vconv'), 7)       # 3 RNE x 2 + final round
-                self.assertEqual(names.count('vand'), 6)        # 3 RNE x 2
+                self.assertEqual(names.count('vconv'), 8)       # 3 RNE x 2 + round + narrow
+                self.assertEqual(names.count('vand'), 7)        # 3 RNE x 2 + flip
+                self.assertEqual(names.count('vor'), 1)
+                self.assertEqual(names.count('vsub'), 4 * 4 * 4 + 1)  # _h4 + flip
+                # The int32->uint8 narrowing must be a 64-element repeat
+                # (8 source blocks -> 2 destination blocks).
+                narrow = [c for c in tik.calls
+                          if c[0] == 'vconv' and 'uint8' in repr(c[1])]
+                self.assertEqual(len(narrow), 1)
+                self.assertEqual(narrow[0][1][4:], (chunk // 64, 1, 1, 2, 8))
                 # The q DMA must be one burst per 32-byte group, stride M-1.
                 dma = [c for c in tik.calls if c[0] == 'data_move']
                 self.assertEqual(len(dma), 3)
@@ -495,10 +520,48 @@ class EmitterStructureTests(unittest.TestCase):
                 bounds = [(c[1], c[2]) for c in fr]
                 steps = (m // 8 + blocks - 1) // blocks
                 self.assertEqual(bounds, [(0, blocks), (0, steps), (0, 8),
-                                          (0, n_chunks), (0, n_chunks), (0, chunk)])
+                                          (0, n_chunks), (0, n_chunks)])
                 # Pass 2 vdiv repeat count matches the chunk.
                 vdiv = [c for c in tik.calls if c[0] == 'vdiv'][0]
                 self.assertEqual(vdiv[1][4], chunk // 64)
+
+    def test_scalar_pack_fallback_structure(self):
+        for k in act.K_VALUES:
+            m = 1024
+            tik = RecordingTik()
+            act.emit_kernel(tik, FakePlat(), m, k, pack_mode=act.PACK_SCALAR)
+            sizes = {'float32': 4, 'int32': 4, 'uint16': 2, 'int8': 1}
+            ub = sum(sizes[dt] * math.prod(sh) for n, dt, sh, sc in tik.tensors
+                     if sc == 'local.UB')
+            self.assertEqual(ub, act.explicit_ub_bytes(k) - 512)
+            names = [c[0] for c in tik.calls]
+            self.assertEqual(names.count('vand'), 6)
+            self.assertEqual(names.count('vconv'), 7)
+            self.assertEqual(names.count('vor'), 0)
+            fr = [c for c in tik.calls if c[0] == 'for_range']
+            cg = act.chunk_groups_for(k)
+            chunk = cg * act.GROUP
+            blocks = min(24, m // 8)
+            steps = (m // 8 + blocks - 1) // blocks
+            self.assertEqual([(c[1], c[2]) for c in fr],
+                             [(0, blocks), (0, steps), (0, 8),
+                              (0, k // chunk), (0, k // chunk), (0, chunk)])
+
+    def test_pack_mode_falls_back_when_intrinsic_missing(self):
+        class NoU8(FakePlat):
+            def intrinsic_check_support(self, name, dtype=''):
+                return not (name == 'Intrinsic_vconv' and dtype == 's322u8')
+
+        self.assertEqual(act.pack_mode_for(NoU8()), act.PACK_SCALAR)
+        self.assertEqual(act.pack_mode_for(FakePlat()), act.PACK_VEC)
+        # Default emit honours the query; the build driver still attempts vec
+        # first because the compiler is the final authority.
+        tik = RecordingTik()
+        act.emit_kernel(tik, NoU8(), 64, 5376)
+        self.assertNotIn('vor', [c[0] for c in tik.calls])
+        tik = RecordingTik()
+        act.emit_kernel(tik, NoU8(), 64, 5376, pack_mode=act.PACK_VEC)
+        self.assertIn('vor', [c[0] for c in tik.calls])
 
 
 class BuildAndProbeHelperTests(unittest.TestCase):
@@ -506,11 +569,13 @@ class BuildAndProbeHelperTests(unittest.TestCase):
         import build_activation_tik as build
         import probe_activation_tik as probe
         self.assertEqual(build.required_shapes(),
-                         [(m, k) for k in act.K_VALUES for m in (64, 704, 1024)])
-        self.assertEqual(probe.tiles_for(12992),
-                         [(1024 * i, 1024) for i in range(12)] + [(12288, 704)])
-        self.assertEqual(probe.tiles_for(64), [(0, 64)])
-        self.assertEqual(probe.tiles_for(1024), [(0, 1024)])
+                         [(m, k) for k in act.K_VALUES for m in (64, 1024)])
+        self.assertEqual(
+            probe.tiles_for(12992),
+            [(1024 * i, 1024, 1024, 0) for i in range(12)]
+            + [(12288, 704, 1024, 320)])
+        self.assertEqual(probe.tiles_for(64), [(0, 64, 64, 0)])
+        self.assertEqual(probe.tiles_for(1024), [(0, 1024, 1024, 0)])
         for k in probe.K_VALUES:
             for m in probe.M_VALUES:
                 self.assertIn('%dx%d' % (m, k), probe.C160_BASELINE)
@@ -518,7 +583,7 @@ class BuildAndProbeHelperTests(unittest.TestCase):
     def test_metadata_gate_and_cache_miss(self):
         import build_activation_tik as build
         import tempfile
-        name = 'h3_ck_actpack_m64_k5376_r8_b8'
+        name = 'h3_ck_actpack_v2_m64_k5376_r8_b8'
         obj = b'not-a-real-object'
         meta = {
             'binFileName': name, 'binFileSuffix': '.o',
@@ -538,6 +603,99 @@ class BuildAndProbeHelperTests(unittest.TestCase):
             self.assertIsNone(build.verify_cached(td, 64, 5376))
             with self.assertRaises(RuntimeError):
                 build.ensure_built(td, 64, 5376, allow_build=False)
+
+    def test_build_fallback_records_compiler_rejection(self):
+        import json
+        import tempfile
+        import types
+        import build_activation_tik as build
+
+        class BuildTik(RecordingTik):
+            def __init__(self, fail_vec):
+                super().__init__()
+                self.fail_vec = fail_vec
+
+            def BuildCCE(self, *, kernel_name, inputs, outputs, config):
+                is_vec = any(c[0] == 'vor' for c in self.calls)
+                if self.fail_vec and is_vec:
+                    raise RuntimeError('simulated compiler rejection: s322u8')
+                d = os.path.join(os.getcwd(), 'kernel_meta')
+                os.makedirs(d, exist_ok=True)
+                obj = ('FAKE_OBJECT_' + kernel_name).encode()
+                with open(os.path.join(d, kernel_name + '.o'), 'wb') as f:
+                    f.write(obj)
+                meta = {
+                    'binFileName': kernel_name, 'binFileSuffix': '.o',
+                    'kernelName': kernel_name + '__kernel0', 'coreType': 'AiCore',
+                    'blockDim': min(24, 64 // 8), 'magic': 'RT_DEV_BINARY_MAGIC_ELF',
+                    'opParaSize': 0, 'sha256': build.sha_bytes(obj),
+                    'parameters': [None] * 5, 'workspace': None,
+                }
+                with open(os.path.join(d, kernel_name + '.json'), 'w') as f:
+                    json.dump(meta, f)
+
+        class FakeTikModule:
+            scope_gm = 'global'
+            scope_ubuf = 'local.UB'
+
+            def __init__(self, fail_vec):
+                self.fail_vec = fail_vec
+
+            def Tik(self, *, disable_debug):
+                t = BuildTik(self.fail_vec)
+                t.disable_debug = disable_debug
+                return t
+
+        class P:
+            @staticmethod
+            def set_current_compile_soc_info(*a):
+                pass
+
+            @staticmethod
+            def get_soc_spec(k):
+                return {'FULL_SOC_VERSION': 'Ascend910A', 'Compiler_arch': 'dav-c100',
+                        'UB_SIZE': 196608, 'CORE_NUM': 32}[k]
+
+            @staticmethod
+            def intrinsic_check_support(*a):
+                return True
+
+        plat = types.ModuleType('tbe.common.platform')
+        for name, value in (('set_current_compile_soc_info', P.set_current_compile_soc_info),
+                            ('get_soc_spec', P.get_soc_spec),
+                            ('intrinsic_check_support', P.intrinsic_check_support)):
+            setattr(plat, name, value)
+        common = types.ModuleType('tbe.common')
+        common.platform = plat
+        tbe = types.ModuleType('tbe')
+        tbe.common = common
+        tbe.tik = FakeTikModule(fail_vec=True)
+        old = {k: sys.modules.get(k) for k in ('tbe', 'tbe.common', 'tbe.common.platform')}
+        sys.modules.update({'tbe': tbe, 'tbe.common': common,
+                            'tbe.common.platform': plat})
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                rec = build.ensure_built(td, 64, 5376, disasm=False, quiet=True)
+                self.assertEqual(rec['pack_mode'], 'scalar')
+                self.assertEqual(len(rec['pack_failed_attempts']), 1)
+                self.assertIn('simulated compiler rejection',
+                              rec['pack_failed_attempts'][0]['error'])
+                cached = build.verify_cached(td, 64, 5376)
+                self.assertEqual(cached['pack_mode'], 'scalar')
+                self.assertEqual(cached['pack_failed_attempts'],
+                                 rec['pack_failed_attempts'])
+
+            with tempfile.TemporaryDirectory() as td:
+                tbe.tik = FakeTikModule(fail_vec=False)
+                rec = build.ensure_built(td, 64, 5376, disasm=False, quiet=True)
+                self.assertEqual(rec['pack_mode'], 'vec')
+                self.assertEqual(rec['pack_failed_attempts'], [])
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
 
 
 if __name__ == '__main__':
