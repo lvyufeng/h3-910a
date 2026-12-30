@@ -1,0 +1,190 @@
+# FA-next v6 — K/V double-buffer prefetch (prepared, not yet run on device)
+
+## Scope
+
+- Worktree: `/home/lvyufeng/Project/h3-910a/.agents/worktrees/dsh-f6ba9715-28a0`
+- Directory: `artifacts/deploy/variants/convrot/fa_next/` (new files only)
+- Baseline: pinned fa_next v4 object
+  `/home/h3-convrot-i8-e2e20261210c161/fa_cache/fa_next_br128_bc256/fa_next_br128_bc256.o`
+  (`fa_next_br128_bc256__kernel0`, sha256
+  `89fe2b6bebfe3b25ab3f890d846da3748d2d4d7a5a2a14b9b1f3a0cdf501e8d7`).
+  `fa_next_kernel.py`, `build_fa_next.py`, `probe_ab.py` and the v4 object were
+  **not modified**.
+- Candidate: new source `fa_next_v6_kernel.py`, new build script
+  `build_fa_next_v6.py`, new probe `probe_v6.py`; build key
+  `fa_next_v6_br128_bc256`, object under
+  `<root>/fa_cache/fa_next_v6_br128_bc256/`.
+- Device phase has **not** been run: this file records preparation and the
+  expected result, not a measurement.
+
+## What changed
+
+The v4 arithmetic is copied verbatim into `fa_next_v6_kernel.py` (v4 branches
+are hardcoded, the `FA_NEXT_VARIANT` switch is ignored).  The only change is
+*when* GM->L1 K/V copies are issued.
+
+v4 per KV tile:
+
+```
+load K_j -> L1 K
+QK(Qi, K_j)
+load V_j -> L1 V          # overlaps softmax below
+softmax -> P_l1
+PV(P_l1, V_j) -> Oi update
+```
+
+v6 keeps two L1 buffers for K and two for V for full tiles and a dedicated
+pair for the tail tile.  The full-tile loop is unrolled by two (one TIK loop
+iteration = two tiles):
+
+```
+prologue:  load K0/V0 -> A
+pair p:    load K(2p+1)/V(2p+1) -> B        # issued before tile 2p starts
+           compute tile 2p from A
+           if 2p+2 < n_full: load K(2p+2)/V(2p+2) -> A
+           else:             load Ktail/Vtail -> T
+           compute tile 2p+1 from B
+after loop: compute tail tile from T
+```
+
+For N=12992, Bc=256, `n_full = 50`, `pairs = 25`; the loop runs 25 times and
+each iteration processes two full tiles.  The `if/else` prefetch is symbolic
+only for the last iteration, so the static kernel body has three arithmetic
+tile sites (loop A, loop B, tail) instead of one in v4.  Tiling (Br=128,
+Bc=256, last Br=64, last Bc=192), NZ layout, PIPE order inside a tile, tail
+mask, pivot, `exp`, `P` cast and every MMAD/vector operand shape are unchanged.
+
+### L1 layout
+
+For the Br=128 version (bytes):
+
+| buffer | shape (FP16) | bytes |
+|---|---|---:|
+| `K_a`, `K_b` (V/K double buffer) | `8 x 256 x 16` each | 65,536 each |
+| `V_a`, `V_b` | `256 x 128` each | 65,536 each |
+| `K_t` (tail) | `8 x 192 x 16` | 49,152 |
+| `V_t` (tail) | `192 x 128` | 49,152 |
+| `P_full` (shared by all full tiles) | `16 x 128 x 16` | 65,536 |
+| `P_tail` | `12 x 128 x 16` | 49,152 |
+| `Qi` | `8 x 128 x 16` | 32,768 |
+| `Oi` (FP32) | `8 x 128 x 16` | 65,536 |
+
+Total for one Br=128 Q-block version is about 573 KiB, under the 1 MiB L1 on
+910A.  L1 is not the tight resource; UB is.
+
+### UB layout / why some scratch is shared
+
+Unrolling the KV loop creates more static `_kv_tile` sites.  In the v4 CCE,
+UB buffers allocated inside the doubly nested `new_stmt_scope` of
+`_softmax_fill`/`_output_update` were **not** reused between the main-loop
+site and the tail site (`c161_pub` at 147200 and `c161_pub1` at 212736), while
+depth-1 buffers such as `c161_S` were reused.  Repeating that pattern for
+three sites would reserve several 64 KiB `P_ub` buffers and overflow the
+256 KiB UB.
+
+To stay within v4's UB envelope, v6 allocates these large scratch buffers once
+per Q block and passes them down:
+
+- `P_ub_full` (FP16, 65,536 B) and `P_ub_tail` (FP16, 49,152 B), the FP16 cast
+  buffers for `P`;
+- one shared `Oi_ub` chunk (FP32, 32,768 B) reused for both `p0` chunks of
+  `_output_update` (this serializes the two chunks' UB uses; see open items);
+- one shared `oscale` FP32 broadcast buffer (8,192 B).
+
+`S` (FP32 scores, 131,072 B for a full tile) remains per-site as in v4; the
+v4 CCE shows TIK already reuses `c161_S` across sites.
+In addition, the hi/lo halves of one `_bcast_fp32_fast` call now share a
+single `up`/`out` UB pair instead of allocating a second pair; the two halves
+are sequential on PIPE_V, so this does not change the arithmetic.
+
+## Expected saving and why
+
+v4 msprof (`reports/fa_next_v4_op_summary.csv`): duration ~109.33 ms,
+vec_ratio 0.704, mac_ratio 0.174, mte1 0.153, mte2 0.105, mte3 0.088.  The
+kernel is vector-bound.
+
+- v4 issues K at the top of each tile and waits for it before QK; V is issued
+  after QK and therefore overlaps the long vector softmax.  The exposed load
+  cost is the K wait (plus any V remainder), not the whole MTE2 time.
+- Per launch, MTE2 is ~10.5% of 109.3 ms ≈ 11.5 ms for both K and V over 51
+  tiles; K is roughly half of that (~5.7 ms).  The previous tile's output
+  update can already hide part of the next K copy, so the removable portion is
+  less than 5.7 ms.
+- Expected v6 result: **~2–5 ms saving (roughly 2–5%)**, i.e. median around
+  0.104–0.107 s against v4's 0.109437 s.  A gain inside measurement noise is
+  also possible if TIK's automatic sync still serializes the MTE2 wait before
+  QK.  The kernel should remain vector-bound, so `vec_ratio` may stay near
+  0.70 (or rise if total time shrinks).
+
+## Exact command to run (after device go-ahead)
+
+Stage the three new files (`fa_next_v6_kernel.py`, `build_fa_next_v6.py`,
+`probe_v6.py`) into any private directory on ts-58; `build_fa_next_v6.py`
+defaults its source directory to its own location and its root to
+`/home/h3-convrot-i8-e2e20261210c161`.  The probe defaults `--key
+fa_next_v6_br128_bc256` and writes `reports/ab_report_v6.json` relative to
+itself (or pass `--out`).
+
+```bash
+cd /path/to/staged/fa_next
+source /usr/local/Ascend/cann-9.2.0/set_env.sh
+rt=/home/h3-variants-437-copied-runtime
+export ASCEND_RT_VISIBLE_DEVICES=0
+export PYTHONPATH="$rt/omni:$rt/site:/usr/local/Ascend/cann-9.2.0/python/site-packages:$rt/compiler:$rt/fa"
+PYTHONDONTWRITEBYTECODE=1 \
+  /home/h3-variants-21-cpython-20261130/venv/bin/python probe_v6.py \
+  --warmup 3 --steps 20 --out "$PWD/reports/ab_report_v6.json"
+```
+
+The probe runs `build_fa_next_v6.py`, verifies the pinned v4 digest before and
+after, registers both objects through `libfa910a.so`, uses the real captured
+`qkv_capture.pt` on physical card 0, turns HF32 and JIT off exactly as
+`probe_ab.py` does, runs 3 warm-ups and 20 interleaved (AB/BA) launch+sync
+steps, and compares O and LSE word by word.  Build only:
+
+```bash
+/home/h3-variants-21-cpython-20261130/venv/bin/python build_fa_next_v6.py
+```
+
+## Artifact paths
+
+- Source: `artifacts/deploy/variants/convrot/fa_next/fa_next_v6_kernel.py`
+- Build script: `artifacts/deploy/variants/convrot/fa_next/build_fa_next_v6.py`
+- Probe: `artifacts/deploy/variants/convrot/fa_next/probe_v6.py`
+- After build on ts-58:
+  - `/home/h3-convrot-i8-e2e20261210c161/fa_cache/fa_next_v6_br128_bc256/fa_next_v6_br128_bc256.o`
+  - `.../fa_next_v6_br128_bc256.json` and `.cce`
+  - `/home/h3-convrot-i8-e2e20261210c161/build_fa_next_v6_br128_bc256.json`
+- Probe receipt (default): `reports/ab_report_v6.json` next to `probe_v6.py`
+  (or the `--out` path).
+
+## Not verified without the device
+
+- No compilation was performed in this phase, so the v6 object digest, CCE
+  and blockDim are not known yet.
+- The probe's bit-identical claim, timings (median/min/max), O/LSE word
+  differences, relative RMS, max abs, finiteness and tail-poison results are
+  all pending device execution.
+- TIK auto-sync / event allocation for the ping-pong loop (two outstanding
+  MTE2 K/V copies, plus the conditional prefetch into A vs tail) is not
+  compiler-verified here.
+- L1/UB allocator fit for the three static tile sites is not compiler-verified
+  here.  The shared `P_ub`/`Oi_ub`/`oscale` buffers are intended to keep UB in
+  v4's envelope, but only a build will confirm it.
+- msprof vec/cube ratios for v6 were not measured; v4's recorded reference is
+  vec_ratio 0.704 / mac_ratio 0.174.
+- No model weights, no end-to-end or clip timing, and no runtime integration
+  were touched.
+
+## Design rejections in this phase (not compiler failures)
+
+- **Dynamic buffer indexing** (one 2x L1 tensor indexed by `kv_blk_idx % 2`)
+  would keep the static tile-site count equal to v4, but passing a
+  symbolically-indexed L1 slice into the high-level `t.matmul` is not
+  demonstrated in the available TIK artifacts, so it was not risked without a
+  compile environment.
+- **Five static tile sites** (interior pair + static last pair + tail) was the
+  first v6 layout; it was rejected before commit because the v4 CCE shows
+  nested-scope UB buffers are not reused across sites, which would overflow
+  256 KiB UB.  The committed layout uses a symbolic tail-prefetch branch and
+  three sites.
