@@ -210,6 +210,10 @@ The receipt is `<root>/activation_tik_receipt.json`; the build report is
 `<root>/build_report.json`; v2 objects/disasm are under
 `<root>/cache/h3_ck_actpack_v2_m*/`.
 
+The v1 receipt in `evidence/activation_tik_receipt_20261230.json` recorded
+~3.0-3.3 s per kernel, so the six v2 kernels should build in roughly 20 s
+(only the first run; later runs reuse the v2 cache).
+
 All nine logical shapes are now expected to be compared; exit code 0 only when
 all nine are exact and all three padded-tail checks pass.  `build.*.pack_mode`
 reports `vec` or `scalar` per kernel; `build.*.pack_preferred` is the platform
