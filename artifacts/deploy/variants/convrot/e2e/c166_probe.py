@@ -549,10 +549,13 @@ def main(argv=None):
               lambda: ops.bf16_rne_expanded(torch, xs))
     bf_variant_tile = {}
     for vname, vfn in ops.BF16_VARIANTS.items():
-        bf_variant_tile[vname] = _bench_pair(
-            lambda: _bf_ref(torch, lane, xs),
-            lambda fn=vfn: fn(torch, xs),
-            npu, samples=args.samples, inner=args.inner)
+        try:
+            bf_variant_tile[vname] = _bench_pair(
+                lambda: _bf_ref(torch, lane, xs),
+                lambda fn=vfn: fn(torch, xs),
+                npu, samples=args.samples, inner=args.inner)
+        except Exception as exc:  # experimental: never abort the default run
+            bf_variant_tile[vname] = dict(error=str(exc)[:200])
     panel = torch.empty((sn, HEADS, 48), device=dev, dtype=torch.float32)
     panel.copy_(qkv[:sn, 0, :, :48])
     add_piece('bf16_rne_panel',
@@ -560,10 +563,13 @@ def main(argv=None):
               lambda: ops.bf16_rne_expanded(torch, panel))
     bf_variant_panel = {}
     for vname, vfn in ops.BF16_VARIANTS.items():
-        bf_variant_panel[vname] = _bench_pair(
-            lambda: _bf_ref(torch, lane, panel),
-            lambda fn=vfn: fn(torch, panel),
-            npu, samples=args.samples, inner=args.inner)
+        try:
+            bf_variant_panel[vname] = _bench_pair(
+                lambda: _bf_ref(torch, lane, panel),
+                lambda fn=vfn: fn(torch, panel),
+                npu, samples=args.samples, inner=args.inner)
+        except Exception as exc:  # experimental: never abort the default run
+            bf_variant_panel[vname] = dict(error=str(exc)[:200])
     add_piece('rms_tile',
               lambda: _rms_ref(torch, lane, xs, w1),
               lambda: ops.rms(torch, xs, w1, EPS))
@@ -595,10 +601,13 @@ def main(argv=None):
               lambda: _bank_copy_ref(torch, banks_ref, 0, sb, se, qs[:, 0]),
               lambda: ops.bank_copy(torch, banks_cand, 0, sb, se, qs[:, 0],
                                     mode='cast_then_transpose'))
-    add_piece('bank_copy_copycast',
-              lambda: _bank_copy_ref(torch, banks_ref, 0, sb, se, qs[:, 0]),
-              lambda: ops.bank_copy(torch, banks_cand, 0, sb, se, qs[:, 0],
-                                    mode='copy_cast_only'))
+    try:
+        add_piece('bank_copy_copycast',
+                  lambda: _bank_copy_ref(torch, banks_ref, 0, sb, se, qs[:, 0]),
+                  lambda: ops.bank_copy(torch, banks_cand, 0, sb, se, qs[:, 0],
+                                        mode='copy_cast_only'))
+    except Exception as exc:  # experimental: never abort the default run
+        pieces['bank_copy_copycast'] = dict(error=str(exc)[:200])
 
     setup = _bench_one(lambda: ops.make_one_plus(torch, mod), npu,
                        samples=args.samples, inner=args.inner)
@@ -661,7 +670,9 @@ def main(argv=None):
 
     exact_variants = [name for name, rec in
                       bf_patterns.get('variants', {}).items()
-                      if rec.get('bit_equal') is True]
+                      if rec.get('bit_equal') is True
+                      and bf_variant_tile.get(name, {}).get('candidate', {})
+                      .get('median_s') is not None]
     fastest_exact = (min(exact_variants,
                          key=lambda n: bf_variant_tile[n]['candidate']['median_s'])
                      if exact_variants else None)
@@ -670,7 +681,8 @@ def main(argv=None):
         fastest_bit_exact_on_patterns=fastest_exact,
         fastest_bit_exact_tile_s=(bf_variant_tile[fastest_exact]['candidate']['median_s']
                                   if fastest_exact else None),
-        default_tile_s=(bf_variant_tile['aicore_stack']['candidate']['median_s']),
+        default_tile_s=(bf_variant_tile.get('aicore_stack', {})
+                        .get('candidate', {}).get('median_s')),
         note=('experimental variants were only pattern-checked, not run through '
               'the full elementwise pipeline; promote one only after a full '
               'bit-exact pass with driver bf=<variant>'),
