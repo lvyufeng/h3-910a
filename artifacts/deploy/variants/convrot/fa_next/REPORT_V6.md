@@ -130,30 +130,57 @@ For the Br=128 version (bytes):
 Total for one Br=128 Q-block version is about 573 KiB, under the 1 MiB L1 on
 910A.  L1 is not the tight resource; UB is.
 
-### UB layout / why some scratch is shared
+### UB layout and the first-build failure
 
-Unrolling the KV loop creates more static `_kv_tile` sites.  In the v4 CCE,
-UB buffers allocated inside the doubly nested `new_stmt_scope` of
-`_softmax_fill`/`_output_update` were **not** reused between the main-loop
-site and the tail site (`c161_pub` at 147200 and `c161_pub1` at 212736), while
-depth-1 buffers such as `c161_S` were reused.  Repeating that pattern for
-three sites would reserve several 64 KiB `P_ub` buffers and overflow the
-256 KiB UB.
+The first v6 build on ts-58 failed in TIK's UB allocator:
 
-To stay within v4's UB envelope, v6 allocates these large scratch buffers once
-per Q block and passes them down:
+```
+Tensor c161v6_S applies buffer size(131072B) more than available buffer size(90368B)
+```
 
-- `P_ub_full` (FP16, 65,536 B) and `P_ub_tail` (FP16, 49,152 B), the FP16 cast
-  buffers for `P`;
-- one shared `Oi_ub` chunk (FP32, 32,768 B) reused for both `p0` chunks of
-  `_output_update` (this serializes the two chunks' UB uses; see open items);
-- one shared `oscale` FP32 broadcast buffer (8,192 B).
+The L1 K/V double buffers are not the cause; they do not consume UB.  The
+first version hoisted four UB buffers to Q-block scope, so all of them were
+live when `S` was allocated:
 
-`S` (FP32 scores, 131,072 B for a full tile) remains per-site as in v4; the
-v4 CCE shows TIK already reuses `c161_S` across sites.
-In addition, the hi/lo halves of one `_bcast_fp32_fast` call now share a
-single `up`/`out` UB pair instead of allocating a second pair; the two halves
-are sequential on PIPE_V, so this does not change the arithmetic.
+| buffer | bytes |
+|---|---:|
+| tool bookkeeping (`core_idx_to_batch_info` + `core_idx_to_tr_info`) | 14,592 |
+| `P_ub_full` (FP16) | 65,536 |
+| `P_ub_tail` (FP16) | 49,152 |
+| `Oi_ub` (FP32, one chunk) | 32,768 |
+| `oscale` (FP32) | 8,192 |
+| `li`, `mi`, `update_scale` | 1,536 |
+| **used before `S`** | **171,776** |
+
+`262,144 - 171,776 = 90,368`, exactly the compiler's available size.
+
+The revised layout keeps only one large UB buffer at Q-block scope:
+
+- one `P_ub` (FP16, 65,536 B, full-tile size) shared by all full-tile sites
+  and the tail site; the tail writes into `P_ub[:tail_size]`;
+- `li`, `mi`, `update_scale` (3 x 512 B) remain at Q-block scope;
+- `Oi_ub` and `oscale` are allocated inside `_output_update`, where `S` is
+  already dead, so TIK can overlap them with `S`'s 131,072 B;
+- inside `_softmax_fill`, `mx` (8,192 B) is reused for the shift broadcast and
+  then for the exp row-sum plane, and `piv` (512 B) is reused for the row-sum
+  result.  This removes separate `bcast`, `fold` and `lm` buffers.
+
+New worst-case UB during the `S` / softmax phase:
+
+| item | bytes |
+|---|---:|
+| tool bookkeeping | 14,592 |
+| `li`, `mi`, `update_scale` | 1,536 |
+| `P_ub` | 65,536 |
+| `S` (full tile) | 131,072 |
+| softmax scratch: `mx`, `mh`, `ph`, `piv` and the broadcast temporaries | 31,488 |
+| **total** | **244,224** |
+
+That leaves 17,920 B of headroom.  The broadcast hi/lo halves already share
+one `up`/`out` UB pair.  The tail `S` is 98,304 B and the last Q block uses
+`q_blk_h=64`, so this full-tile case is the peak.  Note that V
+double-buffering is retained: dropping it would not reduce the UB peak and
+would only remove the V prefetch.
 
 ## Expected saving and why
 
@@ -227,13 +254,14 @@ word by word.  Build only:
 - TIK auto-sync / event allocation for the ping-pong loop (two outstanding
   MTE2 K/V copies, plus the conditional prefetch into A vs tail) is not
   compiler-verified here.
-- L1/UB allocator fit for the three static tile sites is not compiler-verified
-  here.  The shared `P_ub`/`Oi_ub`/`oscale` buffers are intended to keep UB in
-  v4's envelope, but only a build will confirm it.
+- The first v6 build failed in the UB allocator (see above).  The revised UB
+  layout (one shared `P_ub`, per-site `Oi_ub`/`oscale`, reused `mx`/`piv`) has
+  not been compiled yet; the arithmetic above is the pre-build check.
 - msprof vec/cube ratios for v6 were not measured; v4's recorded reference is
   vec_ratio 0.704 / mac_ratio 0.174.
-- The v4 rebuild branch of `ensure_v4_object` was exercised locally with a
-  mocked `build_fa_next.py` subprocess, not with a real TIK build on ts-58.
+- The lead's ts-58 build attempt confirmed the `V4_REBUILD` path resolved the
+  baseline object; the v6 build then failed in UB allocation as recorded
+  above.
 - The synthetic generator was exercised on CPU (torch 2.9.1) and its statistics
   are recorded above; it has not been run through the device probe.
 - No model weights, no end-to-end or clip timing, and no runtime integration

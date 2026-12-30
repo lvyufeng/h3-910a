@@ -144,8 +144,6 @@ class FlashAttentionFwd(_RuntimeFwd):
             mh = t.Tensor(FP16, (m, n0), scope=UB, name="c161_mh")
             ph = t.Tensor(FP16, (m,), scope=UB, name="c161_ph")
             piv = t.Tensor(FP32, (m,), scope=UB, name="c161_piv")
-            bcast = t.Tensor(FP32, (m, n0), scope=UB, name="c161_bcast")
-            bcast_flat = bcast.reshape((m * n0,))
 
             t.h_cast(mh, mx, "none")
             t.h_reduce_max(ph, mh, 1)
@@ -164,6 +162,13 @@ class FlashAttentionFwd(_RuntimeFwd):
                 t.vec_sub(64, update, update, mi, m // 64, 8, 8, 8)
                 t.h_exp(update, update)
 
+            # mx is dead after the pivot: reuse it for the shift broadcast and,
+            # after the subtract, for the exp row-sum plane.  Keeping one 8 KiB
+            # buffer instead of three is what makes S (128 KiB) fit under the
+            # hoisted shared P_ub (64 KiB).
+            bcast = mx
+            bcast_flat = bcast.reshape((m * n0,))
+
             # Subtract the running shift from the original FP32 scores and exp.
             self._bcast_fp32(mi, bcast, m)
             for g in range(n1):
@@ -176,12 +181,12 @@ class FlashAttentionFwd(_RuntimeFwd):
                     scores[n1 - 1, row, 15].set_as(0.0)
 
             # Row sum: add the n1 exp planes, then reduce each 16-element row.
-            fold = t.Tensor(FP32, (m, n0), scope=UB, name="c161_fold")
+            fold = mx
             fold_flat = fold.reshape((m * n0,))
             self.cont_data_mv_1_bust(dst=fold, src=scores, burst=m * 2)
             for g in range(1, n1):
                 t.vec_add(64, fold_flat, fold_flat, flat[g * m * n0], m * n0 // 64, 8, 8, 8)
-            lm = t.Tensor(FP32, (m,), scope=UB, name="c161_lm")
+            lm = piv
             t.h_reduce_sum(lm, fold, 1)
 
             with t.if_scope(kv_blk_idx == 0):
@@ -191,27 +196,32 @@ class FlashAttentionFwd(_RuntimeFwd):
                 t.vec_add(64, li, li, lm, m // 64, 8, 8, 8)
 
             # Single FP16 P limb, then move it to L1 for the PV cube.  P_ub is
-            # preallocated once per Q block so the unrolled KV tile sites do
-            # not each reserve their own 64 KiB UB buffer.
-            t.h_cast(P_ub, flat, "none")
+            # preallocated once per Q block (full-tile size) and shared by the
+            # unrolled KV tile sites and the smaller tail site.
+            t.h_cast(P_ub[:size], flat, "none")
             self.cont_data_mv_1_bust(dst=P_l1, src=P_ub, burst=size // 16)
 
     # ------------------------------------------------------------------
     # output update
     # ------------------------------------------------------------------
-    def _output_update(self, Oi_l1, Oij, update, kv_blk_idx, m, Oi_ub, oscale):
+    def _output_update(self, Oi_l1, Oij, update, kv_blk_idx, m):
         t = self.tik_instance
         D1 = self.d // self.N0
         with t.new_stmt_scope(disable_sync=False):
             with t.if_scope(kv_blk_idx == 0):
                 self.cont_data_mv_1_bust(dst=Oi_l1, src=Oij, burst=D1 * m * self.N0 // 8)
             with t.else_scope():
+                # Allocate the rescale broadcast and the Oi chunk here (as v4
+                # does) rather than at q-block scope: S is already dead in this
+                # phase, so the allocator can overlap them with S's 128 KiB.
+                oscale = t.Tensor(FP32, (m, self.N0), scope=UB, name="c161_oscale")
                 self._bcast_fp32(update, oscale, m)
                 bcast_flat = oscale.reshape((m * self.N0,))
                 Oij_flat = Oij.reshape((D1 * m * self.N0,))
                 chunk = 4 if D1 % 4 == 0 else D1
                 for p0 in range(0, D1, chunk):
                     nc = min(chunk, D1 - p0)
+                    Oi_ub = t.Tensor(FP32, (nc, m, self.N0), scope=UB, name="c161_Oi_ub")
                     Oi_flat = Oi_ub.reshape((nc * m * self.N0,))
                     self.cont_data_mv_1_bust(dst=Oi_ub, src=Oi_l1[p0 * m * self.N0],
                                              burst=nc * m * self.N0 // 8)
@@ -243,7 +253,7 @@ class FlashAttentionFwd(_RuntimeFwd):
                                   src_offset_inc=self.N * self.N0)
 
     def _kv_tile(self, Qi_l1, Oi_l1, li, mi, K_l1, V_l1, P_l1, P_ub,
-                 update_scale, Oi_ub, oscale,
+                 update_scale,
                  batch_start, batch_idx, q_blk_idx, kv_blk_idx, q_blk_h, kv_blk_h,
                  is_last=False):
         """Run the v4 arithmetic for one KV tile from already-loaded K/V."""
@@ -265,7 +275,7 @@ class FlashAttentionFwd(_RuntimeFwd):
                 P_l1, V_l1, q_blk_h, kv_blk_h, self.actual_d,
                 N1MN0_to_MN=False, precision_type=FP32)
             self._output_update(Oi_l1, Oij_ub_zN, update_scale, kv_blk_idx,
-                                q_blk_h_aligned, Oi_ub, oscale)
+                                q_blk_h_aligned)
 
     # ------------------------------------------------------------------
     # one Q block
@@ -304,33 +314,36 @@ class FlashAttentionFwd(_RuntimeFwd):
         P_tail = t.Tensor(FP16, (n1_tail, q_blk_h_aligned, self.N0),
                           scope=L1, name="c161v6_Pt")
         update_scale = t.Tensor(FP32, (q_blk_h_aligned,), scope=UB, name="c161v6_update")
-        # UB scratch shared by every unrolled KV tile site.  Without this, each
-        # static tile site would reserve its own copies and overflow the 256 KiB
-        # UB; the three big ones are the FP16 P cast buffer, the FP32 Oi chunk
-        # and the FP32 output-rescale broadcast.
-        P_ub_full = t.Tensor(FP16, (n1_full * q_blk_h_aligned * self.N0,),
-                             scope=UB, name="c161v6_pub")
-        P_ub_tail = t.Tensor(FP16, (n1_tail * q_blk_h_aligned * self.N0,),
-                             scope=UB, name="c161v6_pubt")
-        d1_for_chunk = self.d // self.N0
-        oi_chunk = 4 if d1_for_chunk % 4 == 0 else d1_for_chunk
-        Oi_ub = t.Tensor(FP32, (oi_chunk, q_blk_h_aligned, self.N0),
-                         scope=UB, name="c161v6_Oi_ub")
-        oscale = t.Tensor(FP32, (q_blk_h_aligned, self.N0),
-                          scope=UB, name="c161v6_oscale")
+        # One FP16 P cast buffer per Q block, sized for a full tile and shared
+        # by every unrolled KV tile site and the smaller tail site (the tail
+        # casts into P_ub[:tail_size]).  This is the only large UB buffer at
+        # Q-block scope.
+        #
+        # UB arithmetic for N=12992, Br=128, Bc=256 (total 262,144 B):
+        #   fixed tool bookkeeping                  14,592 B
+        #   li/mi/update_scale (3 x 512 B)           1,536 B
+        #   P_ub (full tile FP16)                   65,536 B
+        #   S (full tile FP32)                     131,072 B
+        #   softmax scratch (mx reused as bcast and fold, piv reused as lm,
+        #   plus mh/ph and the broadcast temporaries) 31,488 B
+        #   total                                  244,224 B
+        # The Oi chunk and output-rescale broadcast are deliberately allocated
+        # inside _output_update (when S is dead), not here.
+        P_ub = t.Tensor(FP16, (n1_full * q_blk_h_aligned * self.N0,),
+                        scope=UB, name="c161v6_pub")
 
         n_full = self.Tc - 1
         tail_idx = self.Tc - 1
 
-        def tile(K_buf, V_buf, P_buf, P_ub_buf, idx, h, last=False):
-            self._kv_tile(Qi_l1, Oi_l1, li, mi, K_buf, V_buf, P_buf, P_ub_buf,
-                          update_scale, Oi_ub, oscale,
+        def tile(K_buf, V_buf, P_buf, idx, h, last=False):
+            self._kv_tile(Qi_l1, Oi_l1, li, mi, K_buf, V_buf, P_buf, P_ub,
+                          update_scale,
                           batch_start, batch_idx, q_blk_idx, idx, q_blk_h, h,
                           is_last=last)
 
         if n_full == 0:
             self._kv_load(K_t, V_t, batch_start, batch_idx, tail_idx, self.last_Bc)
-            tile(K_t, V_t, P_tail, P_ub_tail, tail_idx, self.last_Bc, last=True)
+            tile(K_t, V_t, P_tail, tail_idx, self.last_Bc, last=True)
         else:
             # Prologue: first full tile into buffer A.
             self._kv_load(K_a, V_a, batch_start, batch_idx, 0, self.Bc)
@@ -338,7 +351,7 @@ class FlashAttentionFwd(_RuntimeFwd):
             if pairs > 0:
                 with t.for_range(0, pairs, name="kv_pair_idx") as p:
                     self._kv_load(K_b, V_b, batch_start, batch_idx, 2 * p + 1, self.Bc)
-                    tile(K_a, V_a, P_full, P_ub_full, 2 * p, self.Bc)
+                    tile(K_a, V_a, P_full, 2 * p, self.Bc)
                     # Prefetch the next tile: another full tile, or the tail
                     # block on the final iteration (2*p+2 == n_full).
                     with t.if_scope(2 * p + 2 < n_full):
@@ -346,13 +359,13 @@ class FlashAttentionFwd(_RuntimeFwd):
                     with t.else_scope():
                         self._kv_load(K_t, V_t, batch_start, batch_idx, tail_idx,
                                       self.last_Bc)
-                    tile(K_b, V_b, P_full, P_ub_full, 2 * p + 1, self.Bc)
+                    tile(K_b, V_b, P_full, 2 * p + 1, self.Bc)
             if n_full % 2 == 1:
                 # A holds the single remaining full tile (index n_full-1).
                 self._kv_load(K_t, V_t, batch_start, batch_idx, tail_idx, self.last_Bc)
-                tile(K_a, V_a, P_full, P_ub_full, n_full - 1, self.Bc)
+                tile(K_a, V_a, P_full, n_full - 1, self.Bc)
             # Tail tile for every n_full >= 1.
-            tile(K_t, V_t, P_tail, P_ub_tail, tail_idx, self.last_Bc, last=True)
+            tile(K_t, V_t, P_tail, tail_idx, self.last_Bc, last=True)
 
         l_gm_offset = self.get_l_gm_offset(batch_start, batch_idx, self.Nq, self.Br, q_blk_idx)
         self.output_norm_and_write(Oi_l1, li, mi, qo_gm_offset, l_gm_offset, q_blk_h)
