@@ -30,10 +30,13 @@ Contract points (see ../fused_activation_contract.md):
     ../tik_qkv_epilogue.py::_round_bf16 (SHA pinned in the contract);
   * explicit FP32 vdiv on BF16-rounded operands, clamp to [-128,127] before
     vconv('round') (integral endpoints commute with final RNE);
-  * low signed byte extraction is vectorised: int32 -> uint8 after a +128
-    bias (so truncating and saturating narrowing both give the same byte),
-    then a 16-bit-lane xor with 0x8080 written as (w|M)-(w&M).  The scalar
-    loop remains as a build/emit fallback and is recorded per kernel.
+  * low signed byte extraction is vectorised through conversion forms the
+    910A actually supports: f32 -> s32 ('round', the existing RNE step),
+    s32 -> f32, f32 -> f16 and f16 -> s8.  The last three are exact for the
+    integer values produced by the first, so the result is the same int8
+    byte as the old scalar low-byte gather independent of the final
+    narrowing's rounding mode.  The scalar loop remains as a build/emit
+    fallback and is recorded per kernel.
 
 Shape admission
 ---------------
@@ -51,9 +54,11 @@ rounds/divides/clamps/packs one chunk at a time.  The chunk is the largest
 divisor of K/256 that keeps the explicit UB use under 180 KiB.  The arithmetic
 per 256-group is byte-for-byte the same plan as the carry-in emitter.
 
-Version 2 replaces the K scalar byte moves per row with vector narrowing and a
-16-bit bit-flip (see `_vector_pack`).  The kernel name carries `_v2` so caches
-from the scalar-pack version are never reused by accident.
+Version 3 replaces the K scalar byte moves per row with the supported 910A
+conversion chain in `_vector_pack`.  Version 2's int32->uint8 narrowing and
+uint16 subtract are not accepted by this chip (`f162s8r` is also unsupported),
+so v3 only uses conversion strings that query True on Ascend910A/dav-c100.
+The kernel name carries `_v3` so no older cache can be reused.
 """
 from __future__ import annotations
 
@@ -64,7 +69,7 @@ MAX_UB_BYTES = 180 * 1024     # self-imposed explicit-UB ceiling (target has 192
 BF16_MAX_WORD = 0x7F7F0000    # float32(0x1.fep+127)
 SCALE_FLOOR_WORD = 0x0DA24260  # float32(1e-30)
 INV127 = 1.0 / 127.0
-NAME_VERSION = 'v2'
+NAME_VERSION = 'v3'
 PACK_VEC = 'vec'
 PACK_SCALAR = 'scalar'
 
@@ -72,15 +77,15 @@ PACK_SCALAR = 'scalar'
 def pack_mode_for(plat):
     """Return the platform query's preferred pack strategy (for reporting).
 
-    The vector path needs int32->uint8 narrowing and uint16 bitwise/subtract
-    vector ops.  If any check is false (or raises), this returns PACK_SCALAR;
-    the build driver still *attempts* PACK_VEC first because the platform
-    query can be conservative, and only falls back when the compiler rejects
-    the emitted source.  The chosen path is recorded per kernel.
+    The vector path uses only conversion forms verified supported on
+    910A/dav-c100: f322s32r, s322f32, f322f16 and f162s8.  If any check is
+    false (or raises), this returns PACK_SCALAR; the build driver still
+    *attempts* PACK_VEC first and falls back if emission or compilation
+    fails.  The chosen path is recorded per kernel.
     """
     try:
-        checks = (('vconv', 's322u8'), ('vand', 'uint16'),
-                  ('vor', 'uint16'), ('vsub', 'uint16'))
+        checks = (('vconv', 'f322s32r'), ('vconv', 's322f32'),
+                  ('vconv', 'f322f16'), ('vconv', 'f162s8'))
         return PACK_VEC if all(
             plat.intrinsic_check_support('Intrinsic_' + op, dt)
             for op, dt in checks) else PACK_SCALAR
@@ -206,30 +211,29 @@ def _finish_scale(t, maximum, denom, rs, idx):
     t.vector_dup(64, denom, val, 1, 1, 8)
 
 
-def _vector_pack(t, ints, q16, lo, hi, bias128, m80, chunk):
-    """Vector low-byte gather: int32[chunk] -> int8[chunk].
+def _vector_pack(t, ints, q, b, lo, chunk):
+    """Low-byte pack using only conversion forms supported on 910A.
 
-    `ints` holds values in [-128, 127].  Add 128 in int32, narrow to uint8
-    (the result is in [0, 255], so truncating and saturating narrowing agree),
-    then flip bit 7 of every byte.  On uint16 words the flip is
-    (w | 0x8080) - (w & 0x8080), which equals w ^ 0x8080; the subtraction
-    never borrows across the two bytes (bit 7 can only be set in the minuend
-    when it is also set in the subtrahend).  `q16` is the chunk's byte storage
-    viewed as uint16 words (so the uint16 view is a narrowing cast from a
-    larger element type, never an int8->uint16 widening cast); `lo`/`hi` are
-    free uint16 chunk buffers in pass 2; `bias128` and `m80` are 64-word int32
-    constants.
+    `ints` is `a.reinterpret_cast_to('int32')` holding values in [-128, 127]
+    (the clamped quotient after `vconv(..., 'round', ...)` whose RNE step is
+    unchanged).  The chain is:
+
+        s32 -> f32 (b)          exact for every int32 in [-128, 127]
+        f32 -> f16 (lo as f16)  exact for every integer in [-128, 127]
+        f16 -> s8  (q)          exact for every integer in [-128, 127]
+
+    The last conversion is `f162s8` (the `f162s8r` spelling is not supported
+    on 910A).  Its rounding mode cannot change the result because the inputs
+    are already exact integers in the int8 range; saturation cannot trigger
+    either.  `b` is the free float32 chunk scratch; `lo` is the free uint16
+    chunk scratch viewed as float16.  f16->s8 handles 128 elements per repeat
+    (8 src blocks -> 4 dst blocks), unlike the 32-bit->16-bit forms that do
+    64 per repeat.
     """
-    t.vadd(64, ints, ints, bias128, chunk // 64, 1, 1, 1, 8, 8, 0)
-    # Low-level vconv narrowing: 64 int32 per repeat -> 64 uint8 = 2 blocks,
-    # source is 8 blocks; same argument pattern as the proven f32->f16 cast.
-    t.vconv(64, 'none', q16.reinterpret_cast_to('uint8'), ints,
-            chunk // 64, 1, 1, 2, 8)
-    m80u = m80.reinterpret_cast_to('uint16')
-    r16 = chunk // 256
-    t.vor(128, lo, q16, m80u, r16, 1, 1, 1, 8, 8, 0)
-    t.vand(128, hi, q16, m80u, r16, 1, 1, 1, 8, 8, 0)
-    t.vsub(128, q16, lo, hi, r16, 1, 1, 1, 8, 8, 8)
+    t.vconv(64, 'none', b, ints, chunk // 64, 1, 1, 8, 8)
+    half = lo.reinterpret_cast_to('float16')
+    t.vconv(64, 'none', half, b, chunk // 64, 1, 1, 4, 8)
+    t.vconv(128, 'none', q, half, chunk // 128, 1, 1, 4, 8)
 
 
 def chunk_groups_for(k, budget=MAX_UB_BYTES):
@@ -243,8 +247,8 @@ def chunk_groups_for(k, budget=MAX_UB_BYTES):
             continue
         chunk = g * GROUP
         # 25*chunk (a,b,c,parity,pf,lo,hi,q) + 4*K (rotated row)
-        # + 1568 constants (scalar table plus the two vector-pack words)
-        if 25 * chunk + 4 * k + 1568 <= budget:
+        # + 1056 constants (mask/bias/clear, row scales, denom)
+        if 25 * chunk + 4 * k + 1056 <= budget:
             best = g
     if best is None:
         raise ValueError('no chunk fits UB budget')
@@ -255,7 +259,7 @@ def explicit_ub_bytes(k, m=None):
     """Upper bound of explicitly allocated UB bytes per active core."""
     cg = chunk_groups_for(k)
     chunk = cg * GROUP
-    return 25 * chunk + 4 * k + 1568
+    return 25 * chunk + 4 * k + 1056
 
 
 def emit_kernel(tik, plat, m, k, pack_mode=None):
@@ -313,18 +317,10 @@ def emit_kernel(tik, plat, m, k, pack_mode=None):
         a, b, c, rne = _table(t, lambda n, s: ub('float32', n, s),
                               lambda n, s: ub('int32', n, s), 'act_', chunk)
         lo, hi = [ub('uint16', chunk, 'act_halfwords_' + s) for s in ('lo', 'hi')]
-        # Chunk byte storage as uint16 words: the vector pack needs a uint16
-        # view and the DMA needs int8[chunk]; both are narrowing casts from
-        # this buffer (the proven reinterpret direction on this SDK).
-        q = ub('uint16', chunk // 2, 'act_bytes')
+        q = ub('int8', chunk, 'act_bytes')
         rot = ub('float32', k, 'act_rot')
         rs = ub('float32', ROWS, 'act_row_scales')
         denom = ub('float32', 64, 'act_denom')
-        if pack_mode == PACK_VEC:
-            bias128 = ub('int32', 64, 'act_bias128')
-            m80 = ub('int32', 64, 'act_flip80')
-            t.vector_dup(64, bias128, 128, 1, 1, 8)
-            t.vector_dup(64, m80, -2139062144, 1, 1, 8)  # 0x80808080
         with t.for_range(0, (m // ROWS + blocks - 1) // blocks) as step:
             packet = step * blocks + core
             with t.if_scope(packet < m // ROWS):
@@ -358,15 +354,14 @@ def emit_kernel(tik, plat, m, k, pack_mode=None):
                         ints = a.reinterpret_cast_to('int32')
                         t.vconv(64, 'round', ints, c, chunk // 64, 1, 1, 8, 8)
                         if pack_mode == PACK_VEC:
-                            _vector_pack(t, ints, q, lo, hi, bias128, m80, chunk)
+                            _vector_pack(t, ints, q, b, lo, chunk)
                         else:
                             # Scalar low-byte gather fallback.
                             byte = ints.reinterpret_cast_to('int8')
-                            q8 = q.reinterpret_cast_to('int8')
                             with t.for_range(0, chunk) as kk:
-                                q8[kk].set_as(byte[4 * kk])
+                                q[kk].set_as(byte[4 * kk])
                         t.data_move(packed[ci * (chunk // 32), row, 0],
-                                    q.reinterpret_cast_to('int8'),
+                                    q,
                                     0, chunk // 32, 1, 0, m - 1)
                 t.data_move(scales[packet * ROWS], rs, 0, 1, 1, 0, 0)
     return t, name, (x, aux0, aux1), (packed, scales)

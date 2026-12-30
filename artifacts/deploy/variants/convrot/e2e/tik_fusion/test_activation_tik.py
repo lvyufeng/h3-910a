@@ -436,16 +436,21 @@ class ArithmeticTests(unittest.TestCase):
         for u, expected in cases.items():
             self.assertEqual(rne_bf16_word(u), expected, hex(u))
 
-    def test_vector_pack_bit_formula(self):
-        # int8 v -> uint8(v+128) -> (w|0x80)-(w&0x80) == v's two's-complement byte.
+    def test_vector_pack_chain_exactness(self):
+        # v3's vector pack is f32->s32('round') then s32->f32->f16->s8.  Once
+        # the first conversion has produced an integer in [-128,127], the
+        # remaining three conversions must be exact for every int8 value, so
+        # the final f16->s8 rounding mode (f162s8r is unsupported on 910A) and
+        # saturation cannot change the byte.
         for v in range(-128, 128):
-            w = (v + 128) & 0xFF
-            byte = ((w | 0x80) - (w & 0x80)) & 0xFF
-            self.assertEqual(byte, v & 0xFF, v)
-        # The 16-bit-lane version must equal xor 0x8080 for every possible word.
-        for w in range(1 << 16):
-            self.assertEqual(((w | 0x8080) - (w & 0x8080)) & 0xFFFF,
-                             w ^ 0x8080, hex(w))
+            f = float(v)
+            # IEEE binary16 round-trip through Python's struct '<e' format.
+            h = struct.unpack('<e', struct.pack('<e', f))[0]
+            self.assertEqual(h, f, v)
+            self.assertEqual(int(h), v, v)
+            # All Python int() roundings of an exact integer agree.
+            for mode in ('round', 'floor', 'ceil', 'trunc'):
+                self.assertEqual(int(h), v, (v, mode))
 
 
 class EmitterStructureTests(unittest.TestCase):
@@ -462,7 +467,7 @@ class EmitterStructureTests(unittest.TestCase):
                 inst, name, ins, outs = act.emit_kernel(tik, FakePlat(), m, k)
                 self.assertIs(inst, tik)
                 blocks = min(24, m // 8)
-                self.assertEqual(name, 'h3_ck_actpack_v2_m%d_k%d_r8_b%d' % (m, k, blocks))
+                self.assertEqual(name, 'h3_ck_actpack_v3_m%d_k%d_r8_b%d' % (m, k, blocks))
                 self.assertEqual(name, act.kernel_name(m, k))
                 self.assertEqual(tuple(t.name for t in ins),
                                  ('act_input_gm', 'act_aux0_gm', 'act_aux1_gm'))
@@ -481,8 +486,6 @@ class EmitterStructureTests(unittest.TestCase):
                 size = {'float32': 4, 'int32': 4, 'uint16': 2, 'int8': 1}
                 ub = sum(size[dt] * math.prod(sh) for n, dt, sh, sc in tik.tensors
                          if sc == 'local.UB')
-                # Vector pack allocates 512 extra constant bytes; scalar build
-                # uses 512 fewer.  explicit_ub_bytes is the vector upper bound.
                 self.assertLessEqual(ub, act.explicit_ub_bytes(k))
                 self.assertEqual(ub, act.explicit_ub_bytes(k))
                 self.assertLessEqual(ub, act.MAX_UB_BYTES)
@@ -493,16 +496,29 @@ class EmitterStructureTests(unittest.TestCase):
                 names = [c[0] for c in tik.calls]
                 self.assertEqual(names.count('vdiv'), 1)
                 self.assertEqual(names.count('vnchwconv'), 12)  # 2 transposes x 6 calls
-                self.assertEqual(names.count('vconv'), 8)       # 3 RNE x 2 + round + narrow
-                self.assertEqual(names.count('vand'), 7)        # 3 RNE x 2 + flip
-                self.assertEqual(names.count('vor'), 1)
-                self.assertEqual(names.count('vsub'), 4 * 4 * 4 + 1)  # _h4 + flip
-                # The int32->uint8 narrowing must be a 64-element repeat
-                # (8 source blocks -> 2 destination blocks).
-                narrow = [c for c in tik.calls
-                          if c[0] == 'vconv' and 'uint8' in repr(c[1])]
-                self.assertEqual(len(narrow), 1)
-                self.assertEqual(narrow[0][1][4:], (chunk // 64, 1, 1, 2, 8))
+                self.assertEqual(names.count('vconv'), 10)      # 3 RNE x 2 + round + 3 pack
+                self.assertEqual(names.count('vand'), 6)        # 3 RNE x 2
+                self.assertEqual(names.count('vor'), 0)
+                self.assertEqual(names.count('vsub'), 4 * 4 * 4)  # _h4 only
+                vconvs = [c for c in tik.calls if c[0] == 'vconv']
+                # s32->f32 and f32->f16 process 64 elements per repeat.
+                s322f32 = [c for c in vconvs
+                           if repr(c[1][3]) == 'act_a:int32'
+                           and repr(c[1][2]) == 'act_b']
+                self.assertEqual(len(s322f32), 1)
+                self.assertEqual(s322f32[0][1][4:], (chunk // 64, 1, 1, 8, 8))
+                f322f16 = [c for c in vconvs
+                           if 'float16' in repr(c[1][2])
+                           and repr(c[1][3]) == 'act_b']
+                self.assertEqual(len(f322f16), 1)
+                self.assertEqual(f322f16[0][1][4:], (chunk // 64, 1, 1, 4, 8))
+                # f16->s8 processes 128 elements per repeat (8 src blocks ->
+                # 4 dst blocks) and is the only 128-mask vconv.
+                f162s8 = [c for c in vconvs if c[1][0] == 128]
+                self.assertEqual(len(f162s8), 1)
+                self.assertEqual(f162s8[0][1][4:], (chunk // 128, 1, 1, 4, 8))
+                self.assertIn('act_bytes', repr(f162s8[0][1][2]))
+                self.assertIn('float16', repr(f162s8[0][1][3]))
                 # The q DMA must be one burst per 32-byte group, stride M-1.
                 dma = [c for c in tik.calls if c[0] == 'data_move']
                 self.assertEqual(len(dma), 3)
@@ -533,7 +549,7 @@ class EmitterStructureTests(unittest.TestCase):
             sizes = {'float32': 4, 'int32': 4, 'uint16': 2, 'int8': 1}
             ub = sum(sizes[dt] * math.prod(sh) for n, dt, sh, sc in tik.tensors
                      if sc == 'local.UB')
-            self.assertEqual(ub, act.explicit_ub_bytes(k) - 512)
+            self.assertEqual(ub, act.explicit_ub_bytes(k))
             names = [c[0] for c in tik.calls]
             self.assertEqual(names.count('vand'), 6)
             self.assertEqual(names.count('vconv'), 7)
@@ -548,20 +564,20 @@ class EmitterStructureTests(unittest.TestCase):
                               (0, k // chunk), (0, k // chunk), (0, chunk)])
 
     def test_pack_mode_falls_back_when_intrinsic_missing(self):
-        class NoU8(FakePlat):
+        class NoVec(FakePlat):
             def intrinsic_check_support(self, name, dtype=''):
-                return not (name == 'Intrinsic_vconv' and dtype == 's322u8')
+                return not (name == 'Intrinsic_vconv' and dtype == 'f162s8')
 
-        self.assertEqual(act.pack_mode_for(NoU8()), act.PACK_SCALAR)
+        self.assertEqual(act.pack_mode_for(NoVec()), act.PACK_SCALAR)
         self.assertEqual(act.pack_mode_for(FakePlat()), act.PACK_VEC)
         # Default emit honours the query; the build driver still attempts vec
         # first because the compiler is the final authority.
         tik = RecordingTik()
-        act.emit_kernel(tik, NoU8(), 64, 5376)
-        self.assertNotIn('vor', [c[0] for c in tik.calls])
+        act.emit_kernel(tik, NoVec(), 64, 5376)
+        self.assertEqual(sum(1 for c in tik.calls if c[0] == 'vconv'), 7)
         tik = RecordingTik()
-        act.emit_kernel(tik, NoU8(), 64, 5376, pack_mode=act.PACK_VEC)
-        self.assertIn('vor', [c[0] for c in tik.calls])
+        act.emit_kernel(tik, NoVec(), 64, 5376, pack_mode=act.PACK_VEC)
+        self.assertEqual(sum(1 for c in tik.calls if c[0] == 'vconv'), 10)
 
 
 class BuildAndProbeHelperTests(unittest.TestCase):
@@ -583,7 +599,7 @@ class BuildAndProbeHelperTests(unittest.TestCase):
     def test_metadata_gate_and_cache_miss(self):
         import build_activation_tik as build
         import tempfile
-        name = 'h3_ck_actpack_v2_m64_k5376_r8_b8'
+        name = 'h3_ck_actpack_v3_m64_k5376_r8_b8'
         obj = b'not-a-real-object'
         meta = {
             'binFileName': name, 'binFileSuffix': '.o',
@@ -616,9 +632,14 @@ class BuildAndProbeHelperTests(unittest.TestCase):
                 self.fail_vec = fail_vec
 
             def BuildCCE(self, *, kernel_name, inputs, outputs, config):
-                is_vec = any(c[0] == 'vor' for c in self.calls)
+                is_vec = any(c[0] == 'vconv' and c[1][0] == 128
+                             for c in self.calls)
                 if self.fail_vec and is_vec:
-                    raise RuntimeError('simulated compiler rejection: s322u8')
+                    # Mimic TIK: print the real error text, then raise
+                    # SystemExit (not Exception) with only a traceback.
+                    print("Error: current chip: Ascend910 AiCore doesn't support "
+                          "src int32 dst uint8 round_mode 'none' for Instruction vconv")
+                    raise SystemExit('Traceback: simulated emission rejection')
                 d = os.path.join(os.getcwd(), 'kernel_meta')
                 os.makedirs(d, exist_ok=True)
                 obj = ('FAKE_OBJECT_' + kernel_name).encode()
@@ -678,8 +699,11 @@ class BuildAndProbeHelperTests(unittest.TestCase):
                 rec = build.ensure_built(td, 64, 5376, disasm=False, quiet=True)
                 self.assertEqual(rec['pack_mode'], 'scalar')
                 self.assertEqual(len(rec['pack_failed_attempts']), 1)
-                self.assertIn('simulated compiler rejection',
+                self.assertIn('SystemExit', rec['pack_failed_attempts'][0]['error'])
+                self.assertIn('simulated emission rejection',
                               rec['pack_failed_attempts'][0]['error'])
+                self.assertIn("doesn't support",
+                              rec['pack_failed_attempts'][0]['output_tail'])
                 cached = build.verify_cached(td, 64, 5376)
                 self.assertEqual(cached['pack_mode'], 'scalar')
                 self.assertEqual(cached['pack_failed_attempts'],

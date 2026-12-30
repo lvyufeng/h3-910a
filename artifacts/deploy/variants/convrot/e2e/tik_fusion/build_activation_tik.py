@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -198,6 +200,60 @@ def _record(m, k, name, blocks, d, obj_p, meta_p, obj, meta_raw, reused, build_s
     }
 
 
+class _AttemptCapture:
+    """Capture the Python prints and fds 1/2 of one build attempt.
+
+    TIK reports instruction-validation errors by printing the error text to
+    stdout and raising SystemExit (not Exception).  Capturing both the Python
+    streams and the file descriptors keeps that text for the receipt's
+    failed_attempts entry, and lets the build driver continue to the scalar
+    fallback instead of aborting the whole probe.
+    """
+
+    def __init__(self):
+        self.py = io.StringIO()
+        self.fd_text = ''
+        self._tmp = None
+        self._saved = []
+        self._old = None
+
+    def __enter__(self):
+        self._old = (sys.stdout, sys.stderr)
+        try:
+            self._saved = [os.dup(1), os.dup(2)]
+            self._tmp = tempfile.TemporaryFile()
+            os.dup2(self._tmp.fileno(), 1)
+            os.dup2(self._tmp.fileno(), 2)
+        except OSError:
+            self._saved = []
+            self._tmp = None
+        sys.stdout = self.py
+        sys.stderr = self.py
+        return self
+
+    def __exit__(self, *exc_info):
+        if self._old is not None:
+            sys.stdout, sys.stderr = self._old
+            self._old = None
+        for fd, saved in zip((1, 2), self._saved):
+            try:
+                os.dup2(saved, fd)
+            finally:
+                os.close(saved)
+        self._saved = []
+        if self._tmp is not None:
+            try:
+                self._tmp.seek(0)
+                self.fd_text = self._tmp.read().decode('utf-8', 'replace')
+            finally:
+                self._tmp.close()
+                self._tmp = None
+        return False
+
+    def text(self):
+        return '\n'.join(p for p in (self.py.getvalue(), self.fd_text) if p)
+
+
 def ensure_built(out_dir, m, k, *, force=False, disasm=True,
                  sdk=DEFAULT_SDK, quiet=False, allow_build=True):
     """Build (or reuse) one kernel and return its verified record."""
@@ -235,22 +291,38 @@ def ensure_built(out_dir, m, k, *, force=False, disasm=True,
             shutil.rmtree(work)
         work.mkdir(mode=0o700, parents=True)
         cwd = os.getcwd()
+        capture = _AttemptCapture()
+        failure = None
         try:
             os.chdir(work)
             try:
-                instance, emitted, inputs, outputs = act.emit_kernel(
-                    tik, plat, m, k, pack_mode=mode)
-                if emitted != name:
-                    raise RuntimeError('emitter name mismatch: %s' % emitted)
-                instance.BuildCCE(
-                    kernel_name=emitted, inputs=list(inputs), outputs=list(outputs),
-                    config={'save_temp_cce_file': True, 'dump_cce_code': False})
-            except Exception as exc:  # noqa: BLE001 - recorded as a failed attempt
+                with capture:
+                    instance, emitted, inputs, outputs = act.emit_kernel(
+                        tik, plat, m, k, pack_mode=mode)
+                    if emitted != name:
+                        raise RuntimeError('emitter name mismatch: %s' % emitted)
+                    instance.BuildCCE(
+                        kernel_name=emitted, inputs=list(inputs), outputs=list(outputs),
+                        config={'save_temp_cce_file': True, 'dump_cce_code': False})
+            except BaseException as exc:  # TIK validation raises SystemExit too
+                if isinstance(exc, KeyboardInterrupt):
+                    raise
+                failure = exc
+            if failure is not None:
+                captured = capture.text()
                 failed_attempts.append({
                     'pack_mode': mode,
-                    'error': '%s: %s' % (type(exc).__name__, str(exc)[:1000])})
+                    'error': '%s: %s' % (type(failure).__name__,
+                                         str(failure)[:1000]),
+                    'output_tail': captured[-2000:] if captured else ''})
+                if captured and not quiet:
+                    print('--- failed %s %s attempt output ---' % (name, mode),
+                          file=sys.stderr)
+                    print(captured[-4000:], file=sys.stderr)
                 if attempt == len(attempts) - 1:
-                    raise
+                    raise RuntimeError(
+                        'all pack attempts failed for %s: %s' % (name, failed_attempts)
+                    ) from failure
                 continue
         finally:
             os.chdir(cwd)

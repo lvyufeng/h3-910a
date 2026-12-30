@@ -656,7 +656,7 @@ def main():
 
     root = Path(a.root).resolve()
     receipt = {
-        'schema': 'h3.act_tik.probe/v2',
+        'schema': 'h3.act_tik.probe/v3',
         'phase': 'start',
         'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'command': sys.argv,
