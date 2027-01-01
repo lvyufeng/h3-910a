@@ -30,6 +30,7 @@ SPECIAL = {
     'NPU_encoder_FP16_executed124.py': CV.parents[2] / 'diagnostics/round124/NPU_encoder_FP16_executed124.py',
     'component-identities-323.json': CV.parent / 'fastvideo/release_metadata/component-identities-323.json',
     'fa_next_kernel.py': CV / 'fa_next' / 'fa_next_kernel.py',
+    'fa_next_v6_kernel.py': CV / 'fa_next' / 'fa_next_v6_kernel.py',
 }
 
 
