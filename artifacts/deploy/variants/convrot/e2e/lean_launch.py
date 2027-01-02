@@ -46,8 +46,8 @@ def live(case, margin):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162', 'c163', 'c164', 'c165', 'c167', 'c168', 'c169'):
-        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162|c163|c164|c165|c167|c168|c169')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162', 'c163', 'c164', 'c165', 'c167', 'c168', 'c169', 'c170'):
+        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162|c163|c164|c165|c167|c168|c169|c170')
     key = sys.argv[1]
     case = importlib.import_module(key + '_cases')
     plan = importlib.import_module(key + '_launch_plan')
@@ -67,7 +67,7 @@ def main():
     sources, metadata, env = plan.prepare(registry, E)
     manifest = case.manifest()
     expected = {'c162': 114, 'c163': 114, 'c164': 114, 'c165': 114,
-                'c167': 115, 'c168': 116, 'c169': 117}.get(key, 113)
+                'c167': 115, 'c168': 116, 'c169': 117, 'c170': 118}.get(key, 113)
     old.need(set(manifest) == set(sources)
              and len(manifest) == len(sources) == expected,
              key + ' manifest')
@@ -75,7 +75,8 @@ def main():
     with tarfile.open(fileobj=payload, mode='w:gz', compresslevel=6) as tf:
         for n in manifest:
             p = SPECIAL.get(n, E / n if (E / n).is_file() else CV / n)
-            old.need(p.resolve() == p and p.is_file() and (p.name == n or n in SPECIAL),
+            old.need(p.resolve() == p and p.is_file()
+                     and (n in SPECIAL or p == E / n or p == CV / n),
                      'unexpected source: ' + n)
             old.need(n.endswith('.py') or n in metadata, 'unexpected non-source: ' + n)
             data = p.read_bytes()
