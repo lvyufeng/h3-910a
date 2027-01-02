@@ -1,0 +1,78 @@
+{
+  "schema": "h3.convrot.c169_media_tolerance_proposal/v1",
+  "status": "PROPOSED_AWAITING_USER_DECISION",
+  "verdict": "Awaiting",
+  "binding": false,
+  "note": "Proposal only. C169 measures and records; it does not evaluate these thresholds and does not report Keep. The user must decide before any value becomes binding.",
+  "case": {
+    "key": "c169",
+    "run": "e2e20261210c169",
+    "scope": "convrot_ts58_card0_c169",
+    "entry": "c169_worker",
+    "steps": 50,
+    "pre_registration_comment": "8295947947"
+  },
+  "measurements": {
+    "video": [
+      "per-frame max absolute RGB difference",
+      "per-frame PSNR over 8-bit RGB (null when identical)",
+      "per-frame differing value count and mean absolute difference",
+      "differing-frame count, first differing frame, worst/mean PSNR, overall max-abs"
+    ],
+    "audio": [
+      "PCM max absolute difference",
+      "relative RMS sqrt(sum((produced-reference)^2)/sum(reference^2)) over all channels/samples",
+      "differing sample count",
+      "per-channel max-abs and relative RMS"
+    ],
+    "metadata": [
+      "container/codec/geometry metadata exact equality",
+      "bytes, bytes_sha256 and canonical media-dict digests for both media objects",
+      "decoded video-array and PCM digests for both clips"
+    ]
+  },
+  "structural_hard_gates": [
+    "missing or unreadable produced/reference clip",
+    "file digest or size mismatch against the media dict or pinned C140 reference",
+    "container/codec/geometry metadata inequality",
+    "wrong duration, frame count, frame rate, sample rate or channel layout",
+    "decode errors, corrupt frames, blank/static video, incomplete audio",
+    "decoded frame/PCM shape mismatch, non-finite audio, decode exception"
+  ],
+  "proposal_rule": {
+    "audio_pcm_max_abs": "ceil(max(0.008973320946097374, 1.25 * measured), 1e-6)",
+    "audio_pcm_relative_rms": "ceil(1.25 * measured, 1e-6)",
+    "video_worst_frame_psnr_db": "floor(worst_measured - 3.0, 0.1) when any frame differs",
+    "video_frame_max_abs": "recorded only",
+    "video_differing_frames": "recorded only"
+  },
+  "evidence": {
+    "c147": {
+      "source": "c147_4090_20261227/clip_compare.json",
+      "audio_max_abs": 0.008973320946097374,
+      "audio_mean_abs": 8.045735739869997e-05,
+      "video_identical": true,
+      "finding": "4090 reference path, same request twice: video bit-identical, audio PCM not bit-identical"
+    },
+    "c146": {
+      "source": "ts58_c146_20261210.json",
+      "pure_decode_max_abs": 250,
+      "pure_decode_mean_abs": 4.284173542153427,
+      "pure_decode_frames": 107,
+      "finding": "910A pure video VAE decode of the same synthetic latent twice differed on all frames"
+    },
+    "prior_receipts": {
+      "c142": ["bytes", "bytes_sha256"],
+      "c163": ["bytes", "bytes_sha256", "rms_millidbfs_per_channel"],
+      "c168": ["bytes", "bytes_sha256", "rms_millidbfs_per_channel"],
+      "finding": "container/codec metadata stayed equal to C140; only digests/sizes and audio RMS level differed"
+    }
+  },
+  "questions_for_user": [
+    "Audio PCM max_abs: accept 0.008973320946097374 as a lower bound, and what headroom over the C169 measurement?",
+    "Video PSNR: what floor, worst-frame or mean, and how many differing frames are allowed?",
+    "Audio relative RMS: what threshold, overall or per-channel?",
+    "Should thresholds be fixed against C140 or re-derived per run?",
+    "Confirm C169 is measurement/proposal only (Awaiting, never Keep)?"
+  ]
+}

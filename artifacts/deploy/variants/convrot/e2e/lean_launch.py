@@ -46,8 +46,8 @@ def live(case, margin):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162', 'c163', 'c164', 'c165', 'c167', 'c168'):
-        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162|c163|c164|c165|c167|c168')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('c141', 'c142', 'c143', 'c144', 'c145', 'c146', 'c148', 'c149', 'c150', 'c151', 'c152', 'c153', 'c154', 'c155', 'c158', 'c159', 'c162', 'c163', 'c164', 'c165', 'c167', 'c168', 'c169'):
+        raise SystemExit('usage: lean_launch.py c141|c142|c143|c144|c145|c146|c148|c149|c150|c151|c152|c153|c154|c155|c158|c159|c162|c163|c164|c165|c167|c168|c169')
     key = sys.argv[1]
     case = importlib.import_module(key + '_cases')
     plan = importlib.import_module(key + '_launch_plan')
@@ -67,7 +67,7 @@ def main():
     sources, metadata, env = plan.prepare(registry, E)
     manifest = case.manifest()
     expected = {'c162': 114, 'c163': 114, 'c164': 114, 'c165': 114,
-                'c167': 115, 'c168': 116}.get(key, 113)
+                'c167': 115, 'c168': 116, 'c169': 117}.get(key, 113)
     old.need(set(manifest) == set(sources)
              and len(manifest) == len(sources) == expected,
              key + ' manifest')
