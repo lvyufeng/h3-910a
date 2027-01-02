@@ -1,0 +1,175 @@
+{
+  "schema": "h3.gate2.plan/v1",
+  "issue": 17,
+  "scope": "numeric gate 2: 8-rank single-step full-model comparison before any production or TP use of fa_next v6 and the fused activation/quantisation TIK kernel",
+  "status": "prepared offline; no device run; no production change",
+  "definitions": {
+    "single_step": "one full MiniMax-H3 DiT forward through the 8-rank TP2+USP4 graph, replaying a pinned sigma snapshot; not a clip, not 49 steps",
+    "baseline_control": "same 8 ranks, same step, same model, production FA/projection unchanged",
+    "candidate": "same run with exactly one kernel mounted through a worker-local adapter; fallback path retained",
+    "cold_scope": "fresh output dir and fresh kernel cache: first forward includes one-time kernel build/compile and first-call setup; reported separately, never mixed into the warm number",
+    "warm_scope": "after explicit warmup iterations on the same process and shape with no rebuild; repeated measurements",
+    "rank_max_scope": "each rank records its own synchronized local elapsed; a collective all_reduce(MAX) yields the rank-max step time; report per-rank values, rank-max median/min/max, and peak memory",
+    "pass_rule": "bit-identical outputs to the control pass automatically; any measurable numeric difference is reported and requires the user's explicit item-by-item decision; no tolerance is invented here and the native self-repeat band is not an automatic tolerance"
+  },
+  "reference_paths": {
+    "production_entry": "artifacts/deploy/serve_h3.sh",
+    "production_engine_config": "artifacts/deploy/h3_service.py:195-213",
+    "production_attention_dispatch": "artifacts/diagnostics/round123/h3_910a_attn.py:413-414",
+    "production_fa_wrapper": "artifacts/diagnostics/round126/native_sources/fa910a.py:305-416",
+    "production_projection_wrappers": [
+      "artifacts/diagnostics/round128/original_sources/transformer.py:495-522",
+      "artifacts/deploy/h3_optimizations.py:56-125"
+    ],
+    "gate2_harness": "artifacts/diagnostics/round126/benchmark_actual_attention126.py",
+    "gate2_driver_pattern": "artifacts/diagnostics/round247/deployed/run_trim247.py",
+    "gate2_launcher_pattern": "artifacts/diagnostics/round247/deployed/run_pair247.sh",
+    "diagnostic_fa_mount": "artifacts/deploy/variants/convrot/e2e/c168_worker.py:820-928,960-984",
+    "diagnostic_activation_mount": "artifacts/deploy/variants/convrot/e2e/c168_worker.py:685-786",
+    "diagnostic_kernel_source": [
+      "artifacts/deploy/variants/convrot/fa_next/fa_next_v6_kernel.py",
+      "artifacts/deploy/variants/convrot/e2e/c167_activation.py"
+    ],
+    "single_card_result": "artifacts/deploy/variants/convrot/e2e/c168_readback_20270101/tolerance-report.json"
+  },
+  "topology_contract": {
+    "world_size": 8,
+    "ranks": 8,
+    "devices": "all eight Ascend 910A (ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7)",
+    "tensor_parallel": 2,
+    "ulysses_degree": 4,
+    "ring_degree": 1,
+    "text_encoder_tp": 8,
+    "islands": "HCCS islands 0-3 and 4-7; cross-island links are PHB/SYS",
+    "tp_must_stay_on": true,
+    "dtype_model": "FP16 matrices with original FP32 front/time/final/VAE parameters",
+    "strict_checks": "keep all 155 strict Half checks per step; do not use H3_SERVICE_PROD_HOTPATH for gate 2"
+  },
+  "harness_invocation_contract": {
+    "launcher": "/home/mseco/vllm910a/bin/torch_npu_run --standalone --nproc-per-node 8 <driver.py>",
+    "driver": "wrap benchmark_actual_attention126.py as in run_trim247.py",
+    "required_args": [
+      "--checkpoint /home/mseco/models/MiniMax-H3/FL2VA/transformer",
+      "--mode baseline",
+      "--label <fresh_label>",
+      "--tp 2 --usp 4 --offload native",
+      "--audit-sequence strict",
+      "--steps 25 (or 0/10/25/40/48; pre-register the set)",
+      "--warmup 2 --repeats 3 (minimum for gate 2)"
+    ],
+    "required_environment": [
+      "VLLM_OMNI_910A_FLASH_ATTN=1",
+      "VLLM_OMNI_910A_FP16_SEQ=1",
+      "VLLM_OMNI_910A_NO_FUSED_ACT=1",
+      "VLLM_OMNI_910A_NO_FUSED_NORM=1",
+      "H3_FA_BR_CAP=128",
+      "H3_FA_BC_CAP=384 (must be pre-registered; R218/R247 used 304)",
+      "H3_FA_TRIM_Q_LIMIT=41792",
+      "isolated H3_FA215_KERNEL_DIR for the candidate",
+      "ASCEND_RT_VISIBLE_DEVICES=0,1,2,3,4,5,6,7"
+    ],
+    "required_weights_and_fixtures": [
+      "FP16 checkpoint /home/mseco/models/MiniMax-H3/FL2VA/transformer (on host, not downloaded)",
+      "/tmp/h3_align12401 pinned annotations and NPU_sigma_checks124c baseline predictions",
+      "/tmp/h3_align12301 same_initial_sampling123.pt and manifest",
+      "runtime modules: h3_replay123, fp32_patch_residual_guard123, fp32_time_residual_guard123, matrix_safety126"
+    ],
+    "required_lease": "explicitly claimed and unexpired 8-device lease on the authorized host (the R126/R247 harness ran on ts-217); receipt must record host, boot/clock, lease start/end",
+    "receipts": "per-rank <out>/candidate_rank{rank}.json; rank0 saves prediction_stepXX_repeatY.pt plus sha256; rank-max via all_reduce(MAX)"
+  },
+  "steps": [
+    {
+      "id": "G0",
+      "name": "offline readiness and freeze",
+      "measures": "static pins, shape/topology table, gate-1 applicability, candidate/control manifest",
+      "device_required": false,
+      "authorization_required": false,
+      "actions": [
+        "run check_readiness.py and record its JSON output",
+        "freeze the exact control and candidate source/object/dependency hashes",
+        "pre-register selected steps, warmup/repeats, tile caps, reference, and user-approved tolerance"
+      ],
+      "pass_criteria": "manifest is complete and deterministic; every pre-existing pinned file is unchanged; the blocking mismatch list is either resolved in a new worker-local adapter or accepted by the user"
+    },
+    {
+      "id": "G1",
+      "name": "production-shape micro-benchmark (conditional; gate 1 redo)",
+      "measures": "fa_next v6 (rebuilt for production shape 1x7x43776x128, key limit 41769, 30 cores) vs the production FA kernel on identical production-shape operands, including key-tail masking and NZ layout",
+      "device_required": "1 card",
+      "authorization_required": true,
+      "actions": [
+        "generalize/tail-mask the kernel for key_limit=41769 and the production tiling",
+        "rebuild and verify new object/metadata digests and blockDim=30",
+        "run interleaved A/B with LSE and O comparisons, with tail-poison coverage"
+      ],
+      "pass_criteria": "finite outputs; reported relRMS/max|diff|/LSE deltas within the user-approved tolerance; object identity and launch counts recorded; if bit-identical, state that and still record the production-shape operands used",
+      "note": "current gate-1 evidence is v6-vs-v4 bit-identity on synthetic operands at the diagnostic shape only; it is not sufficient for the production shape or for comparing against the production FA kernel"
+    },
+    {
+      "id": "G2",
+      "name": "8-rank control run (no candidate kernel)",
+      "measures": "baseline single-step numeric output and warm rank-max timing of the production graph on all eight devices; TP/USP group identity and physical mapping; 155 strict Half checks; pinned R124 comparison",
+      "device_required": "all 8 devices",
+      "authorization_required": true,
+      "actions": [
+        "fresh output dir and fresh kernel cache; record cold first call separately",
+        "run the harness with the pre-registered step set and warmup/repeats",
+        "verify tp_actual=2, tp_group_ranks, local_heads=28 before USP (7 at attention), 155 checks, finite outputs",
+        "record per-rank elapsed, rank-max, peak allocated bytes, and the actual FA kernel symbol/blockDim/launch count"
+      ],
+      "pass_criteria": "8/8 rank receipts complete; strict safety audit passes; finite outputs; baseline comparison recorded; no run-to-run instability larger than the pre-registered repeat spread"
+    },
+    {
+      "id": "G3",
+      "name": "candidate A: fa_next v6 mounted in the production attention dispatch",
+      "measures": "candidate-vs-control single-step numeric deltas (video and audio, rank 0 plus a shared-rank consistency check), kernel hit evidence, warm rank-max step time, per-rank spread, cold first-call cost, interaction with trim/tile/guard fast paths",
+      "device_required": "all 8 devices",
+      "authorization_required": true,
+      "actions": [
+        "mount through a worker-local adapter implementing flash_attention_910a(q,k,v,scale,stream,n_pad) using the production shape/key-limit path, or through a registered backend; keep the fallback",
+        "build/verify/seal/register per rank-only once, in a private run root; never overwrite the baseline object or cache",
+        "run control/candidate in a balanced order (e.g. control, candidate, candidate, control) with the same selected steps",
+        "report both same-session control-vs-candidate deltas and the pinned R124 comparison"
+      ],
+      "pass_criteria": "all 8 rank receipts and strict checks; candidate FA symbol/blockDim/launch counts prove it actually ran on every rank; finite; numeric deltas within the pre-approved tolerance; if any delta exceeds it, stop, restore, report and request a user decision; timing only claimed at the measured warm rank-max scope and never substituted for whole-clip timing"
+    },
+    {
+      "id": "G4",
+      "name": "candidate B: fused activation/quantisation kernel (blocked pending scope decision)",
+      "measures": "would measure candidate-vs-control projections and full-step outputs if a production INT8/ConvRot projection path existed",
+      "device_required": "all 8 devices if authorized",
+      "authorization_required": true,
+      "actions": [
+        "first obtain the user's decision on whether the ConvRot INT8 model/path is in scope for the 8-rank TP2+USP4 comparison",
+        "only if in scope: define the baseline (FP16 production vs ConvRot INT8 are different models), add the INT8 projection path, build/verify the needed (M,K) kernels for production local shapes, and re-verify guards/stream ordering",
+        "if out of scope: record gate 2 for this kernel as not applicable / blocked and keep it confined to the single-card diagnostic path"
+      ],
+      "pass_criteria": "either a fully attributed A/B against a pre-agreed reference and tolerance, or an explicit recorded user decision that this kernel is outside gate 2's production scope"
+    },
+    {
+      "id": "G5",
+      "name": "combined A+B single step (only if G3 and G4 both pass and are in scope)",
+      "measures": "interaction of both mounted kernels on one 8-rank single step; rank-max timing; per-rank deltas",
+      "device_required": "all 8 devices",
+      "authorization_required": true,
+      "actions": [
+        "run the pre-registered control/candidate sequence with both kernels mounted",
+        "verify both kernels' launch counts and object identities on every rank"
+      ],
+      "pass_criteria": "same safety/finiteness requirements; combined numeric deltas within the pre-approved tolerance; no unexpected interaction beyond the individual deltas"
+    },
+    {
+      "id": "G6",
+      "name": "restore, cleanup, and recorded decision",
+      "measures": "original behaviour/timing after removing the candidate; repository and cache integrity; lease and process cleanup",
+      "device_required": false,
+      "authorization_required": false,
+      "actions": [
+        "rerun the control after candidate runs and compare to the initial control",
+        "confirm no production or pinned file changed; remove private IPC/processes; release the lease",
+        "report per-item results to Issue #17 and request per-item user approval before any 49-step or production use"
+      ],
+      "pass_criteria": "restored control within the measured repeat spread; clean restore evidence; user decision recorded; no production admission implied by gate 2"
+    }
+  ]
+}
